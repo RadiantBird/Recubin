@@ -19,4 +19,6 @@ struct PrimitiveMeshData {
     std::vector<float> vertices;
     std::vector<std::uint32_t> indices;
     PrimitiveFaceRanges faces{};
+    // Position-only hard-edge segments, three floats per endpoint.
+    std::vector<float> highlightEdgeVerts;
 };

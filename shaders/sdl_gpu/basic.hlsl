@@ -9,7 +9,9 @@ struct VSOutput {
     float4 position : SV_Position;
     float4 color : TEXCOORD0;
     float2 uv : TEXCOORD1;
-    float4 shadowPosition : TEXCOORD3;
+    float4 shadowPosition0 : TEXCOORD3;
+    float4 shadowPosition1 : TEXCOORD8;
+    float4 shadowPosition2 : TEXCOORD9;
     float3 worldPosition : TEXCOORD4;
     float3 localPosition : TEXCOORD5;
     float3 localNormal : TEXCOORD6;
@@ -18,7 +20,7 @@ struct VSOutput {
 
 cbuffer BasicUniforms : register(b0, space1) {
     column_major float4x4 modelViewProjection;
-    column_major float4x4 shadowModelViewProjection;
+    column_major float4x4 shadowModelViewProjection[3];
     float4 color;
     float4 renderParams;
     column_major float4x4 modelMatrix;
@@ -45,14 +47,16 @@ VSOutput VSMain(VSInput input) {
         position.y += sin(renderParams.z * 1.5 + input.position.x * 4.0 +
                           input.position.z * 4.0) * 0.06;
     }
-    output.position = renderParams.x > 0.5 ? mul(shadowModelViewProjection, position)
+    output.position = renderParams.x > 0.5 ? mul(shadowModelViewProjection[0], position)
                                            : mul(modelViewProjection, position);
     if (renderParams.y > 0.5) {
         output.position.z = output.position.w;
     }
     output.color = color * input.color;
     output.uv = input.uv;
-    output.shadowPosition = mul(shadowModelViewProjection, position);
+    output.shadowPosition0 = mul(shadowModelViewProjection[0], position);
+    output.shadowPosition1 = mul(shadowModelViewProjection[1], position);
+    output.shadowPosition2 = mul(shadowModelViewProjection[2], position);
     output.worldPosition = mul(modelMatrix, position).xyz;
     output.localPosition = position.xyz;
     output.localNormal = input.normal;
@@ -81,6 +85,22 @@ Texture2D<float> shadowTexture : register(t1, space2);
 [[vk::combinedImageSampler]]
 #endif
 SamplerState shadowSampler : register(s1, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+Texture2D<float> shadowTexture1 : register(t9, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+SamplerState shadowSampler1 : register(s9, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+Texture2D<float> shadowTexture2 : register(t10, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+SamplerState shadowSampler2 : register(s10, space2);
 #ifdef __spirv__
 [[vk::combinedImageSampler]]
 #endif
@@ -150,7 +170,32 @@ cbuffer MaterialLighting : register(b1, space3) {
     float4 sunIrradiance;
     SdlLocalLight lights[8];
     float4 environmentParams;
+    float4 shadowSplits;
+    float4 shadowBlendWidths;
+    float4 shadowCameraForward;
 };
+
+float sampleCascadeShadow(float4 position, uint cascade) {
+    const float3 coord = position.xyz / position.w;
+    const float2 uv = float2(coord.x * 0.5 + 0.5, 0.5 - coord.y * 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || coord.z < 0.0 || coord.z > 1.0) {
+        return 1.0;
+    }
+    const float2 texel = float2(1.0 / 2048.0, 1.0 / 2048.0);
+    float result = 0.0;
+    [unroll]
+    for (int oy = -1; oy <= 1; ++oy) {
+        [unroll]
+        for (int ox = -1; ox <= 1; ++ox) {
+            const float2 sampleUv = uv + float2(ox, oy) * texel;
+            const float depth = cascade == 0u ? shadowTexture.Sample(shadowSampler, sampleUv) :
+                                (cascade == 1u ? shadowTexture1.Sample(shadowSampler1, sampleUv) :
+                                                 shadowTexture2.Sample(shadowSampler2, sampleUv));
+            result += coord.z - 0.002 > depth ? 0.45 : 1.0;
+        }
+    }
+    return result / 9.0;
+}
 
 static const float PBR_PI = 3.14159265;
 
@@ -281,24 +326,35 @@ float4 PSMain(VSOutput input) : SV_Target0 {
     }
     float shadowFactor = 1.0;
     if (shadowParams.x > 0.5) {
-        float3 shadowCoord = input.shadowPosition.xyz / input.shadowPosition.w;
-        float2 shadowUv = float2(shadowCoord.x * 0.5 + 0.5, 0.5 - shadowCoord.y * 0.5);
-        if (shadowUv.x >= 0.0 && shadowUv.x <= 1.0 && shadowUv.y >= 0.0 && shadowUv.y <= 1.0 &&
-            shadowCoord.z >= 0.0 && shadowCoord.z <= 1.0) {
-            float depth = shadowTexture.Sample(shadowSampler, shadowUv);
-            shadowFactor = shadowCoord.z - 0.002 > depth ? 0.45 : 1.0;
-            const float fragmentDistance = length(input.worldPosition - cameraAndLightCount.xyz);
-            const float fadeDistance = max(environmentParams.z, 0.0);
-            const float fadeWidth = max(environmentParams.w, 0.0);
-            float shadowFade = 0.0;
-            if (fadeWidth <= 0.0) {
-                shadowFade = fragmentDistance <= fadeDistance ? 1.0 : 0.0;
-            } else {
-                shadowFade = 1.0 - smoothstep(max(fadeDistance - fadeWidth, 0.0),
-                                             fadeDistance, fragmentDistance);
-            }
-            shadowFactor = lerp(1.0, shadowFactor, shadowFade);
+        const float viewDepth = dot(input.worldPosition - cameraAndLightCount.xyz,
+                                    shadowCameraForward.xyz);
+        const bool cascadesValid = shadowSplits.w > 0.5;
+        uint cascade = !cascadesValid ? 0u :
+                       (viewDepth < shadowSplits.x ? 0u :
+                       (viewDepth < shadowSplits.y ? 1u : 2u));
+        float4 shadowPosition = cascade == 0u ? input.shadowPosition0 :
+                                (cascade == 1u ? input.shadowPosition1 : input.shadowPosition2);
+        shadowFactor = sampleCascadeShadow(shadowPosition, cascade);
+        const float fragmentDistance = length(input.worldPosition - cameraAndLightCount.xyz);
+        const float blendWidth = cascadesValid && cascade == 0u ? shadowBlendWidths.x :
+                                 (cascadesValid && cascade == 1u ? shadowBlendWidths.y : 0.0);
+        const float split = cascade == 0u ? shadowSplits.x : shadowSplits.y;
+        if (cascade < 2u && blendWidth > 0.0 && viewDepth > split - blendWidth) {
+            const float blend = saturate((viewDepth - (split - blendWidth)) / blendWidth);
+            const uint nextCascade = cascade + 1u;
+            const float4 nextPosition = nextCascade == 1u ? input.shadowPosition1 : input.shadowPosition2;
+            shadowFactor = lerp(shadowFactor, sampleCascadeShadow(nextPosition, nextCascade), blend);
         }
+        const float fadeDistance = max(environmentParams.z, 0.0);
+        const float fadeWidth = max(environmentParams.w, 0.0);
+        float shadowFade = 0.0;
+        if (fadeWidth <= 0.0) {
+            shadowFade = fragmentDistance <= fadeDistance ? 1.0 : 0.0;
+        } else {
+            shadowFade = 1.0 - smoothstep(max(fadeDistance - fadeWidth, 0.0),
+                                         fadeDistance, fragmentDistance);
+        }
+        shadowFactor = lerp(1.0, shadowFactor, shadowFade);
     }
     float4 result = input.color * diffuse;
     if (shadowParams.y > 1.5) {

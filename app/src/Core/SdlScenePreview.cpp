@@ -1,4 +1,6 @@
 #include <Core/SdlScenePreview.hpp>
+#include <Core/SdlHighlight.hpp>
+#include <Core/RenderRibbons.hpp>
 
 #include <Core/SceneRuntime.hpp>
 #include <Core/CubeFaceVisuals.hpp>
@@ -199,7 +201,7 @@ public:
         return true;
     }
 
-    void appendDraws(const Matrix4& viewProjection, const std::optional<Matrix4>& shadowProjection,
+    void appendDraws(const Matrix4& viewProjection, const std::array<Matrix4, 3>* shadowProjections,
                      std::vector<SdlBasicCube>& draws) const {
         for (const auto& [key, mesh] : m_meshes) {
             if (mesh.handle) {
@@ -208,8 +210,11 @@ public:
                 // Terrain faces authored for the legacy renderer have mixed winding.
                 draw.doubleSided = true;
                 std::copy_n(viewProjection.m, 16, draw.modelViewProjection.begin());
-                if (shadowProjection) {
-                    std::copy_n(shadowProjection->m, 16, draw.shadowModelViewProjection.begin());
+                if (shadowProjections) {
+                    for (std::size_t i = 0; i < 3; ++i) {
+                        std::copy_n((*shadowProjections)[i].m, 16,
+                                    draw.shadowModelViewProjections[i].begin());
+                    }
                 }
             }
         }
@@ -244,9 +249,9 @@ public:
     }
     bool isSettled() const { return m_streamer.isSettled(); }
     const std::string& name() const { return m_terrain.Name; }
-    void appendDraws(const Matrix4& viewProjection, const std::optional<Matrix4>& shadowProjection,
+    void appendDraws(const Matrix4& viewProjection, const std::array<Matrix4, 3>* shadowProjections,
                      std::vector<SdlBasicCube>& draws) const {
-        m_meshes.appendDraws(viewProjection, shadowProjection, draws);
+        m_meshes.appendDraws(viewProjection, shadowProjections, draws);
     }
 
 private:
@@ -488,51 +493,21 @@ SdlMaterialLighting collectMaterialLighting(const Workspace& workspace, const Ve
     return result;
 }
 
-std::optional<SdlShadowCascades> shadowCascadeData(const Workspace& workspace,
-                                                   const Vector3& position,
-                                                   const Vector3& forward,
-                                                   float fovY, float aspect) {
-    const auto& lightings = workspace.getRenderLightings();
-    if (lightings.empty() || !lightings.front()) {
-        RCBN_WARN("SDL shadow cascades unavailable: Workspace has no Lighting");
-        return std::nullopt;
-    }
-    const float distance = lightings.front()->shadowDistance;
-    if (!std::isfinite(distance) || distance <= 0.1f) {
-        RCBN_WARN("SDL shadow cascades unavailable: invalid ShadowDistance");
-        return std::nullopt;
-    }
-    const auto* sun = primarySun(workspace);
-    if (!sun) {
-        RCBN_WARN("SDL shadow cascades unavailable: Workspace has no Sun");
-        return std::nullopt;
-    }
-    const auto result = buildShadowCascades(distance, fovY, aspect, position, forward,
-                                            Vector3(0.0f, 1.0f, 0.0f),
-                                            Sun::directionFromAngle(sun->Angle));
-    if (!result) {
-        RCBN_WARN("SDL shadow cascades unavailable: invalid camera or Sun basis");
-        return std::nullopt;
-    }
-    SdlShadowCascades cascades;
-    for (std::size_t cascade = 0; cascade < cascades.lightSpaceMatrices.size(); ++cascade) {
-        const Matrix4 gpuMatrix = sdlClipDepth(result->lightSpaceMatrices[cascade]);
-        std::copy_n(gpuMatrix.m, 16, cascades.lightSpaceMatrices[cascade].begin());
-    }
-    cascades.splits = result->splits;
-    cascades.blendWidths = result->blendWidths;
-    cascades.valid = true;
-    return cascades;
-}
-
 std::optional<Matrix4> shadowProjection(const Workspace& workspace, const Vector3& position,
-                                        const Vector3& forward, float fovY = 45.0f,
-                                        float aspect = 1.0f) {
-    const auto cascades = shadowCascadeData(workspace, position, forward, fovY, aspect);
-    if (!cascades || !cascades->valid) return std::nullopt;
-    Matrix4 first;
-    std::copy_n(cascades->lightSpaceMatrices[0].data(), 16, first.m);
-    return first;
+                                        const Vector3& forward) {
+    const auto& lightings = workspace.getRenderLightings();
+    if (lightings.empty() || !lightings.front()) return std::nullopt;
+    const float distance = lightings.front()->shadowDistance;
+    if (!std::isfinite(distance) || distance <= 0.1f) return std::nullopt;
+    if (const auto* sun = primarySun(workspace)) {
+        const Vector3 direction = Sun::directionFromAngle(sun->Angle);
+        const Vector3 focus = position + forward * (distance * 0.3f);
+        const Vector3 up = std::abs(direction.y) > 0.98f ? Vector3(0, 0, 1) : Vector3(0, 1, 0);
+        const float extent = distance * 0.5f;
+        const Matrix4 lightView = Matrix4::LookAt(focus + direction * distance, focus, up);
+        return sdlClipDepth(Matrix4::Ortho(-extent, extent, -extent, extent, 0.05f, distance * 2.0f)) * lightView;
+    }
+    return std::nullopt;
 }
 
 SDL_GPUTransferBuffer* recordReadback(SDL_GPUDevice* device, SDL_GPUCommandBuffer* command,
@@ -1001,6 +976,14 @@ bool SdlLiveScene::sync(Workspace& workspace, std::string& error) {
     m_state->faceImages.clear();
     m_state->usedSceneImages.clear();
     if (!m_state->syncSkybox(workspace, error)) return false;
+    std::unordered_set<const BaseCube*> highlightedTargets;
+    std::vector<SdlHighlightDraw> highlightDescriptors;
+    collectSdlHighlightDraws(workspace, highlightDescriptors);
+    for (const auto& descriptor : highlightDescriptors) {
+        if (descriptor.target) {
+            highlightedTargets.insert(descriptor.target);
+        }
+    }
     std::unordered_set<const BaseCube*> active;
     for (BaseCube* cube : workspace.getRenderBaseCubes()) {
         if (!cube) {
@@ -1012,7 +995,7 @@ bool SdlLiveScene::sync(Workspace& workspace, std::string& error) {
         if (!mesh && shape < 0) continue;
         const bool castShadow = cube->shouldCastShadow(mesh && mesh->isUsingFallback());
         const float opacity = cube->Color.a;
-        if (opacity <= 0.0f && !castShadow) continue;
+        if (opacity <= 0.0f && !castShadow && !highlightedTargets.contains(cube)) continue;
         const bool blend = opacity < 1.0f;
         const Matrix4 model = cube->getWorldCFrame().toMatrix4() *
                               Matrix4::Scale(cube->Size.x, cube->Size.y, cube->Size.z);
@@ -1173,6 +1156,7 @@ bool SdlLiveScene::sync(Workspace& workspace, std::string& error) {
 
 bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
                         const Vector3& cameraPosition, const Vector3& cameraForward, const Vector3& cameraUp,
+                        float fovYDegrees,
                         float effectTime,
                         SDL_GPUCommandBuffer& commandBuffer, unsigned width, unsigned height,
                         std::string& error, std::span<BaseCube* const> selected,
@@ -1180,16 +1164,26 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
     m_state->viewProjection = viewProjection;
     m_state->effectTime = effectTime;
     m_state->frameSucceeded = false;
-    const float aspect = height == 0 ? 1.0f : static_cast<float>(width) / static_cast<float>(height);
-    const float fovY = std::isfinite(viewProjection.m[5]) && viewProjection.m[5] > 0.0f
-        ? 2.0f * std::atan(1.0f / viewProjection.m[5]) * 180.0f / std::numbers::pi_v<float>
-        : 45.0f;
-    const auto shadowData = shadowCascadeData(workspace, cameraPosition, cameraForward, fovY, aspect);
-    std::optional<Matrix4> lightProjection;
-    if (shadowData && shadowData->valid) {
-        Matrix4 first;
-        std::copy_n(shadowData->lightSpaceMatrices[0].data(), 16, first.m);
-        lightProjection = first;
+    const auto cascadeSet = [&]() -> std::optional<ShadowCascadeSet> {
+        const auto& lightings = workspace.getRenderLightings();
+        const auto* sun = primarySun(workspace);
+        if (lightings.empty() || !lightings.front() || !sun) return std::nullopt;
+        const float aspect = height == 0 ? 1.0f : static_cast<float>(width) / static_cast<float>(height);
+        return buildShadowCascades(lightings.front()->shadowDistance, fovYDegrees, aspect,
+                                   cameraPosition, cameraForward, cameraUp,
+                                   Sun::lightDirectionFromAngle(sun->Angle));
+    }();
+    const auto lightProjection = shadowProjection(workspace, cameraPosition, cameraForward);
+    std::array<Matrix4, 3> terrainShadowProjections{};
+    const std::array<Matrix4, 3>* terrainShadowProjectionPtr = nullptr;
+    if (cascadeSet) {
+        for (std::size_t i = 0; i < 3; ++i) {
+            terrainShadowProjections[i] = sdlClipDepth(cascadeSet->lightSpaceMatrices[i]);
+        }
+        terrainShadowProjectionPtr = &terrainShadowProjections;
+    } else if (lightProjection) {
+        terrainShadowProjections.fill(*lightProjection);
+        terrainShadowProjectionPtr = &terrainShadowProjections;
     }
     auto& draws = m_state->frameDraws;
     draws.clear();
@@ -1202,9 +1196,16 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
         std::copy_n(mesh.model.m, 16, draw.modelMatrix.begin());
         const Matrix4 mvp = viewProjection * mesh.model;
         std::copy_n(mvp.m, 16, draw.modelViewProjection.begin());
-        if (lightProjection) {
+        if (cascadeSet) {
+            for (std::size_t i = 0; i < 3; ++i) {
+                const Matrix4 shadowMvp = sdlClipDepth(cascadeSet->lightSpaceMatrices[i]) * mesh.model;
+                std::copy_n(shadowMvp.m, 16, draw.shadowModelViewProjections[i].begin());
+            }
+        } else if (lightProjection) {
             const Matrix4 shadowMvp = *lightProjection * mesh.model;
-            std::copy_n(shadowMvp.m, 16, draw.shadowModelViewProjection.begin());
+            for (auto& matrix : draw.shadowModelViewProjections) {
+                std::copy_n(shadowMvp.m, 16, matrix.begin());
+            }
         }
         std::array<SDL_GPUTexture*, 6>* surfaces = nullptr;
         if (surfaceLayers) {
@@ -1272,7 +1273,7 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
         }
     }
     for (const auto& [terrain, cache] : m_state->terrainCache) {
-        cache.meshes.appendDraws(viewProjection, lightProjection, draws);
+            cache.meshes.appendDraws(viewProjection, terrainShadowProjectionPtr, draws);
     }
     std::ranges::stable_sort(transparent, std::greater{}, &State::TransparentDraw::depth);
     for (const auto& draw : transparent) {
@@ -1423,12 +1424,7 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
                                         target->Size.length() * 0.5f)) continue;
             surfaceMark.targets.push_back(target);
         }
-        if (surfaceMark.targets.empty()) {
-            RCBN_WARN("SurfaceMark has no drawable targets: " << mark->getFullPath());
-        } else {
-            SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
-                         "SurfaceMark '%s' collected with %zu targets and texture %u",
-                         mark->getFullPath().c_str(), surfaceMark.targets.size(), surfaceMark.texture);
+        if (!surfaceMark.targets.empty()) {
             m_state->surfaceMarks.push_back(std::move(surfaceMark));
         }
     }
@@ -1436,9 +1432,18 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
         return mark.path;
     });
     auto materialLighting = collectMaterialLighting(workspace, cameraPosition);
-    if (shadowData) materialLighting.shadowCascades = *shadowData;
+    materialLighting.shadowCameraForward = {cameraForward.x, cameraForward.y, cameraForward.z};
+    if (cascadeSet) {
+        materialLighting.shadowCascades.valid = true;
+        materialLighting.shadowCascades.splits = cascadeSet->splits;
+        materialLighting.shadowCascades.blendWidths = cascadeSet->blendWidths;
+        for (std::size_t i = 0; i < 3; ++i) {
+            const Matrix4 matrix = sdlClipDepth(cascadeSet->lightSpaceMatrices[i]);
+            std::copy_n(matrix.m, 16, materialLighting.shadowCascades.lightSpaceMatrices[i].begin());
+        }
+    }
     const bool drawn = m_state->renderer.draw(commandBuffer, width, height, draws,
-                                               error, lightProjection.has_value(),
+                                               error, cascadeSet.has_value() || lightProjection.has_value(),
                                                materialLighting,
                                                skyFaces, m_state->skyModel ? &m_state->skyboxSource : nullptr,
                                                m_state->celestialDraws, clouds, particleVertices,
@@ -1446,6 +1451,65 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
                                                m_state->surfaceMarks);
     if (!drawn) {
         return false;
+    }
+    std::vector<SdlHighlightDraw> highlightDraws;
+    collectSdlHighlightDraws(workspace, highlightDraws);
+    for (const auto& highlight : highlightDraws) {
+        std::vector<SdlBasicCube> targets;
+        for (const auto& draw : draws) {
+            if (draw.owner == highlight.target) {
+                targets.push_back(draw);
+            }
+        }
+        if (targets.empty()) {
+            RCBN_WARN("Highlight target has no SDL draw geometry: "
+                      << highlight.target->getFullPath());
+            continue;
+        }
+        if (!m_state->renderer.drawHighlightFill(commandBuffer,
+                                                  *m_state->renderer.colorTarget(),
+                                                  targets, highlight.fillColor, error,
+                                                  effectTime)) {
+            return false;
+        }
+        const auto& localEdges = highlight.target->getHighlightEdgeVerts();
+        if (!localEdges.empty()) {
+            std::vector<float> worldSegments(localEdges.size());
+            const CFrame worldFrame = highlight.target->getWorldCFrame();
+            for (std::size_t i = 0; i + 2 < localEdges.size(); i += 3) {
+                const Vector3 local(localEdges[i] * highlight.target->Size.x,
+                                    localEdges[i + 1] * highlight.target->Size.y,
+                                    localEdges[i + 2] * highlight.target->Size.z);
+                const Vector3 world = worldFrame.Position + worldFrame.Rotation.rotate(local);
+                worldSegments[i] = world.x;
+                worldSegments[i + 1] = world.y;
+                worldSegments[i + 2] = world.z;
+            }
+            std::vector<float> ribbonVertices;
+            buildSegmentRibbons(worldSegments, cameraPosition, fovYDegrees,
+                                static_cast<int>(height), highlight.outlineThickness,
+                                ribbonVertices);
+            std::vector<SdlParticleVertex> ribbonDraw;
+            ribbonDraw.reserve(ribbonVertices.size() / 3);
+            for (std::size_t i = 0; i + 2 < ribbonVertices.size(); i += 3) {
+                ribbonDraw.push_back({{ribbonVertices[i], ribbonVertices[i + 1], ribbonVertices[i + 2]},
+                                      {highlight.outlineColor.r, highlight.outlineColor.g,
+                                       highlight.outlineColor.b, highlight.outlineColor.a}});
+            }
+            const std::array<float, 16> ribbonView = {
+                1.0f, 0.0f, 0.0f, 0.0f,
+                0.0f, 1.0f, 0.0f, 0.0f,
+                0.0f, 0.0f, 1.0f, 0.0f,
+                0.0f, 0.0f, 0.0f, 1.0f};
+            std::array<float, 16> ribbonProjection{};
+            std::copy_n(m_state->viewProjection.m, 16, ribbonProjection.begin());
+            if (!m_state->renderer.drawHighlightRibbons(commandBuffer,
+                                                        *m_state->renderer.colorTarget(),
+                                                        ribbonDraw, ribbonView, ribbonProjection,
+                                                        error)) {
+                return false;
+            }
+        }
     }
     if (!recordOutline(commandBuffer, *m_state->renderer.colorTarget(), selected,
                        Color4(0.25f, 0.9f, 1.0f, 1.0f), 2.0f, error) ||
@@ -1905,8 +1969,7 @@ int runSdlScenePreview(const std::string& scenePath,
                 Vector3(1.35f * cosine + 1.65f * sine, 0.9f, 1.65f * cosine - 1.35f * sine) * distance;
             const Matrix4 view = Matrix4::LookAt(eye, center, Vector3(0, 1, 0));
             // The orbit preview frames the loaded scene, so center its shadow coverage there.
-            lightProjection = shadowProjection(*workspaces.front(), center, (center - eye).normalize(),
-                                               60.0f, aspect);
+            lightProjection = shadowProjection(*workspaces.front(), center, (center - eye).normalize());
             const Matrix4 projection = sdlPerspective(60.0f, aspect, std::max(0.01f, distance * 0.01f),
                                                           distance * 8.0f);
             viewProjection = projection * view;
@@ -1915,15 +1978,21 @@ int runSdlScenePreview(const std::string& scenePath,
                 std::copy_n(mvp.m, 16, drawItems[index].modelViewProjection.begin());
                 if (lightProjection) {
                     const Matrix4 shadowMvp = *lightProjection * drawModels[index];
-                    std::copy_n(shadowMvp.m, 16, drawItems[index].shadowModelViewProjection.begin());
+                    std::copy_n(shadowMvp.m, 16, drawItems[index].shadowModelViewProjections[0].begin());
                 }
             }
             previousWidth = width;
             previousHeight = height;
             cameraDirty = false;
         }
+        std::array<Matrix4, 3> orbitShadowProjections{};
+        const std::array<Matrix4, 3>* orbitShadowProjectionPtr = nullptr;
+        if (lightProjection) {
+            orbitShadowProjections.fill(*lightProjection);
+            orbitShadowProjectionPtr = &orbitShadowProjections;
+        }
         for (const auto& terrain : terrains) {
-            terrain->appendDraws(viewProjection, lightProjection, drawItems);
+            terrain->appendDraws(viewProjection, orbitShadowProjectionPtr, drawItems);
         }
         SDL_GPUTexture* resultTexture = nullptr;
         const float effectTime = captureDir ? 0.0f : static_cast<float>(SDL_GetTicks() - streamStart) / 1000.0f;

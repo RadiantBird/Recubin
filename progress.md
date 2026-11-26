@@ -1026,3 +1026,34 @@
 - SurfaceMark の対象・画像 cache 収集と GPU shader/pipeline/depth resource は中間実装。現在 mark 毎の depth/composite pass と scene draw への接続を実装中で、機能検証前。旧 Renderer の cascade 数学を共通関数へ移す作業も進行中。
 - 追記: 実行中 Skybox 画像の赤→緑差替えを Studio 同一プロセスで行い、Cube 正面 ROI の反射色変化を Vulkan/D3D12 で確認。影の有効シーンでは ShadowDistance、FadeDistance 単独対照、ShadowMode Never/Normal/Always、CastShadow の ROI を両 GPU で確認。GPU の3 cascade・PCF は未実装。
 - `SdlMaterialLighting` に shadow 値を追加した際の GPU UBO offset 錯誤を発見し、GPU 専用 payload と offset/size static_assert で修正。その後 Engine/Studio の xmake Release が成功。
+
+## 2026-11-26 夜 SDL GPU 1・2 継続
+
+- 現在ブランチ先端は `113dbb2`。作業開始時はクリーン。今回の Engine ビルドによって `.xmake` cache が変更されている。
+- 3 cascade GPU 実装が未完成なのに最初の cascade だけを単一 shadow map へ適用していたため、遠景を損なう中間接続を外して元の単一 shadowProjection に戻した。3 cascade の CPU 共通計算自体は残り、GPU array/pass/PCF と検証は未完。
+- SurfaceMark の overlay pipeline に alpha blending を追加し、vertex shader が SDL 深度変換を通常 overlay にも二重適用していた問題を修正。Windows xmake Release `RecubinEngine` build 成功。`build/sdl-gpu-validation/smcheck-oblique-fixed-{vk,d3d}/render.png` の赤・青の投影が現れ、両 GPU の PNG は一致。投影深度・Exclude・画像上下・複数 Mark 順・Studio は未合格、対照検証が必要。
+- 現在の未コミット変更は `SdlScenePreview.cpp`（影の中間配線除去）、`SdlBasicRenderer.cpp`（SurfaceMark blend）、`surface_mark.hlsl`（二重深度変換修正）と xmake のローカル cache。SurfaceMark の一時診断出力は削除中。次は前後遮蔽・Exclude の対照と Studio build/capture、次いで 3 cascade とゲーム内 Highlight を実装する。
+- 続き: SurfaceMark の深度 pass に専用 fragment shader、対象 alpha と alpha blend を接続し、overlay の clip Z 二重変換を除去。一時診断ログを削除、Engine build 成功。`smcheck-oblique-fixed-vk/d3d` は赤青の投影が見え両 GPU PNG 一致。ただし2つの Mark が互いに対象を上書きし得るため Exclude の深度合格証拠にはできず、単一 Mark の対照を準備・位置調整中。空の Include／対象なしは正常 no-op とした。
+- 追記: 単一 Mark の Include／Exclude／Back-only を Vulkan と D3D12 で再取得し、各 GPU 間 PNG が完全一致。Exclude と Back-only の背面青色領域は同一で、対象除外と背面投影を確認した。一方 Include の同領域はすべて赤く、投影方向の前面遮蔽を示す対照にはなっていないため別 fixture が必要。3 cascade は実 camera の FOV・aspect を呼び出し元から渡す方針で実装中。Highlight は対象収集後、共通 renderer に fill／outline を追加する方針。
+- 追記: Highlight の収集、深度無効 fill と専用 wall-through outline を追加。既存 Studio 選択 mask は深度付きで維持。Engine および Studio の Vulkan/D3D12 capture で表示・Model 子・無効・遮蔽越しを確認。Highlight shader の SPIR-V/DXIL/MSL 出力と MSL buffer 0 を確認。Studio 選択自動操作は Welcome に戻り未合格。
+- 3 cascade 初版は Engine xmake Release build 成功。view-space depth 選択、3層 shadow target、PCF、境界 blend、距離 fade と invalid 時の単一層選択を接続したが、修正前の画像で D3D12 と Vulkan の影に大きな差が見つかり原因調査中。修正後に再撮影が必要。Orbit preview は単一影の fallback。
+- SurfaceMark 前後遮蔽は再現用 ROI を作成して診断中。current/nearest の直接出力で調べたところ、当初の背面 ROI は前面と同じ projector UV ではなく、遮蔽不良の証拠にはならなかった。投影 footprint が重なる ROI の検証が必要。
+- 追記: D3D12 shadow で配列 layer 1/2 が clear depth 0 と読まれることを診断。3個の独立 depth texture（sampler 1/9/10）へ変更し、near/far/fade/CastShadow の両 GPU ROI が一致。slot 9/10 の SPIR-V combined sampler 注釈と MSL texture/sampler binding も確認。最終 shader build 成功。カスケード境界の画質・Studio シーンは未検証。
+- SurfaceMark の小型前後 probe は同一 projector UV に対し Include で前面による背面遮蔽、Exclude で背面投影を両 GPU で確認。旧 OpenGL の画像読み込み反転と SDL の非反転の差を補正し、画像上下・半透明合成・名前順重ねを両 GPU で再検証。Studio での通しと対象差し替えは未検証。
+- Highlight は旧式の形状別 edge ribbon を SDL GPU に追加し、Cube の共通 edge データを GL 初期化前にも利用できるようにした。ゼロ行列を渡して表示されなかった問題を修正し、Engine Vulkan/D3D12 の画像一致と Cube/Model の edge 表示を確認。完全透明 Cube の Highlight on/off も両 GPU で 4,406 pixel 差を確認。Studio の透明対象 on/off 両 GPU と既存 selection の比較は継続中。
+- 最新 Studio Release で既存の Skybox 画像差し替えを同一プロセスで再検証し、鏡面 ROI が赤→緑へ変化、両 GPU 画像一致。回転・削除の同一プロセス fixture は作成済み、実行検証中。影は別 cascade の近遠で両 GPU 一致するが split 境界連続性は未検証。
+- 追記: GLSL 構文エラーは元 `post-bad.glsl` の 3 行目として Vulkan/D3D12 ともログに出ることを確認。Studio の透明 Highlight は両 GPU on/off capture を取得したが、on 画像の GPU 間に差があり ROI の厳密比較が残る。
+- Highlight の Sphere/Cylinder/Wedge/TriangularPrism の edge は旧 GL 初期化依存で SDL では空になることを発見。CPU geometry と edge 生成を共通化する実装を進行中。Studio の Skybox 回転・削除は編集モードで Lua が動かず未検証、Play の操作方法が必要。
+- 追記: Cylinder/Sphere/Wedge/TriangularPrism の Highlight edge を旧 GL 初期化から共通 CPU geometry へ移行。Sphere の3大円と他の hard edge を保持し、4形状 fixture の Engine Vulkan/D3D12 on/off、両 GPU PNG 一致を確認。Engine と最新 Studio の xmake Release build 成功。Studio 4形状 capture は実行中。
+- Studio 最新 Release の4形状 Highlight fixture も Vulkan/D3D12 で実シーンと edge を確認し、両 GPU PNG 一致。`git diff --check --ignore-submodules=all` は whitespace error なし（progress.md の CRLF 警告のみ）。
+
+## 2026-11-27 作業中断時の引き継ぎ
+
+- 移行 worktree は `build/sdl-gpu-worktree`、ブランチは `codex/sdl-gpu`。中断直前の基点は `113dbb2`。この項目を含むコミットへ、作業中のソースとこの記録を保存する。`.xmake/windows/x64/cache/` の差分は xmake によるローカル生成物としてコミット対象に含めない。元の master worktree とその未コミット変更は保持する。
+- 目標全体は未完了。引き継ぎ 1・2 の機能と検証を進めたが、SDL GPU の既定化や旧描画の撤去は行っていない。直前の Windows xmake Release では Engine と Studio のビルドが成功。直近の両 GPU capture では SurfaceMark の前後遮蔽・上下・透明合成、Highlight の4形状、影の近遠・CastShadow・fade、Custom GLSL エラー時の元ファイル名と行番号を確認した。詳細と対象条件は直前の追記を参照。
+- **最優先の未解決事項**: `shaders/sdl_gpu/basic.hlsl` の影は旧 `shaders/sokol/main.glsl` と異なる固定 bias `0.002`、split 手前のみの線形 blend、遮蔽値 `0.45` を使っている。旧式の法線依存 bias、split 前後の smoothstep、PCF の範囲外処理、Lambert/PBR への合成を照合して修正し、接触影・斜面・境界を Vulkan/D3D12 と Studio で検証する。境界付近の caster を含む capture は両 GPU で一致したが、境界を横切る同一 receiver の連続性を証明できていない。
+- Skybox 環境反射は画像差し替えを同一 Studio プロセスで確認済み。回転・削除の同一プロセス検証、全6面の厳密な方向・上下、作成失敗時の動作は未了。ソース調査では Skybox 不在分岐で prefilter を解放しても source cubemap と depth が残る可能性、および署名値 0 を未設定 sentinel として使う問題を確認した。実コードを再確認してリソース寿命と署名状態を修正・検証する。
+- Highlight の Studio 透明 on/off は両 GPU で画像取得済みだが on 画像が GPU 間で異なり、対象領域の厳密比較が未了。通常 Studio selection、LiquidCube の選択輪郭と波の同期、ParticleEmitter の複数 viewport、SurfaceMark の Studio 通しと対象更新も未検証。
+- PostEffect の組み込み6種は旧 shader と式・ZIndex 順を照合済み。Custom GLSL は正常編集・エラー時の成功版維持・初回素通しを検証済みだが、空 `FragmentShaderFile` の無警告 skip は旧経路との違いとして要確認。timestamp が変化しない編集の再読み込み、最終配布物での一連の確認、生成 MSL の実機確認は未了。macOS のビルド・Metal 実機は後続工程。
+- 以降の工程: Studio の画像プレビュー、異なる DPI・IME・相対マウス等の実機検証、Engine 起動モードと Studio Play、クリーン配布物、Windows xmake の Test/Runtime を含む最終回帰。合格後に SDL GPU 既定化と旧 OpenGL/Sokol 等の撤去を行う。SDK 新仕様と旧 Python ビルドは対象外。
+- 検証素材・PNG は worktree の `build/sdl-gpu-validation` にあるローカル生成物であり、コミットに含まれない。別環境で再開する場合は必要なシーンとスクリプトを再作成する。デスクトップ撮影は使わずアプリ内 capture を使う。

@@ -28,7 +28,6 @@ VSOutput VSMain(VSInput input) {
     if (waveParams.z > 0.5) {
         output.position.z = output.position.z * 0.5 + output.position.w * 0.5;
     }
-    output.position.z = output.position.z * 0.5 + output.position.w * 0.5;
     output.worldPosition = mul(modelMatrix, float4(local, 1.0)).xyz;
     output.color = input.color;
     output.uv = input.uv;
@@ -71,7 +70,7 @@ float4 PSMain(VSOutput input) : SV_Target0 {
     const float nearest = markDepth.Sample(markDepthSampler, uv);
     const float current = ndc.z * 0.5 + 0.5;
     if (current > nearest + 0.0015) discard;
-    const float4 image = markTexture.Sample(markSampler, float2(uv.x, uv.y));
+    const float4 image = markTexture.Sample(markSampler, float2(uv.x, 1.0 - uv.y));
     const float alpha = image.a * tint.a * size.w;
     if (alpha <= 0.001) discard;
     return float4(image.rgb * tint.rgb, alpha);

@@ -78,6 +78,22 @@ PrimitiveMeshData Sphere::buildGeometry() {
     // Left (-X)
     pushFace(5, Vector3(-1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0));
 
+    constexpr int EDGE_SEGMENTS = 48;
+    constexpr float TWO_PI = 6.28318530718f;
+    auto addCircle = [&geometry](auto point) {
+        for (int i = 0; i < EDGE_SEGMENTS; ++i) {
+            const float a0 = TWO_PI * i / EDGE_SEGMENTS;
+            const float a1 = TWO_PI * (i + 1) / EDGE_SEGMENTS;
+            const Vector3 p0 = point(a0);
+            const Vector3 p1 = point(a1);
+            geometry.highlightEdgeVerts.insert(geometry.highlightEdgeVerts.end(),
+                {p0.x, p0.y, p0.z, p1.x, p1.y, p1.z});
+        }
+    };
+    addCircle([](float a) { return Vector3(std::cos(a) * 0.5f, 0.0f, std::sin(a) * 0.5f); });
+    addCircle([](float a) { return Vector3(std::cos(a) * 0.5f, std::sin(a) * 0.5f, 0.0f); });
+    addCircle([](float a) { return Vector3(0.0f, std::cos(a) * 0.5f, std::sin(a) * 0.5f); });
+
     return geometry;
 }
 
@@ -89,6 +105,7 @@ void Sphere::initGeometry() {
     const std::vector<std::uint32_t>& ebo = geometry.indices;
     s_FaceIndexCount = SPH_RES * SPH_RES * 6;
     s_IndexCount = static_cast<int>(ebo.size());
+    s_HighlightEdgeVerts = geometry.highlightEdgeVerts;
 
     glGenVertexArrays(1, &s_VAO);
     glGenBuffers(1, &s_VBO);
@@ -110,24 +127,6 @@ void Sphere::initGeometry() {
 
     glBindVertexArray(0);
 
-    // ハイライト輪郭線用: 3方向の直交する大円(半径0.5)を解析的に生成
-    {
-        constexpr int SEG = 48;
-        constexpr float PI2 = 6.28318530718f;
-        auto addCircle = [&](auto point) {
-            for (int i = 0; i < SEG; ++i) {
-                float a0 = PI2 * i / SEG;
-                float a1 = PI2 * (i + 1) / SEG;
-                Vector3 p0 = point(a0);
-                Vector3 p1 = point(a1);
-                s_HighlightEdgeVerts.push_back(p0.x); s_HighlightEdgeVerts.push_back(p0.y); s_HighlightEdgeVerts.push_back(p0.z);
-                s_HighlightEdgeVerts.push_back(p1.x); s_HighlightEdgeVerts.push_back(p1.y); s_HighlightEdgeVerts.push_back(p1.z);
-            }
-        };
-        addCircle([](float a) { return Vector3(std::cos(a) * 0.5f, 0.0f, std::sin(a) * 0.5f); }); // XZ平面
-        addCircle([](float a) { return Vector3(std::cos(a) * 0.5f, std::sin(a) * 0.5f, 0.0f); }); // XY平面
-        addCircle([](float a) { return Vector3(0.0f, std::cos(a) * 0.5f, std::sin(a) * 0.5f); }); // YZ平面
-    }
 }
 
 Sphere::Sphere(Vector3 Pos, Vector3 Sz)

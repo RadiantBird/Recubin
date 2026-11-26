@@ -101,6 +101,8 @@ PrimitiveMeshData Wedge::buildGeometry() {
     geometry.faces[3] = {WG_BOT_OFF, WG_BOT_COUNT};
     geometry.faces[4] = {WG_RIGHT_OFF, WG_RIGHT_COUNT};
     geometry.faces[5] = {WG_LEFT_OFF, WG_LEFT_COUNT};
+    geometry.highlightEdgeVerts = MeshEdges::extractHardEdges(vbo.data(), vbo.size() / 8, 8, 0,
+                                                               ebo.data(), ebo.size(), 20.0f);
 
     return geometry;
 }
@@ -113,7 +115,7 @@ void Wedge::initGeometry() {
     const std::vector<std::uint32_t>& ebo = mesh.indices;
     s_IndexCount = static_cast<int>(ebo.size());
 
-    s_HighlightEdgeVerts = MeshEdges::extractHardEdges(vbo.data(), vbo.size() / 8, 8, 0, ebo.data(), ebo.size(), 20.0f);
+    s_HighlightEdgeVerts = mesh.highlightEdgeVerts;
 
     glGenVertexArrays(1, &s_VAO);
     glGenBuffers(1, &s_VBO);

@@ -23,4 +23,5 @@ struct SdlMaterialLighting {
     float shadowDistance = 160.0f;
     float shadowFadeDistance = 20.0f;
     SdlShadowCascades shadowCascades{};
+    std::array<float, 3> shadowCameraForward{};
 };

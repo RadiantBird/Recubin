@@ -118,6 +118,8 @@ PrimitiveMeshData TriangularPrism::buildGeometry() {
     geometry.faces[3] = {TP_BOT_OFF, TP_BOT_COUNT};
     geometry.faces[4] = {TP_CA_OFF, TP_CA_COUNT};
     geometry.faces[5] = {0, 0};
+    geometry.highlightEdgeVerts = MeshEdges::extractHardEdges(vbo.data(), vbo.size() / 8, 8, 0,
+                                                               ebo.data(), ebo.size(), 20.0f);
 
     return geometry;
 }
@@ -130,7 +132,7 @@ void TriangularPrism::initGeometry() {
     const std::vector<std::uint32_t>& ebo = mesh.indices;
     s_IndexCount = static_cast<int>(ebo.size());
 
-    s_HighlightEdgeVerts = MeshEdges::extractHardEdges(vbo.data(), vbo.size() / 8, 8, 0, ebo.data(), ebo.size(), 20.0f);
+    s_HighlightEdgeVerts = mesh.highlightEdgeVerts;
 
     glGenVertexArrays(1, &s_VAO);
     glGenBuffers(1, &s_VBO);

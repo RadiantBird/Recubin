@@ -26,7 +26,7 @@ struct SdlBasicVertex {
 struct SdlBasicCube {
     const BaseCube* owner = nullptr;
     std::array<float, 16> modelViewProjection{};
-    std::array<float, 16> shadowModelViewProjection{};
+    std::array<std::array<float, 16>, 3> shadowModelViewProjections{};
     std::array<float, 4> color{1.0f, 1.0f, 1.0f, 1.0f};
     std::uint32_t materialBaseColor = 0;
     std::uint32_t materialRoughnessMap = 0;
@@ -122,7 +122,15 @@ public:
               std::span<const SdlSurfaceMarkDraw> surfaceMarks = {});
     bool drawOutline(SDL_GPUCommandBuffer& commandBuffer, SDL_GPUTexture& destination,
                      std::span<const SdlBasicCube> draws, const Color4& color, float thickness,
-                     std::string& error, float effectTime = 0.0f);
+                     std::string& error, float effectTime = 0.0f, bool wallThrough = false);
+    bool drawHighlightFill(SDL_GPUCommandBuffer& commandBuffer, SDL_GPUTexture& destination,
+                           std::span<const SdlBasicCube> draws, const Color4& color,
+                           std::string& error, float effectTime = 0.0f);
+    bool drawHighlightRibbons(SDL_GPUCommandBuffer& commandBuffer, SDL_GPUTexture& destination,
+                              std::span<const SdlParticleVertex> vertices,
+                              const std::array<float, 16>& view,
+                              const std::array<float, 16>& projection,
+                              std::string& error);
     bool drawTerrainGuide(SDL_GPUCommandBuffer& commandBuffer, SDL_GPUTexture& destination,
                           const std::array<float, 16>& viewProjectionFromGuide, float radius,
                           std::string& error);
@@ -148,6 +156,7 @@ private:
     SDL_GPUShader* m_fragmentShader = nullptr;
     SDL_GPUShader* m_shadowFragmentShader = nullptr;
     SDL_GPUShader* m_selectionMaskFragmentShader = nullptr;
+    SDL_GPUShader* m_highlightFillFragmentShader = nullptr;
     SDL_GPUShader* m_selectionOutlineVertexShader = nullptr;
     SDL_GPUShader* m_selectionOutlineFragmentShader = nullptr;
     SDL_GPUSampler* m_sampler = nullptr;
@@ -161,6 +170,8 @@ private:
     SDL_GPUGraphicsPipeline* m_skyPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_shadowPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_selectionMaskPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_highlightFillPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_highlightMaskPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_selectionMaskDoubleSidedPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_selectionOutlinePipeline = nullptr;
     SDL_GPUShader* m_terrainGuideVertexShader = nullptr;
@@ -183,6 +194,9 @@ private:
     SDL_GPUGraphicsPipeline* m_particlePipeline = nullptr;
     SDL_GPUBuffer* m_particleVertexBuffer = nullptr;
     Uint32 m_particleVertexCapacity = 0;
+    SDL_GPUGraphicsPipeline* m_highlightRibbonPipeline = nullptr;
+    SDL_GPUBuffer* m_highlightRibbonVertexBuffer = nullptr;
+    Uint32 m_highlightRibbonVertexCapacity = 0;
     SDL_GPUGraphicsPipeline* m_environmentPrefilterPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_surfaceMarkDepthPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_surfaceMarkPipeline = nullptr;
@@ -193,7 +207,7 @@ private:
     SDL_GPUTexture* m_cloudNoiseTexture = nullptr;
     SDL_GPUTexture* m_colorTarget = nullptr;
     SDL_GPUTexture* m_depthTarget = nullptr;
-    SDL_GPUTexture* m_shadowTarget = nullptr;
+    std::array<SDL_GPUTexture*, 3> m_shadowTargets{};
     SDL_GPUTexture* m_environmentFallbackCubemap = nullptr;
     SDL_GPUTexture* m_skyboxSourceCubemap = nullptr;
     SDL_GPUTexture* m_skyboxSourceDepth = nullptr;

@@ -103,6 +103,8 @@ PrimitiveMeshData Cylinder::buildGeometry() {
     geometry.faces[3] = {static_cast<std::uint32_t>(CYL_BOT_OFF), static_cast<std::uint32_t>(CYL_BOT_COUNT)}; // Bottom
     geometry.faces[4] = {static_cast<std::uint32_t>(CYL_SIDE_OFF_0), static_cast<std::uint32_t>(CYL_QUAD_COUNT)}; // Right
     geometry.faces[5] = {static_cast<std::uint32_t>(CYL_SIDE_OFF_2), static_cast<std::uint32_t>(CYL_QUAD_COUNT)}; // Left
+    geometry.highlightEdgeVerts = MeshEdges::extractHardEdges(vbo.data(), vbo.size() / 8, 8, 0,
+                                                               ebo.data(), ebo.size(), 20.0f);
 
     return geometry;
 }
@@ -115,7 +117,7 @@ void Cylinder::initGeometry() {
     const std::vector<std::uint32_t>& ebo = geometry.indices;
     s_IndexCount = static_cast<int>(ebo.size());
 
-    s_HighlightEdgeVerts = MeshEdges::extractHardEdges(vbo.data(), vbo.size() / 8, 8, 0, ebo.data(), ebo.size(), 20.0f);
+    s_HighlightEdgeVerts = geometry.highlightEdgeVerts;
 
     glGenVertexArrays(1, &s_VAO);
     glGenBuffers(1, &s_VBO);

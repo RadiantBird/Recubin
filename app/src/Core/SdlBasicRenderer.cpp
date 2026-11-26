@@ -4,6 +4,7 @@
 #include <array>
 #include <basic_gpu_shaders.hpp>
 #include <selection_mask_gpu_shaders.hpp>
+#include <highlight_fill_gpu_shaders.hpp>
 #include <selection_outline_gpu_shaders.hpp>
 #include <post_effect_gpu_shaders.hpp>
 #include <terrain_guide_gpu_shaders.hpp>
@@ -40,9 +41,12 @@ struct SdlMaterialLightingGpu {
     std::array<float, 4> sunIrradiance{};
     std::array<SdlLocalLight, 8> lights{};
     std::array<float, 4> environmentParams{};
+    std::array<float, 4> shadowSplits{};
+    std::array<float, 4> shadowBlendWidths{};
+    std::array<float, 4> shadowCameraForward{};
 };
 static_assert(offsetof(SdlMaterialLightingGpu, environmentParams) == 432);
-static_assert(sizeof(SdlMaterialLightingGpu) == 448);
+static_assert(sizeof(SdlMaterialLightingGpu) == 496);
 std::string sdlError(std::string_view operation) {
     std::string message(operation);
     const char* detail = SDL_GetError();
@@ -395,6 +399,12 @@ void SdlBasicRenderer::releaseResources() {
     if (m_selectionMaskPipeline) {
         SDL_ReleaseGPUGraphicsPipeline(m_device, m_selectionMaskPipeline);
     }
+    if (m_highlightMaskPipeline) {
+        SDL_ReleaseGPUGraphicsPipeline(m_device, m_highlightMaskPipeline);
+    }
+    if (m_highlightFillPipeline) {
+        SDL_ReleaseGPUGraphicsPipeline(m_device, m_highlightFillPipeline);
+    }
     if (m_selectionMaskDoubleSidedPipeline) {
         SDL_ReleaseGPUGraphicsPipeline(m_device, m_selectionMaskDoubleSidedPipeline);
     }
@@ -441,6 +451,8 @@ void SdlBasicRenderer::releaseResources() {
     if (m_surfaceMarkFragmentShader) SDL_ReleaseGPUShader(m_device, m_surfaceMarkFragmentShader);
     if (m_surfaceMarkDepthFragmentShader) SDL_ReleaseGPUShader(m_device, m_surfaceMarkDepthFragmentShader);
     if (m_particleVertexBuffer) SDL_ReleaseGPUBuffer(m_device, m_particleVertexBuffer);
+    if (m_highlightRibbonVertexBuffer) SDL_ReleaseGPUBuffer(m_device, m_highlightRibbonVertexBuffer);
+    if (m_highlightRibbonPipeline) SDL_ReleaseGPUGraphicsPipeline(m_device, m_highlightRibbonPipeline);
     if (m_sampler) {
         SDL_ReleaseGPUSampler(m_device, m_sampler);
     }
@@ -463,8 +475,9 @@ void SdlBasicRenderer::releaseResources() {
     if (m_depthTarget) {
         SDL_ReleaseGPUTexture(m_device, m_depthTarget);
     }
-    if (m_shadowTarget) {
-        SDL_ReleaseGPUTexture(m_device, m_shadowTarget);
+    for (auto*& target : m_shadowTargets) {
+        if (target) SDL_ReleaseGPUTexture(m_device, target);
+        target = nullptr;
     }
     if (m_cloudNoiseTexture) SDL_ReleaseGPUTexture(m_device, m_cloudNoiseTexture);
     if (m_environmentFallbackCubemap) SDL_ReleaseGPUTexture(m_device, m_environmentFallbackCubemap);
@@ -489,6 +502,8 @@ void SdlBasicRenderer::releaseResources() {
     m_skyPipeline = nullptr;
     m_shadowPipeline = nullptr;
     m_selectionMaskPipeline = nullptr;
+    m_highlightMaskPipeline = nullptr;
+    m_highlightFillPipeline = nullptr;
     m_selectionMaskDoubleSidedPipeline = nullptr;
     m_selectionOutlinePipeline = nullptr;
     m_terrainGuidePipeline = nullptr;
@@ -503,6 +518,7 @@ void SdlBasicRenderer::releaseResources() {
     m_fragmentShader = nullptr;
     m_shadowFragmentShader = nullptr;
     m_selectionMaskFragmentShader = nullptr;
+    m_highlightFillFragmentShader = nullptr;
     m_selectionOutlineVertexShader = nullptr;
     m_selectionOutlineFragmentShader = nullptr;
     m_terrainGuideVertexShader = nullptr;
@@ -513,6 +529,7 @@ void SdlBasicRenderer::releaseResources() {
     m_cloudFragmentShader = nullptr;
     m_particleVertexShader = nullptr;
     m_particleFragmentShader = nullptr;
+    m_highlightRibbonPipeline = nullptr;
     m_environmentPrefilterVertexShader = nullptr;
     m_environmentPrefilterFragmentShader = nullptr;
     m_surfaceMarkVertexShader = nullptr;
@@ -525,13 +542,14 @@ void SdlBasicRenderer::releaseResources() {
     m_cloudSampler = nullptr;
     m_particleVertexBuffer = nullptr;
     m_particleVertexCapacity = 0;
+    m_highlightRibbonVertexBuffer = nullptr;
+    m_highlightRibbonVertexCapacity = 0;
     m_environmentPrefilterSampler = nullptr;
     m_surfaceMarkSampler = nullptr;
     m_surfaceMarkDepthSampler = nullptr;
     m_whiteTexture = nullptr;
     m_colorTarget = nullptr;
     m_depthTarget = nullptr;
-    m_shadowTarget = nullptr;
     m_cloudNoiseTexture = nullptr;
     m_environmentFallbackCubemap = nullptr;
     m_skyboxSourceCubemap = nullptr;
@@ -608,7 +626,7 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
     fi.entrypoint = "PSMain";
     fi.format = format;
     fi.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-    fi.num_samplers = 9;
+    fi.num_samplers = 11;
     fi.num_uniform_buffers = 2;
     m_fragmentShader = SDL_CreateGPUShader(&device, &fi);
     if (!m_fragmentShader) {
@@ -859,6 +877,13 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
     }
     SDL_GPUColorTargetDescription surfaceMarkTarget{};
     surfaceMarkTarget.format = COLOR_FORMAT;
+    surfaceMarkTarget.blend_state.enable_blend = true;
+    surfaceMarkTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    surfaceMarkTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    surfaceMarkTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    surfaceMarkTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    surfaceMarkTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    surfaceMarkTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
     surfaceMarkPi.target_info.num_color_targets = 1;
     surfaceMarkPi.target_info.color_target_descriptions = &surfaceMarkTarget;
     surfaceMarkPi.fragment_shader = m_surfaceMarkFragmentShader;
@@ -952,6 +977,60 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
     m_selectionMaskDoubleSidedPipeline = SDL_CreateGPUGraphicsPipeline(&device, &maskPi);
     if (!m_selectionMaskDoubleSidedPipeline) {
         error = sdlError("SDL_CreateGPUGraphicsPipeline(selection mask double-sided)");
+        releaseResources();
+        m_device = nullptr;
+        return false;
+    }
+    maskPi.depth_stencil_state.enable_depth_test = false;
+    m_highlightMaskPipeline = SDL_CreateGPUGraphicsPipeline(&device, &maskPi);
+    if (!m_highlightMaskPipeline) {
+        error = sdlError("SDL_CreateGPUGraphicsPipeline(highlight mask)");
+        releaseResources();
+        m_device = nullptr;
+        return false;
+    }
+
+    SDL_GPUShaderCreateInfo highlightShaderInfo{};
+    highlightShaderInfo.format = fi.format;
+    highlightShaderInfo.entrypoint = "PSMain";
+    highlightShaderInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+    highlightShaderInfo.num_uniform_buffers = 1;
+    if (metal) {
+        highlightShaderInfo.code = highlight_fill_gpu_fragment_msl;
+        highlightShaderInfo.code_size = sizeof(highlight_fill_gpu_fragment_msl);
+    } else if (fi.format == SDL_GPU_SHADERFORMAT_DXIL) {
+        highlightShaderInfo.code = highlight_fill_gpu_fragment_dxil;
+        highlightShaderInfo.code_size = sizeof(highlight_fill_gpu_fragment_dxil);
+    } else {
+        highlightShaderInfo.code = highlight_fill_gpu_fragment_spirv;
+        highlightShaderInfo.code_size = sizeof(highlight_fill_gpu_fragment_spirv);
+    }
+    m_highlightFillFragmentShader = SDL_CreateGPUShader(&device, &highlightShaderInfo);
+    if (!m_highlightFillFragmentShader) {
+        error = sdlError("SDL_CreateGPUShader(highlight fill)");
+        releaseResources();
+        m_device = nullptr;
+        return false;
+    }
+    SDL_GPUGraphicsPipelineCreateInfo highlightPi = pi;
+    SDL_GPUColorTargetDescription highlightTarget{};
+    highlightTarget.format = COLOR_FORMAT;
+    highlightTarget.blend_state.enable_blend = true;
+    highlightTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    highlightTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    highlightTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    highlightTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    highlightTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    highlightTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    highlightPi.fragment_shader = m_highlightFillFragmentShader;
+    highlightPi.target_info.color_target_descriptions = &highlightTarget;
+    highlightPi.target_info.has_depth_stencil_target = false;
+    highlightPi.depth_stencil_state.enable_depth_test = false;
+    highlightPi.depth_stencil_state.enable_depth_write = false;
+    highlightPi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    m_highlightFillPipeline = SDL_CreateGPUGraphicsPipeline(&device, &highlightPi);
+    if (!m_highlightFillPipeline) {
+        error = sdlError("SDL_CreateGPUGraphicsPipeline(highlight fill)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -1398,6 +1477,17 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         m_device = nullptr;
         return false;
     }
+    SDL_GPUGraphicsPipelineCreateInfo highlightRibbonPi = particlePi;
+    highlightRibbonPi.target_info.has_depth_stencil_target = false;
+    highlightRibbonPi.depth_stencil_state.enable_depth_test = false;
+    highlightRibbonPi.depth_stencil_state.enable_depth_write = false;
+    m_highlightRibbonPipeline = SDL_CreateGPUGraphicsPipeline(&device, &highlightRibbonPi);
+    if (!m_highlightRibbonPipeline) {
+        error = sdlError("SDL_CreateGPUGraphicsPipeline(highlight ribbon)");
+        releaseResources();
+        m_device = nullptr;
+        return false;
+    }
     const std::array<SdlBasicVertex, 6> cloudVertices = {{
         {{{-1.0f, 0.0f, -1.0f}}, {{0.0f, 0.0f}}}, {{{1.0f, 0.0f, -1.0f}}, {{8.0f, 0.0f}}},
         {{{1.0f, 0.0f, 1.0f}}, {{8.0f, 8.0f}}}, {{{1.0f, 0.0f, 1.0f}}, {{8.0f, 8.0f}}},
@@ -1741,7 +1831,9 @@ bool SdlBasicRenderer::ensureTargets(unsigned width, unsigned height, std::strin
 }
 
 bool SdlBasicRenderer::ensureShadowTarget(std::string& error) {
-    if (m_shadowTarget) return true;
+    if (std::ranges::all_of(m_shadowTargets, [](SDL_GPUTexture* target) { return target != nullptr; })) {
+        return true;
+    }
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
     info.format = DEPTH_FORMAT;
@@ -1750,10 +1842,21 @@ bool SdlBasicRenderer::ensureShadowTarget(std::string& error) {
     info.layer_count_or_depth = 1;
     info.num_levels = 1;
     info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    m_shadowTarget = SDL_CreateGPUTexture(m_device, &info);
-    if (!m_shadowTarget) {
-        error = sdlError("SDL_CreateGPUTexture(shadow)");
-        return false;
+    std::array<SDL_GPUTexture*, 3> candidates{};
+    for (auto& candidate : candidates) {
+        candidate = SDL_CreateGPUTexture(m_device, &info);
+        if (!candidate) {
+            for (auto*& created : candidates) {
+                if (created) SDL_ReleaseGPUTexture(m_device, created);
+                created = nullptr;
+            }
+            error = sdlError("SDL_CreateGPUTexture(shadow cascade)");
+            return false;
+        }
+    }
+    for (std::size_t i = 0; i < m_shadowTargets.size(); ++i) {
+        if (m_shadowTargets[i]) SDL_ReleaseGPUTexture(m_device, m_shadowTargets[i]);
+        m_shadowTargets[i] = candidates[i];
     }
     return true;
 }
@@ -1854,7 +1957,7 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
     }
     enum class Pass { Scene, Sky, Shadow };
     const auto drawPass = [&](SDL_GPURenderPass* pass, Pass kind,
-                              std::span<const SdlBasicCube> draws) -> bool {
+                              std::span<const SdlBasicCube> draws, unsigned cascade = 0) -> bool {
         const bool shadowPass = kind == Pass::Shadow;
         const bool skyPass = kind == Pass::Sky;
         SDL_GPUGraphicsPipeline* boundPipeline = nullptr;
@@ -1906,9 +2009,9 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
                 }
                 const bool clampOverlay = skyPass &&
                     cube.faceUvScale[0] == 1.0f && cube.faceUvScale[1] == 1.0f;
-                const std::array<SDL_GPUTextureSamplerBinding, 9> samplerBindings = {
+                const std::array<SDL_GPUTextureSamplerBinding, 11> samplerBindings = {
                     SDL_GPUTextureSamplerBinding{texture, m_sampler},
-                    SDL_GPUTextureSamplerBinding{shadows ? m_shadowTarget : m_whiteTexture, m_shadowSampler},
+                    SDL_GPUTextureSamplerBinding{shadows ? m_shadowTargets[0] : m_whiteTexture, m_shadowSampler},
                     SDL_GPUTextureSamplerBinding{overlayTexture, clampOverlay ? m_skySampler : m_sampler},
                     SDL_GPUTextureSamplerBinding{materialTexture, m_sampler},
                     SDL_GPUTextureSamplerBinding{decalTexture, m_sampler},
@@ -1918,23 +2021,31 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
                     SDL_GPUTextureSamplerBinding{m_skyboxPrefilteredCubemap
                                                      ? m_skyboxPrefilteredCubemap
                                                      : m_environmentFallbackCubemap,
-                                                 m_environmentPrefilterSampler}};
+                                                 m_environmentPrefilterSampler},
+                    SDL_GPUTextureSamplerBinding{shadows ? m_shadowTargets[1] : m_whiteTexture, m_shadowSampler},
+                    SDL_GPUTextureSamplerBinding{shadows ? m_shadowTargets[2] : m_whiteTexture, m_shadowSampler}};
                 SDL_BindGPUFragmentSamplers(pass, 0, samplerBindings.data(),
                                             static_cast<Uint32>(samplerBindings.size()));
             } else {
                 SDL_GPUTextureSamplerBinding binding{texture, m_sampler};
                 SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
             }
-            std::array<float, 56> u{};
+            std::array<float, 88> u{};
             std::copy(cube.modelViewProjection.begin(), cube.modelViewProjection.end(), u.begin());
-            std::copy(cube.shadowModelViewProjection.begin(), cube.shadowModelViewProjection.end(),
-                      u.begin() + 16);
-            std::copy(cube.color.begin(), cube.color.end(), u.begin() + 32);
-            u[36] = shadowPass ? 1.0f : 0.0f;
-            u[37] = skyPass ? 1.0f : 0.0f;
-            u[38] = effectTime;
-            u[39] = cube.liquid ? 1.0f : 0.0f;
-            std::copy(cube.modelMatrix.begin(), cube.modelMatrix.end(), u.begin() + 40);
+            for (unsigned i = 0; i < 3; ++i) {
+                std::copy(cube.shadowModelViewProjections[i].begin(), cube.shadowModelViewProjections[i].end(),
+                          u.begin() + 16 + i * 16);
+            }
+            if (shadowPass && cascade < 3) {
+                std::copy(cube.shadowModelViewProjections[cascade].begin(),
+                          cube.shadowModelViewProjections[cascade].end(), u.begin() + 16);
+            }
+            std::copy(cube.color.begin(), cube.color.end(), u.begin() + 64);
+            u[68] = shadowPass ? 1.0f : 0.0f;
+            u[69] = skyPass ? 1.0f : 0.0f;
+            u[70] = effectTime;
+            u[71] = cube.liquid ? 1.0f : 0.0f;
+            std::copy(cube.modelMatrix.begin(), cube.modelMatrix.end(), u.begin() + 72);
             SDL_PushGPUVertexUniformData(&commandBuffer, 0, u.data(), sizeof(u));
             if (shadowPass) {
                 const std::array<float, 4> shadowParams = {
@@ -1995,26 +2106,26 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
     };
 
     if (shadows) {
-        SDL_GPUDepthStencilTargetInfo shadowDepth{};
-        shadowDepth.texture = m_shadowTarget;
-        shadowDepth.load_op = SDL_GPU_LOADOP_CLEAR;
-        shadowDepth.store_op = SDL_GPU_STOREOP_STORE;
-        shadowDepth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
-        shadowDepth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-        shadowDepth.clear_depth = 1.0f;
-        SDL_GPURenderPass* shadowPass = SDL_BeginGPURenderPass(&commandBuffer, nullptr, 0, &shadowDepth);
-        if (!shadowPass) {
-            error = sdlError("SDL_BeginGPURenderPass(shadow)");
-            return false;
-        }
-        const SDL_GPUViewport shadowViewport{
-            0.0f, 0.0f, static_cast<float>(SHADOW_MAP_SIZE), static_cast<float>(SHADOW_MAP_SIZE),
-            0.0f, 1.0f};
-        SDL_SetGPUViewport(shadowPass, &shadowViewport);
-        const bool shadowDrawn = drawPass(shadowPass, Pass::Shadow, cubes);
-        SDL_EndGPURenderPass(shadowPass);
-        if (!shadowDrawn) {
-            return false;
+        for (unsigned cascade = 0; cascade < 3; ++cascade) {
+            SDL_GPUDepthStencilTargetInfo shadowDepth{};
+            shadowDepth.texture = m_shadowTargets[cascade];
+            shadowDepth.load_op = SDL_GPU_LOADOP_CLEAR;
+            shadowDepth.store_op = SDL_GPU_STOREOP_STORE;
+            shadowDepth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+            shadowDepth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+            shadowDepth.clear_depth = 1.0f;
+            SDL_GPURenderPass* shadowPass = SDL_BeginGPURenderPass(&commandBuffer, nullptr, 0, &shadowDepth);
+            if (!shadowPass) {
+                error = sdlError("SDL_BeginGPURenderPass(shadow)");
+                return false;
+            }
+            const SDL_GPUViewport shadowViewport{
+                0.0f, 0.0f, static_cast<float>(SHADOW_MAP_SIZE), static_cast<float>(SHADOW_MAP_SIZE),
+                0.0f, 1.0f};
+            SDL_SetGPUViewport(shadowPass, &shadowViewport);
+            const bool shadowDrawn = drawPass(shadowPass, Pass::Shadow, cubes, cascade);
+            SDL_EndGPURenderPass(shadowPass);
+            if (!shadowDrawn) return false;
         }
     }
 
@@ -2049,6 +2160,12 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
             uniforms.lights = lighting.lights;
             uniforms.environmentParams = {1.0f, static_cast<float>(ENVIRONMENT_PREFILTER_MIPS - 1),
                                           lighting.shadowDistance, lighting.shadowFadeDistance};
+            uniforms.shadowSplits = {lighting.shadowCascades.splits[0], lighting.shadowCascades.splits[1],
+                                     lighting.shadowCascades.splits[2], lighting.shadowCascades.valid ? 1.0f : 0.0f};
+            uniforms.shadowBlendWidths = {lighting.shadowCascades.blendWidths[0],
+                                          lighting.shadowCascades.blendWidths[1], 0.0f, 0.0f};
+            uniforms.shadowCameraForward = {lighting.shadowCameraForward[0], lighting.shadowCameraForward[1],
+                                            lighting.shadowCameraForward[2], 0.0f};
             SDL_PushGPUFragmentUniformData(&commandBuffer, 1, &uniforms, sizeof(uniforms));
         }
         return result;
@@ -2478,9 +2595,15 @@ environment_update_done:
                 {m_whiteTexture, m_surfaceMarkSampler}, {m_whiteTexture, m_surfaceMarkDepthSampler}};
             SDL_BindGPUFragmentSamplers(depthPass, 0, depthBindings, 2);
             for (const auto& cube : cubes) {
-                if (!cube.owner || std::find(mark.targets.begin(), mark.targets.end(), cube.owner) == mark.targets.end()) continue;
+                if (!cube.owner ||
+                    std::find(mark.targets.begin(), mark.targets.end(), cube.owner) == mark.targets.end()) {
+                    continue;
+                }
                 pushMarkVertex(mark, cube);
-                if (!drawMesh(*depthPass, cube, error)) { SDL_EndGPURenderPass(depthPass); return false; }
+                if (!drawMesh(*depthPass, cube, error)) {
+                    SDL_EndGPURenderPass(depthPass);
+                    return false;
+                }
             }
             SDL_EndGPURenderPass(depthPass);
             SDL_GPUColorTargetInfo color{};
@@ -2500,15 +2623,24 @@ environment_update_done:
             SDL_SetGPUViewport(overlayPass, &viewport);
             SDL_BindGPUGraphicsPipeline(overlayPass, m_surfaceMarkPipeline);
             const auto markTexture = resolveTexture(mark.texture, error);
-            if (!markTexture) { SDL_EndGPURenderPass(overlayPass); return false; }
+            if (!markTexture) {
+                SDL_EndGPURenderPass(overlayPass);
+                return false;
+            }
             SDL_GPUTextureSamplerBinding bindings[2] = {
                 {markTexture, m_surfaceMarkSampler}, {m_surfaceMarkDepthTarget, m_surfaceMarkDepthSampler}};
             SDL_BindGPUFragmentSamplers(overlayPass, 0, bindings, 2);
             for (const auto& cube : cubes) {
-                if (!cube.owner || std::find(mark.targets.begin(), mark.targets.end(), cube.owner) == mark.targets.end()) continue;
+                if (!cube.owner ||
+                    std::find(mark.targets.begin(), mark.targets.end(), cube.owner) == mark.targets.end()) {
+                    continue;
+                }
                 pushVertex(cube);
                 pushFragment(mark, cube);
-                if (!drawMesh(*overlayPass, cube, error)) { SDL_EndGPURenderPass(overlayPass); return false; }
+                if (!drawMesh(*overlayPass, cube, error)) {
+                    SDL_EndGPURenderPass(overlayPass);
+                    return false;
+                }
             }
             SDL_EndGPURenderPass(overlayPass);
         }
@@ -2519,7 +2651,8 @@ SDL_GPUTexture* SdlBasicRenderer::colorTarget() const { return m_colorTarget; }
 
 bool SdlBasicRenderer::drawOutline(SDL_GPUCommandBuffer& commandBuffer, SDL_GPUTexture& destination,
                                    std::span<const SdlBasicCube> draws, const Color4& color,
-                                   float thickness, std::string& error, float effectTime) {
+                                   float thickness, std::string& error, float effectTime,
+                                   bool wallThrough) {
     error.clear();
     if (!m_device || !m_depthTarget || !m_selectionMaskPipeline || !m_selectionOutlinePipeline) {
         error = "SdlBasicRenderer: outline resources are not initialized";
@@ -2554,8 +2687,9 @@ bool SdlBasicRenderer::drawOutline(SDL_GPUCommandBuffer& commandBuffer, SDL_GPUT
     SDL_SetGPUViewport(mask, &viewport);
     bool valid = true;
     for (const auto& cube : draws) {
-        SDL_BindGPUGraphicsPipeline(mask, cube.doubleSided ? m_selectionMaskDoubleSidedPipeline
-                                                            : m_selectionMaskPipeline);
+        SDL_BindGPUGraphicsPipeline(mask, wallThrough ? m_highlightMaskPipeline
+                                                      : (cube.doubleSided ? m_selectionMaskDoubleSidedPipeline
+                                                                          : m_selectionMaskPipeline));
         const auto texture = resolveTexture(cube.texture, error);
         if (!texture) {
             valid = false;
@@ -2563,11 +2697,20 @@ bool SdlBasicRenderer::drawOutline(SDL_GPUCommandBuffer& commandBuffer, SDL_GPUT
         }
         SDL_GPUTextureSamplerBinding textureBinding{texture, m_sampler};
         SDL_BindGPUFragmentSamplers(mask, 0, &textureBinding, 1);
-        std::array<float, 56> uniforms{};
+        std::array<float, 88> uniforms{};
         std::copy(cube.modelViewProjection.begin(), cube.modelViewProjection.end(), uniforms.begin());
-        std::copy(cube.modelMatrix.begin(), cube.modelMatrix.end(), uniforms.begin() + 40);
-        uniforms[38] = effectTime;
-        uniforms[39] = cube.liquid ? 1.0f : 0.0f;
+        std::copy(cube.shadowModelViewProjections[0].begin(),
+                  cube.shadowModelViewProjections[0].end(), uniforms.begin() + 16);
+        std::copy(cube.shadowModelViewProjections[1].begin(),
+                  cube.shadowModelViewProjections[1].end(), uniforms.begin() + 32);
+        std::copy(cube.shadowModelViewProjections[2].begin(),
+                  cube.shadowModelViewProjections[2].end(), uniforms.begin() + 48);
+        std::copy(cube.color.begin(), cube.color.end(), uniforms.begin() + 64);
+        uniforms[68] = 0.0f;
+        uniforms[69] = 0.0f;
+        uniforms[70] = effectTime;
+        uniforms[71] = cube.liquid ? 1.0f : 0.0f;
+        std::copy(cube.modelMatrix.begin(), cube.modelMatrix.end(), uniforms.begin() + 72);
         SDL_PushGPUVertexUniformData(&commandBuffer, 0, uniforms.data(), sizeof(uniforms));
         const std::array<float, 4> alphaParams = {
             0.0f, 0.0f, cube.alphaThreshold, cube.useTextureAlpha ? 1.0f : 0.0f};
@@ -2599,6 +2742,133 @@ bool SdlBasicRenderer::drawOutline(SDL_GPUCommandBuffer& commandBuffer, SDL_GPUT
     SDL_PushGPUFragmentUniformData(&commandBuffer, 0, uniforms.data(), sizeof(uniforms));
     SDL_DrawGPUPrimitives(outline, 3, 1, 0, 0);
     SDL_EndGPURenderPass(outline);
+    return true;
+}
+
+bool SdlBasicRenderer::drawHighlightFill(SDL_GPUCommandBuffer& commandBuffer,
+                                         SDL_GPUTexture& destination,
+                                         std::span<const SdlBasicCube> draws,
+                                         const Color4& color, std::string& error,
+                                         float effectTime) {
+    error.clear();
+    if (!m_device || !m_highlightFillPipeline) {
+        error = "SdlBasicRenderer: highlight fill resources are not initialized";
+        return false;
+    }
+    if (draws.empty()) return true;
+    SDL_GPUColorTargetInfo target{};
+    target.texture = &destination;
+    target.load_op = SDL_GPU_LOADOP_LOAD;
+    target.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(&commandBuffer, &target, 1, nullptr);
+    if (!pass) {
+        error = sdlError("SDL_BeginGPURenderPass(highlight fill)");
+        return false;
+    }
+    SDL_GPUViewport viewport{};
+    viewport.w = static_cast<float>(m_width);
+    viewport.h = static_cast<float>(m_height);
+    viewport.max_depth = 1.0f;
+    SDL_SetGPUViewport(pass, &viewport);
+    SDL_BindGPUGraphicsPipeline(pass, m_highlightFillPipeline);
+    const std::array<float, 4> colorUniform = {color.r, color.g, color.b, color.a};
+    SDL_PushGPUFragmentUniformData(&commandBuffer, 0, colorUniform.data(), sizeof(colorUniform));
+    for (const auto& cube : draws) {
+        SDL_BindGPUGraphicsPipeline(pass, m_highlightFillPipeline);
+        std::array<float, 88> uniforms{};
+        std::copy(cube.modelViewProjection.begin(), cube.modelViewProjection.end(), uniforms.begin());
+        std::copy(cube.shadowModelViewProjections[0].begin(),
+                  cube.shadowModelViewProjections[0].end(), uniforms.begin() + 16);
+        std::copy(cube.shadowModelViewProjections[1].begin(),
+                  cube.shadowModelViewProjections[1].end(), uniforms.begin() + 32);
+        std::copy(cube.shadowModelViewProjections[2].begin(),
+                  cube.shadowModelViewProjections[2].end(), uniforms.begin() + 48);
+        std::copy(cube.color.begin(), cube.color.end(), uniforms.begin() + 64);
+        uniforms[68] = 0.0f;
+        uniforms[69] = 0.0f;
+        uniforms[70] = effectTime;
+        uniforms[71] = cube.liquid ? 1.0f : 0.0f;
+        std::copy(cube.modelMatrix.begin(), cube.modelMatrix.end(), uniforms.begin() + 72);
+        SDL_PushGPUVertexUniformData(&commandBuffer, 0, uniforms.data(), sizeof(uniforms));
+        if (!drawMesh(*pass, cube, error)) {
+            SDL_EndGPURenderPass(pass);
+            return false;
+        }
+    }
+    SDL_EndGPURenderPass(pass);
+    return true;
+}
+
+bool SdlBasicRenderer::drawHighlightRibbons(
+    SDL_GPUCommandBuffer& commandBuffer, SDL_GPUTexture& destination,
+    std::span<const SdlParticleVertex> vertices,
+    const std::array<float, 16>& view, const std::array<float, 16>& projection,
+    std::string& error) {
+    error.clear();
+    if (!m_device || !m_highlightRibbonPipeline) {
+        error = "SdlBasicRenderer: highlight ribbon resources are not initialized";
+        return false;
+    }
+    if (vertices.empty()) return true;
+    const Uint32 bytes = static_cast<Uint32>(vertices.size() * sizeof(SdlParticleVertex));
+    if (!m_highlightRibbonVertexBuffer || m_highlightRibbonVertexCapacity < bytes) {
+        if (m_highlightRibbonVertexBuffer) SDL_ReleaseGPUBuffer(m_device, m_highlightRibbonVertexBuffer);
+        SDL_GPUBufferCreateInfo info{};
+        info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+        info.size = bytes;
+        m_highlightRibbonVertexBuffer = SDL_CreateGPUBuffer(m_device, &info);
+        m_highlightRibbonVertexCapacity = m_highlightRibbonVertexBuffer ? bytes : 0;
+        if (!m_highlightRibbonVertexBuffer) {
+            error = sdlError("SDL_CreateGPUBuffer(highlight ribbon)");
+            return false;
+        }
+    }
+    SDL_GPUTransferBufferCreateInfo transferInfo{};
+    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transferInfo.size = bytes;
+    SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(m_device, &transferInfo);
+    if (!transfer) {
+        error = sdlError("SDL_CreateGPUTransferBuffer(highlight ribbon)");
+        return false;
+    }
+    void* mapped = SDL_MapGPUTransferBuffer(m_device, transfer, false);
+    if (!mapped) {
+        SDL_ReleaseGPUTransferBuffer(m_device, transfer);
+        error = sdlError("SDL_MapGPUTransferBuffer(highlight ribbon)");
+        return false;
+    }
+    std::memcpy(mapped, vertices.data(), bytes);
+    SDL_UnmapGPUTransferBuffer(m_device, transfer);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(&commandBuffer);
+    if (!copy) {
+        SDL_ReleaseGPUTransferBuffer(m_device, transfer);
+        error = sdlError("SDL_BeginGPUCopyPass(highlight ribbon)");
+        return false;
+    }
+    SDL_GPUTransferBufferLocation source{transfer, 0};
+    SDL_GPUBufferRegion destinationRegion{m_highlightRibbonVertexBuffer, 0, bytes};
+    SDL_UploadToGPUBuffer(copy, &source, &destinationRegion, true);
+    SDL_EndGPUCopyPass(copy);
+    SDL_GPUColorTargetInfo colorTarget{};
+    colorTarget.texture = &destination;
+    colorTarget.load_op = SDL_GPU_LOADOP_LOAD;
+    colorTarget.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(&commandBuffer, &colorTarget, 1, nullptr);
+    if (!pass) {
+        SDL_ReleaseGPUTransferBuffer(m_device, transfer);
+        error = sdlError("SDL_BeginGPURenderPass(highlight ribbon)");
+        return false;
+    }
+    SDL_BindGPUGraphicsPipeline(pass, m_highlightRibbonPipeline);
+    SDL_GPUBufferBinding binding{m_highlightRibbonVertexBuffer, 0};
+    SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+    std::array<float, 32> uniforms{};
+    std::copy(view.begin(), view.end(), uniforms.begin());
+    std::copy(projection.begin(), projection.end(), uniforms.begin() + 16);
+    SDL_PushGPUVertexUniformData(&commandBuffer, 0, uniforms.data(), sizeof(uniforms));
+    SDL_DrawGPUPrimitives(pass, static_cast<Uint32>(vertices.size()), 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+    SDL_ReleaseGPUTransferBuffer(m_device, transfer);
     return true;
 }
 
