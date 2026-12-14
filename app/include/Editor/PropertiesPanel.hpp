@@ -7,6 +7,7 @@
 #include <vector>
 
 class CommandHistory;
+class ImagePreviewProvider;
 
 // キューブ/Attachment指定ピッカーの共有状態（EditorManager / PropertiesPanel / ViewportPanel で共有）
 struct PickerState {
@@ -45,6 +46,7 @@ public:
     TerrainBrushState* m_terrainBrush = nullptr;
     DecalPlaceState*   m_decalPlace   = nullptr;
     bool readOnly = false;
+    ImagePreviewProvider* m_imagePreviewProvider = nullptr;
 
     PropertiesPanel();
     void onRender() override;

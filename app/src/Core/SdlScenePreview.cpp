@@ -1,4 +1,5 @@
 #include <Core/SdlScenePreview.hpp>
+#include <Core/SelfCheck.hpp>
 #include <Core/SdlHighlight.hpp>
 #include <Core/RenderRibbons.hpp>
 
@@ -539,7 +540,7 @@ SDL_GPUTransferBuffer* recordReadback(SDL_GPUDevice* device, SDL_GPUCommandBuffe
 
 bool finishReadback(SDL_GPUDevice* device, SDL_GPUTransferBuffer* transfer,
                     SDL_GPUFence* fence, unsigned width, unsigned height,
-                    const std::filesystem::path& path, std::string& error) {
+                    const std::filesystem::path& path, std::string& error, bool writeRaw = false) {
     if (!fence || !SDL_WaitForGPUFences(device, true, &fence, 1)) {
         error = SDL_GetError();
         if (fence) SDL_ReleaseGPUFence(device, fence);
@@ -562,6 +563,17 @@ bool finishReadback(SDL_GPUDevice* device, SDL_GPUTransferBuffer* transfer,
     SDL_UnmapGPUTransferBuffer(device, transfer);
     SDL_ReleaseGPUFence(device, fence);
     SDL_ReleaseGPUTransferBuffer(device, transfer);
+    if (writeRaw) {
+        SelfCheck::Image image;
+        image.width = static_cast<int>(width);
+        image.height = static_cast<int>(height);
+        image.rgba = pixels;
+        const auto rawPath = path.parent_path() / "render.rgba";
+        if (!SelfCheck::writeRawImage(AssetPath::toStored(rawPath), image)) {
+            error = "Could not write raw capture: " + AssetPath::toStored(rawPath);
+            return false;
+        }
+    }
     return PngWriter::writeRgba8(path, static_cast<int>(width), static_cast<int>(height), pixels, &error);
 }
 
@@ -1613,12 +1625,12 @@ bool captureSdlSceneFrame(SdlGpuWindow& window, SdlGpuWindow::Frame& frame,
                          SDL_GPUTexture* source, unsigned width, unsigned height,
                          const std::string& outputDir, std::string& error) {
     return captureSdlFrameToPng(window, frame, source, width, height,
-        std::filesystem::u8path(outputDir) / "render.png", error);
+        std::filesystem::u8path(outputDir) / "render.png", error, true);
 }
 
 bool captureSdlFrameToPng(SdlGpuWindow& window, SdlGpuWindow::Frame& frame,
                           SDL_GPUTexture* source, unsigned width, unsigned height,
-                          const std::filesystem::path& outputPath, std::string& error) {
+                          const std::filesystem::path& outputPath, std::string& error, bool writeRaw) {
     auto* transfer = recordReadback(window.device(), frame.command, source, width, height, error);
     if (!transfer) {
         std::string retireError;
@@ -1633,7 +1645,7 @@ bool captureSdlFrameToPng(SdlGpuWindow& window, SdlGpuWindow::Frame& frame,
         return false;
     }
     return finishReadback(window.device(), transfer, fence, width, height,
-                          outputPath, error);
+                          outputPath, error, writeRaw);
 }
 
 bool captureSdlTargetToPng(SDL_GPUDevice& device, SDL_GPUCommandBuffer& command,

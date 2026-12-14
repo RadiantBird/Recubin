@@ -118,6 +118,7 @@ public:
     void setWorkspace(Workspace* ws);
     // Host-owned renderer shared by primary and secondary viewports.
     void setViewportSceneRenderer(ViewportSceneRenderer* renderer);
+    void setImagePreviewProvider(ImagePreviewProvider* provider);
     bool consumeConfirmedClose();
     // Runtime TextFile overlay service is owned by LuauEngine and may be
     // replaced when a scene is loaded; the code editor keeps only a borrow.

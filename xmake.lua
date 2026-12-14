@@ -145,6 +145,7 @@ for _, source in ipairs(all_sources) do
        vendor ~= "app/src/Core/SdlImGuiBackend.cpp" and
        vendor ~= "app/src/Core/SdlGameGuiResources.cpp" and
        vendor ~= "app/src/Core/SdlSurfaceGuiRenderer.cpp" and
+       vendor ~= "app/src/Core/SdlImagePreviewCache.cpp" and
        vendor ~= "app/src/Core/SdlStudioViewportRenderer.cpp" and
        vendor ~= "app/src/Core/PostEffectSpirv.cpp" and
        not vendor:startswith("app/src/imgui/") and
@@ -421,7 +422,8 @@ target("Recubin")
     if has_config("sdl-gpu-preview") then
         configure_scene_preview("studio")
         add_defines("RECUBIN_SDL_GPU_STUDIO")
-        add_files("app/src/Core/SdlPreviewImGui.cpp", "app/src/Core/SdlStudioViewportRenderer.cpp")
+        add_files("app/src/Core/SdlPreviewImGui.cpp", "app/src/Core/SdlStudioViewportRenderer.cpp",
+                  "app/src/Core/SdlImagePreviewCache.cpp")
     end
     configure_binary(false)
     if is_plat("windows") then

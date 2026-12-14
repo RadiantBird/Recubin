@@ -1,4 +1,6 @@
 #include <Editor/PropertiesPanel.hpp>
+#include <Editor/ImagePreviewUi.hpp>
+#include <Editor/GuiAutomation.hpp>
 #include <Editor/CommandHistory.hpp>
 #include <Editor/UiHelpers.hpp>
 #include <Editor/Localization.hpp>
@@ -293,7 +295,8 @@ static void drawInstanceReferenceField(Instance* owner,
 }
 
 static void drawFilePathField(Instance* owner, const PropertyDesc& desc,
-                              CommandHistory* history, bool tableValue = false) {
+                              CommandHistory* history, ImagePreviewProvider* imagePreviewProvider,
+                              bool tableValue = false) {
     if (!owner || desc.type != PropType::String || !desc.get || !desc.set) return;
 
     std::string dialogLabel(desc.editorDialogLabel);
@@ -327,8 +330,10 @@ static void drawFilePathField(Instance* owner, const PropertyDesc& desc,
             else PropertyRegistry::writeValue(owner, desc, after);
         }
     }
+    GuiAutomation::registerLastItem("Properties/FilePath/" + std::string(owner->getFullPath()) + "/" +
+                                    std::string(desc.name));
     if (ImGui::IsItemHovered() && !current.empty()) {
-        ImGui::SetTooltip("%s", current.c_str());
+        drawImagePreviewTooltip(imagePreviewProvider, current);
     }
     ImGui::NewLine();
     if (ImGui::Button(Loc::t(Loc::LocKey::Browse))) {
@@ -357,7 +362,8 @@ static void drawFilePathField(Instance* owner, const PropertyDesc& desc,
 }
 
 static void renderSchemaInspector(Instance* inst, const char* className,
-                                  CommandHistory* history, PickerState* picker) {
+                                  CommandHistory* history, PickerState* picker,
+                                  ImagePreviewProvider* imagePreviewProvider) {
     (void)className;
     static PropValue s_before;  // 編集開始時の値（同時編集は1つなので単一でよい）
     if (!ImGui::BeginTable("##properties_single", 2,
@@ -398,7 +404,7 @@ static void renderSchemaInspector(Instance* inst, const char* className,
         ImGui::TextUnformatted(d.name.data(), d.name.data() + d.name.size());
         ImGui::TableSetColumnIndex(1);
         if (d.editorWidget == EditorWidget::FilePath) {
-            drawFilePathField(inst, d, history, true);
+            drawFilePathField(inst, d, history, imagePreviewProvider, true);
             continue;
         }
         if (!d.instanceRefClass.empty()) {
@@ -1494,7 +1500,8 @@ void PropertiesPanel::onRender() {
 
     // Instance 側 schema の基底→派生集合だけを描画する。通常 property の
     // class-specific UI はここへ流れ、特殊な adapter/action だけが下に残る。
-    renderSchemaInspector(inst, inst->getClassName().c_str(), m_history, m_picker);
+    renderSchemaInspector(inst, inst->getClassName().c_str(), m_history, m_picker,
+                          m_imagePreviewProvider);
 
     // ---- SurfaceMark (空間からの投影画像) ----
     if (inst->getClassName() == "SurfaceMark") {
@@ -1929,6 +1936,9 @@ void PropertiesPanel::onRender() {
         for (int i = 0; i < 6; i++) {
             ImGui::LabelText(s_skyboxLabels[i], "%s",
                 sb->skyboxPaths[i].empty() ? "(none)" : sb->skyboxPaths[i].c_str());
+            GuiAutomation::registerLastItem("Properties/SkyboxFace/" + std::to_string(i));
+            if (ImGui::IsItemHovered() && !sb->skyboxPaths[i].empty())
+                drawImagePreviewTooltip(m_imagePreviewProvider, sb->skyboxPaths[i]);
             std::string btnId = locId(Loc::LocKey::Browse, "##skybox") + std::to_string(i);
             if (ImGui::Button(btnId.c_str())) {
                 std::string path = getPlatform().openFileDialog({{"Image (*.png;*.jpg;*.bmp;*.tga;*.svg)", "*.png;*.jpg;*.bmp;*.tga;*.svg"}});

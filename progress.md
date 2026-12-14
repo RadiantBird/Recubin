@@ -1097,3 +1097,12 @@
 - Windows xmake Release の Studio build 成功。アプリ内 UI automation の `capture` と `capture_window` で、Highlight、SurfaceMark、LiquidCube、ParticleEmitter のメインと分離 viewport を Vulkan/D3D12 で取得。Highlight の分離画像は両 GPU で SHA256 一致。SurfaceMark の分離画像で投影と遮蔽を確認。粒子と波は時間依存のため画像全体の一致は判定しない。
 - 検証用レイアウトと画像は `build/sdl-gpu-validation/multi-*`。分離 window の capture にはメイン window の外へ配置したレイアウトを使用。異なる DPI・IME・相対マウス、画像プレビュー、起動と配布、既定化は未完。Skybox allocation failure は安全な注入点がなく実機失敗未検証。
 - 次: Studio 画像プレビューの SDL texture 所有権と更新・解放を移行し、入力・配布工程へ進む。
+
+## 2026-12-15 SDL GPU Studio プレビュー・起動・配布
+
+- Content Browser と Properties の画像／Skybox 面を SDL GPU テクスチャで表示。更新・削除を検出し、使用終了フレームの送信後に解放する。
+- Engine のネットワークと EditorTest を SDL GPU に接続し、Studio の LocalServer クライアントへ選択ドライバーを渡す。固定アスペクトの描画、GUI、入力座標を同じ矩形に合わせた。SDL の自己チェックは PNG と生 RGBA を保存する。
+- Studio 配布とゲーム Packager は SDL3、glslang、DXC/DXIL、Luar と launcher を必須として検出。相対実行ファイルパスで DLL 探索が失敗する問題を修正。配布時の Custom GLSL 参照も検査する。
+- Windows xmake Release の Recubin、RecubinEngine、RecubinTest、RecubinRuntime が成功。asset-path、runtime-launch-args、package-integrity の各回帰が成功。両 GPU で Studio 画像プレビューの差し替え／削除をアプリ内 capture で確認。クリーンな Studio 配布物を PATH 制限下で両 GPU 起動し capture。配布ゲームの GLSL 編集、構文エラー時の成功版維持、初回エラー時の素通しを両 GPU で確認。直接接続ホストと EditorTest クライアントも両 GPU で成功。
+- 検証生成物は build/sdl-gpu-validation に保存。実際の Studio LocalServer 操作、異なる DPI、IME、相対マウス、ゲーム GUI と ProximityPrompt の実入力は未検証。単一モニターのため DPI 跨ぎは実機確認待ち。Skybox GPU allocation failure も未検証。
+- 次: Studio／Engine の入力と表示範囲を確認し、残る SDL 経路の依存を整理する。SDL GPU の既定化、プレビュー引数・ビルドフラグ廃止、旧描画の撤去は未完。SDK は対象外、Metal 実機は macOS 後続工程。

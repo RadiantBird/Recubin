@@ -8,6 +8,7 @@ class Instance;
 class Workspace;
 class CommandHistory;
 class AssetDialogs;
+class ImagePreviewProvider;
 
 // ===================================================
 //  ContentBrowserPanel  — assets/ ディレクトリのファイル一覧
@@ -19,6 +20,7 @@ public:
     Workspace**     workspace        = nullptr;
     CommandHistory* m_history        = nullptr;
     AssetDialogs*   m_assetDialogs   = nullptr;
+    ImagePreviewProvider* m_imagePreviewProvider = nullptr;
 
     ContentBrowserPanel();
     void onRender() override;

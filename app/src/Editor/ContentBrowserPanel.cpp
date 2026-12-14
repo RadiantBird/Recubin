@@ -2,6 +2,9 @@
 #include <Editor/Localization.hpp>
 #include <Editor/AssetDialogs.hpp>
 #include <Editor/SceneHierarchyPanel.hpp>
+#include <Editor/ImagePreviewUi.hpp>
+#include <Editor/GuiAutomation.hpp>
+#include <Util/AssetPath.hpp>
 #include <Instances/FileRef.hpp>
 #include <include/imgui/imgui.h>
 #include <filesystem>
@@ -60,6 +63,7 @@ void ContentBrowserPanel::drawDirectory(const fs::path& path) {
         if (ImGui::Selectable(label.c_str(), false)) {
             currentPath = d.path();
         }
+        GuiAutomation::registerLastItem("ContentBrowser/Directory/" + AssetPath::toStored(d.path()));
     }
 
     // ファイル
@@ -75,6 +79,7 @@ void ContentBrowserPanel::drawDirectory(const fs::path& path) {
 
         std::string label = icon + f.path().filename().string();
         ImGui::Selectable(label.c_str(), false);
+        GuiAutomation::registerLastItem("ContentBrowser/File/" + AssetPath::toStored(f.path()));
 
         // ---- 右クリックコンテキストメニュー ----
         std::string popupId = "cb_ctx##" + f.path().generic_string();
@@ -107,7 +112,11 @@ void ContentBrowserPanel::drawDirectory(const fs::path& path) {
         }
 
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", f.path().string().c_str());
+            const std::string storedPath = AssetPath::toStored(f.path());
+            if (isPreviewImagePath(storedPath))
+                drawImagePreviewTooltip(m_imagePreviewProvider, storedPath);
+            else
+                ImGui::SetTooltip("%s", storedPath.c_str());
         }
     }
 }

@@ -29,9 +29,14 @@ Windowsでも日本語を含む `gameName`／`outputDir` をそのままパッ�
 ## 出力形式
 
 Windowsでは従来どおり、`{outputDir}/{gameName}` のフォルダを出力する。フォルダ直下に
-`RecubinEngine.exe`、必要なDLL、任意の`launcher.exe`、`startup.yaml`、`README.txt`、
+`RecubinEngine.exe`、SDL GPU実行に必要な`SDL3.dll`、`glslang.dll`、
+`glslang-default-resource-limits.dll`、`dxcompiler.dll`、`dxil.dll`、
+`luar_compiler.dll`、任意の`launcher.exe`、`startup.yaml`、`README.txt`、
 `assets/`、`shaders/`を配置する。`RecubinEngine.exe`がエディターの隣にない場合は、
 エディターを代わりに同梱せずパッケージを失敗させる。
+これらのDLLはエディター実行ファイルの隣から検証・コピーし、`luar_compiler.dll`だけは
+ビルド出力の`dlls/`サブディレクトリから取得する。必須DLLが欠落またはコピーに失敗した
+場合は、ビルド環境のPATHへフォールバックせず、理由をログへ出してパッケージを失敗させる。
 
 `assets/fonts/`はシーンからの参照有無にかかわらず、エンジン標準のランタイムリソースとして
 必ず同梱する。これにより、TextLabel／TextButtonの字形と文字幅、BillboardGui内での縮小結果が
@@ -84,8 +89,8 @@ Packager::package(cfg, log)
        .luar      → LuarCompiler で Luau に変換（!include 展開済み）してから .luauc に変換（失敗時はソースをコピー）
        それ以外   → 拡張子で assets/{image,sound,scripts} に振り分けてコピー
   6. YAML 内の旧パスを新しい相対パスへ書き換えて assets/scenes/{gameName}.rcbn に出力
-  7. エディターの隣にあるRecubinEngine（Windowsは.exe）をコピー。見つからない場合は失敗
-     （Windowsのみlauncher.exeと同ディレクトリの全DLLもコピー）
+  7. エディターの隣にあるRecubinEngine（Windowsは.exe）とWindowsの必須ランタイムDLLをコピー。
+     見つからない場合やコピーに失敗した場合は失敗（Windowsのみlauncher.exeと同ディレクトリの全DLLもコピー）
   8. startup.yaml（GameName / StartScene）と README.txt を出力
   9. macOSではInfo.plistを生成し、ルートAppImageがあれば内蔵writerでAppIcon.icnsを生成
  10. macOSでは完成したApp Bundle全体をad-hoc署名し、厳格検証する

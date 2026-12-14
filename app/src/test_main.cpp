@@ -9588,6 +9588,17 @@ int runAssetPathRegression() {
         editorFile << "editor";
         std::ofstream runtimeFile(tempRoot / "RecubinEngine.exe", std::ios::binary);
         runtimeFile << "runtime";
+        std::ofstream launcherFile(tempRoot / "launcher.exe", std::ios::binary);
+        launcherFile << "launcher";
+        for (const char* runtimeDll : {
+                 "SDL3.dll", "glslang.dll", "glslang-default-resource-limits.dll",
+                 "dxcompiler.dll", "dxil.dll" }) {
+            std::ofstream dllFile(tempRoot / runtimeDll, std::ios::binary);
+            dllFile << runtimeDll;
+        }
+        std::filesystem::create_directories(tempRoot / "dlls", ec);
+        std::ofstream luarCompilerFile(tempRoot / "dlls/luar_compiler.dll", std::ios::binary);
+        luarCompilerFile << "luar compiler";
 #endif
         std::ofstream sceneFile(tempRoot / "scene.yaml", std::ios::binary);
         sceneFile << "recubin:\n"
@@ -9702,6 +9713,16 @@ int runAssetPathRegression() {
         expect(packaged && std::filesystem::exists(packageContentRoot / "assets/scripts/hello.luauc") &&
                    packagedScene.find("ContentPath: assets/scripts/hello.luauc") != std::string::npos,
                "packager transpiles a .luar script (Luar -> Luau) into assets/scripts/*.luauc");
+#ifndef __APPLE__
+        expect(packaged && std::filesystem::exists(packageContentRoot / "launcher.exe") &&
+                   std::filesystem::exists(packageContentRoot / "SDL3.dll") &&
+                   std::filesystem::exists(packageContentRoot / "glslang.dll") &&
+                   std::filesystem::exists(packageContentRoot / "glslang-default-resource-limits.dll") &&
+                   std::filesystem::exists(packageContentRoot / "dxcompiler.dll") &&
+                   std::filesystem::exists(packageContentRoot / "dxil.dll") &&
+                   std::filesystem::exists(packageContentRoot / "luar_compiler.dll"),
+               "packager copies the Windows launcher and required runtime DLLs");
+#endif
         expect(packaged && std::filesystem::exists(packageContentRoot / "assets/gui/label.png") &&
                    std::filesystem::exists(packageContentRoot / "assets/ambient/rain.ogg") &&
                    packagedScene.find("Image: assets/gui/label.png") != std::string::npos &&
@@ -12637,6 +12658,8 @@ bool prepareProject(const fs::path& repo, const fs::path& project, AssetTable& a
     ok &= copyAsset(repo, project, "assets/imported/SMG/external/shootpistol.mp3", "assets/sound/shoot.mp3");
     ok &= writeFile(project / "assets/scripts/integrity.luau", std::string("print(\"") + SCRIPT_MARKER + "\")\n");
     ok &= writeFile(project / "assets/text/notes.txt", "package integrity text file\n");
+    ok &= writeFile(project / "assets/effects/integrity.glsl",
+                    "#version 450\nvoid main() { }\n");
     assets.byExtension = {
         {".png", "assets/image/recubin.png"}, {".jpg", "assets/image/bliss.jpg"},
         {".glb", "assets/models/head.glb"},   {".rcanim", "assets/anims/walk.rcanim"},
@@ -12802,8 +12825,13 @@ std::shared_ptr<System> buildScene(const AssetTable& assets, const fs::path& pro
     for (const std::string& className : plainClasses) {
         auto instance = create(className, "Integrity" + className);
         if (!instance) continue;
-        // 既定の PostEffect（CRT）は画面全体を歪めて目視確認しにくくするので、存在だけ確かめる
-        if (className == "PostEffect") writeProperty(*instance, "Enabled", PropValue(false));
+        // 既定の PostEffect（CRT）は画面全体を歪めて目視確認しにくくするので、存在だけ確かめる。
+        // Custom shader path is still included to verify shader references survive packaging.
+        if (className == "PostEffect") {
+            writeProperty(*instance, "Enabled", PropValue(false));
+            writeProperty(*instance, "Type", PropValue(static_cast<int>(PostEffectKind::Custom)));
+            writeProperty(*instance, "FragmentShaderFile", PropValue("assets/effects/integrity.glsl"));
+        }
         workspace->addChild(instance);
         createdClasses.push_back(className);
     }
@@ -12975,13 +13003,40 @@ static int runPackageIntegrity(int argc, char* argv[]) {
     printLines("packager warnings", packagerWarnings);
     if (!packaged) return 1;
     const fs::path gameDir = packageRoot / GAME_NAME;
+    const fs::path packagedScenePath = gameDir / "assets/scenes/IntegrityCheck.rcbn";
+    const std::string packagedScene = readText(packagedScenePath);
+    expect(std::filesystem::is_regular_file(gameDir / "assets/effects/integrity.glsl") &&
+               packagedScene.find("FragmentShaderFile: assets/effects/integrity.glsl") != std::string::npos,
+           "packaged custom GLSL shader and scene reference are present");
+    const std::vector<std::string> requiredRuntimeFiles = {
+        "RecubinEngine.exe",
+        "SDL3.dll",
+        "glslang.dll",
+        "glslang-default-resource-limits.dll",
+        "dxcompiler.dll",
+        "dxil.dll",
+        "luar_compiler.dll"
+    };
+    bool requiredRuntimeFilesPresent = true;
+    for (const std::string& fileName : requiredRuntimeFiles) {
+        const bool present = fs::is_regular_file(gameDir / fileName);
+        requiredRuntimeFilesPresent &= present;
+        if (!present) {
+            std::cout << "[PackageIntegrity] missing packaged runtime dependency: "
+                      << (gameDir / fileName).string() << '\n';
+        }
+    }
+    expect(packaged && requiredRuntimeFilesPresent,
+           "packaged game contains all SDL GPU runtime dependencies");
 
     // 3. パッケージ前（元シーン）とパッケージ後で自己チェックを実行する
     const int sourceExit = runProcess(project,
-        "\"" + engine.string() + "\" --scene " + SCENE_PATH + " --self-check \"" + sourceOut.string() + "\"",
+        "\"" + engine.string() + "\" --gpu-driver vulkan --scene " + SCENE_PATH +
+            " --self-check \"" + sourceOut.string() + "\"",
         work / "source.log");
     const int packagedExit = runProcess(gameDir,
-        "\"" + (gameDir / "RecubinEngine.exe").string() + "\" --self-check \"" + packagedOut.string() + "\"",
+        "\"" + (gameDir / "RecubinEngine.exe").string() + "\" --gpu-driver vulkan --self-check \"" +
+            packagedOut.string() + "\"",
         work / "packaged.log");
     expect(sourceExit == 0, "source scene self-check exits cleanly (exit " + std::to_string(sourceExit) + ")");
     expect(packagedExit == 0, "packaged game self-check exits cleanly (exit " + std::to_string(packagedExit) + ")");

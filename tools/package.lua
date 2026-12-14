@@ -147,6 +147,10 @@ function main(config, output_root)
         local redist = path.join(root, "redist", "vc_redist.x64.exe")
         require_file(redist, "Visual C++ Redistributable installer")
         require_file(path.join(build_dir, "dlls", "luar_compiler.dll"), "Built Luar compiler DLL")
+        for _, library in ipairs({"SDL3.dll", "glslang.dll", "glslang-default-resource-limits.dll",
+                                  "dxcompiler.dll", "dxil.dll"}) do
+            require_file(path.join(build_dir, library), "Built SDL GPU runtime dependency")
+        end
     end
 
     local shaders_source = path.join(root, "shaders")
@@ -171,10 +175,10 @@ function main(config, output_root)
         if not copy_tree(built_dll_dir, path.join(package_dir, "dlls")) then
             raise("built DLL directory not found: " .. built_dll_dir)
         end
-        -- Keep optional SDL GPU runtime and shader compiler DLLs beside the executables.
+        -- SDL GPU and runtime shader compilation require these beside the executables.
         for _, library in ipairs({"SDL3.dll", "glslang.dll", "glslang-default-resource-limits.dll",
                                   "dxcompiler.dll", "dxil.dll"}) do
-            copy_optional(path.join(build_dir, library), path.join(package_dir, library))
+            copy_file(path.join(build_dir, library), path.join(package_dir, library))
         end
     end
     copy_tree(shaders_source, path.join(package_dir, "shaders"))

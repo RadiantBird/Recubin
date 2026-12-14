@@ -32,6 +32,7 @@
 #include <Core/GameGuiDrawing.hpp>
 #include <Core/SdlGameGuiResources.hpp>
 #include <Core/SdlSurfaceGuiRenderer.hpp>
+#include <Core/ScreenGuiLayout.hpp>
 #include <Core/TerrainStreamer.hpp>
 #endif
 #include <Core/RuntimeFrame.hpp>
@@ -261,6 +262,40 @@ static bool parseServerAddress(const std::string& value,
     return true;
 }
 
+#ifdef RECUBIN_SDL_GPU_PREVIEW
+static bool clearSdlSwapchain(SDL_GPUCommandBuffer& command,
+                              SDL_GPUTexture& swapchain,
+                              std::string& error) {
+    SDL_GPUColorTargetInfo target{};
+    target.texture = &swapchain;
+    target.load_op = SDL_GPU_LOADOP_CLEAR;
+    target.store_op = SDL_GPU_STOREOP_STORE;
+    target.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f};
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(&command, &target, 1, nullptr);
+    if (!pass) {
+        error = std::string("SDL swapchain clear failed: ") + SDL_GetError();
+        return false;
+    }
+    SDL_EndGPURenderPass(pass);
+    return true;
+}
+
+static void blitSdlSceneFrameToArea(SDL_GPUCommandBuffer& command,
+                                    SDL_GPUTexture& source,
+                                    SDL_GPUTexture& destination,
+                                    unsigned sourceWidth, unsigned sourceHeight,
+                                    unsigned destinationX, unsigned destinationY,
+                                    unsigned destinationWidth, unsigned destinationHeight) {
+    SDL_GPUBlitInfo blit{};
+    blit.source = {&source, 0, 0, 0, 0, sourceWidth, sourceHeight};
+    blit.destination = {&destination, 0, 0, destinationX, destinationY,
+                       destinationWidth, destinationHeight};
+    blit.load_op = SDL_GPU_LOADOP_LOAD;
+    blit.filter = SDL_GPU_FILTER_LINEAR;
+    SDL_BlitGPUTexture(&command, &blit);
+}
+#endif
+
 // ===================================================
 //  --self-check: パッケージ前後の比較用に、画面とインスタンスツリーを書き出す
 // ===================================================
@@ -431,9 +466,8 @@ int main(int argc, char* argv[]) {
     }
     const bool networkRequested = networkModeCount == 1;
     const bool sdlRuntime = runtimeArgs.gpuDriver && !runtimeArgs.gpuPreview;
-    if (sdlRuntime && (networkRequested || runtimeArgs.editorTest ||
-                       runtimeArgs.uiAutomationScene || runtimeArgs.uiAutomationSettings)) {
-        RCBN_ERROR("--gpu-driver currently supports standalone play");
+    if (sdlRuntime && (runtimeArgs.uiAutomationScene || runtimeArgs.uiAutomationSettings)) {
+        RCBN_ERROR("--gpu-driver does not support runtime UI automation");
         return -1;
     }
 #ifndef RECUBIN_SDL_GPU_PREVIEW
@@ -654,7 +688,7 @@ int main(int argc, char* argv[]) {
                 quitRuntime = !continueRuntime;
             }
 #endif
-            while (!continueRuntime && !quitRuntime && !glfwWindowShouldClose(window)) {
+            while (!continueRuntime && !quitRuntime && window && !glfwWindowShouldClose(window)) {
                 glfwPollEvents();
                 ImGui_ImplOpenGL3_NewFrame();
                 ImGui_ImplGlfw_NewFrame();
@@ -725,18 +759,36 @@ int main(int argc, char* argv[]) {
             const ConnectionError error = configOk
                 ? NetworkManager::get().getConnectionError()
                 : ConnectionError::MissingConfig;
-            glfwTerminate();
+            if (window) glfwTerminate();
             return -(10 + static_cast<int>(error));
         }
 
-        double lastTick = glfwGetTime();
-        while (!glfwWindowShouldClose(window)) {
-            const double now = glfwGetTime();
-            NetworkManager::get().update(static_cast<float>(now - lastTick));
+        auto lastTick = std::chrono::steady_clock::now();
+        bool networkWindowClosed = false;
+        while (true) {
+            const auto now = std::chrono::steady_clock::now();
+            const float delta = std::chrono::duration<float>(now - lastTick).count();
+            NetworkManager::get().update(delta);
             lastTick = now;
-            glfwPollEvents();
+#ifdef RECUBIN_SDL_GPU_PREVIEW
+            if (sdlWindow) {
+                SDL_Event event;
+                while (SDL_PollEvent(&event)) {
+                    if (event.type == SDL_EVENT_QUIT ||
+                        event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+                        networkWindowClosed = true;
+                    }
+                    SDLInputBackend::processEvent(event);
+                }
+            } else
+#endif
+            {
+                if (glfwWindowShouldClose(window)) networkWindowClosed = true;
+                glfwPollEvents();
+            }
             const ConnectionState state = NetworkManager::get().getConnectionState();
-            if (state == ConnectionState::Connected || state == ConnectionState::Failed) break;
+            if (networkWindowClosed || state == ConnectionState::Connected ||
+                state == ConnectionState::Failed) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         if (NetworkManager::get().getConnectionState() == ConnectionState::Failed) {
@@ -744,12 +796,12 @@ int main(int argc, char* argv[]) {
             RCBN_ERROR("Network startup failed: "
                        << NetworkManager::connectionErrorToString(error));
             NetworkManager::get().shutdown();
-            glfwTerminate();
+            if (window) glfwTerminate();
             return -(10 + static_cast<int>(error));
         }
-        if (glfwWindowShouldClose(window)) {
+        if (networkWindowClosed) {
             NetworkManager::get().shutdown();
-            glfwTerminate();
+            if (window) glfwTerminate();
             return 0;
         }
         if (netArgs.asHost) {
@@ -763,14 +815,14 @@ int main(int argc, char* argv[]) {
         if (id == 0 || !user->applyNetworkIdentity(id)) {
             RCBN_ERROR("Failed to apply canonical local network identity");
             NetworkManager::get().shutdown();
-            glfwTerminate();
+            if (window) glfwTerminate();
             return -1;
         }
         const std::string characterName = NetworkIdentity::characterName(id);
         if (workspace->children.contains(characterName)) {
             RCBN_ERROR("Canonical local character collision for " << characterName);
             NetworkManager::get().shutdown();
-            glfwTerminate();
+            if (window) glfwTerminate();
             return -1;
         }
     }
@@ -1092,11 +1144,20 @@ int main(int argc, char* argv[]) {
                     break;
                 }
             }
-            const unsigned width = selfCheck ? SELF_CHECK_WIDTH : frame.width;
-            const unsigned height = selfCheck ? SELF_CHECK_HEIGHT : frame.height;
-            const Matrix4 projection = sdlSceneViewProjection(*user, static_cast<float>(width) / height);
-            if (!sdlScene->draw(*workspace, projection, user->cpos, user->forward, user->up, 60.0f, effectTime,
-                                *frame.command, width, height, error, {}, &sdlSurfaceGui->layers())) {
+            const unsigned windowWidth = selfCheck ? SELF_CHECK_WIDTH : frame.width;
+            const unsigned windowHeight = selfCheck ? SELF_CHECK_HEIGHT : frame.height;
+            ScreenGuiLayout::Rect lockedArea{
+                0.0f, 0.0f, static_cast<float>(windowWidth), static_cast<float>(windowHeight)};
+            const bool aspectLocked = !selfCheck &&
+                ScreenGuiLayout::lockedAspectArea(
+                    *workspace, lockedArea, lockedArea);
+            const unsigned drawWidth = static_cast<unsigned>(std::max(1.0f, lockedArea.w));
+            const unsigned drawHeight = static_cast<unsigned>(std::max(1.0f, lockedArea.h));
+            const Matrix4 projection = sdlSceneViewProjection(
+                *user, static_cast<float>(drawWidth) / drawHeight);
+            if (!sdlScene->draw(*workspace, projection, user->cpos, user->forward, user->up,
+                                60.0f, effectTime, *frame.command, drawWidth, drawHeight,
+                                error, {}, &sdlSurfaceGui->layers())) {
                 RCBN_ERROR("SDL GPU scene draw failed: " << error);
                 if (sdlImGui) ImGui::EndFrame();
                 if (!sdlWindow->submit(frame, nullptr, &error)) RCBN_ERROR(error);
@@ -1104,15 +1165,24 @@ int main(int argc, char* argv[]) {
                 break;
             }
             if (sdlImGui) {
-                int windowWidth = static_cast<int>(width);
-                int windowHeight = static_cast<int>(height);
-                SDL_GetWindowSize(sdlWindow->window(), &windowWidth, &windowHeight);
-                const float logicalWidth = static_cast<float>((std::max)(1, windowWidth));
-                const float logicalHeight = static_cast<float>((std::max)(1, windowHeight));
+                int logicalWindowWidth = static_cast<int>(windowWidth);
+                int logicalWindowHeight = static_cast<int>(windowHeight);
+                SDL_GetWindowSize(sdlWindow->window(), &logicalWindowWidth, &logicalWindowHeight);
+                const float pixelScaleX = static_cast<float>(windowWidth) /
+                    static_cast<float>((std::max)(1, logicalWindowWidth));
+                const float pixelScaleY = static_cast<float>(windowHeight) /
+                    static_cast<float>((std::max)(1, logicalWindowHeight));
+                const float logicalWidth = static_cast<float>((std::max)(1, logicalWindowWidth));
+                const float logicalHeight = static_cast<float>((std::max)(1, logicalWindowHeight));
+                const float logicalAreaX = lockedArea.x / pixelScaleX;
+                const float logicalAreaY = lockedArea.y / pixelScaleY;
+                const float logicalAreaWidth = lockedArea.w / pixelScaleX;
+                const float logicalAreaHeight = lockedArea.h / pixelScaleY;
                 GameGuiRenderContext context = GameGuiDrawing::makeContext(
-                    0.0f, 0.0f, logicalWidth, logicalHeight,
+                    logicalAreaX, logicalAreaY, logicalAreaWidth, logicalAreaHeight,
                     user->cpos, user->forward, user->right, user->up,
-                    height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f,
+                    drawHeight > 0 ? static_cast<float>(drawWidth) /
+                        static_cast<float>(drawHeight) : 1.0f,
                     false);
                 const bool inputEnabled = focused;
                 ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
@@ -1129,7 +1199,10 @@ int main(int argc, char* argv[]) {
                         luauEngine->onGuiButtonActivated(button);
                     },
                     inputEnabled);
-                if (inputEnabled && !activated) {
+                if (inputEnabled && !activated && (!aspectLocked ||
+                    ScreenGuiLayout::Rect{logicalAreaX, logicalAreaY,
+                        logicalAreaWidth, logicalAreaHeight}.contains(ImGui::GetMousePos().x,
+                                                                       ImGui::GetMousePos().y))) {
                     if (auto* button = sdlSurfaceGui->clickedButton(*workspace, context)) {
                         luauEngine->onGuiButtonActivated(button);
                     }
@@ -1146,12 +1219,26 @@ int main(int argc, char* argv[]) {
                 }
             }
             if (frame.swapchain) {
-                blitSdlSceneFrame(*frame.command, *sdlScene->colorTarget(), *frame.swapchain, width, height);
+                if (!clearSdlSwapchain(*frame.command, *frame.swapchain, error)) {
+                    RCBN_ERROR(error);
+                    networkExitCode = -1;
+                    break;
+                }
+                if (aspectLocked) {
+                    blitSdlSceneFrameToArea(*frame.command, *sdlScene->colorTarget(),
+                        *frame.swapchain, drawWidth, drawHeight,
+                        static_cast<unsigned>(lockedArea.x),
+                        static_cast<unsigned>(lockedArea.y),
+                        drawWidth, drawHeight);
+                } else {
+                    blitSdlSceneFrame(*frame.command, *sdlScene->colorTarget(),
+                                      *frame.swapchain, drawWidth, drawHeight);
+                }
             }
             if (selfCheck && selfCheckFrame + 1 >= SELF_CHECK_FRAMES) {
                 selfCheckCaptured = true;
                 selfCheckCaptureOk = captureSdlSceneFrame(*sdlWindow, frame, sdlScene->colorTarget(),
-                    width, height, *runtimeArgs.selfCheckDir, error);
+                    drawWidth, drawHeight, *runtimeArgs.selfCheckDir, error);
                 if (!selfCheckCaptureOk) RCBN_ERROR("SDL GPU capture failed: " << error);
             } else if (!sdlWindow->submit(frame, nullptr, &error)) {
                 RCBN_ERROR("SDL GPU frame submission failed: " << error);

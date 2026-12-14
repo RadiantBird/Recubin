@@ -34,6 +34,10 @@ static bool isScript(const std::string& path) {
     return endsWith(path, ".luau") || endsWith(path, ".lua") || endsWith(path, ".luar");
 }
 
+static bool isShader(const std::string& path) {
+    return endsWith(path, ".glsl");
+}
+
 static std::string assetSubdir(const std::string& path) {
     std::string ext = AssetPath::toStored(AssetPath::fromStored(path).extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
@@ -766,21 +770,55 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
 
     // Copy shader files (shaders/*.glsl) — Renderer looks for them at "shaders/..." relative to cwd
     {
-        fs::path shaderSrcDir("shaders");
+        const fs::path editorDir = AssetPath::fromStored(cfg.engineExePath).parent_path();
+        const std::vector<fs::path> shaderCandidates = {
+            fs::path("shaders"),
+            editorDir / "shaders",
+            editorDir.parent_path() / "shaders"
+        };
+        fs::path shaderSrcDir;
+        for (const fs::path& candidate : shaderCandidates) {
+            std::error_code candidateEc;
+            if (!fs::is_directory(candidate, candidateEc)) continue;
+            for (fs::directory_iterator it(candidate, candidateEc), end;
+                 !candidateEc && it != end; it.increment(candidateEc)) {
+                if (it->is_regular_file(candidateEc) && it->path().extension() == ".glsl") {
+                    shaderSrcDir = candidate;
+                    break;
+                }
+            }
+            if (!shaderSrcDir.empty()) break;
+        }
         fs::path shaderDstDir = gameDir / "shaders";
         fs::create_directories(shaderDstDir, ec);
+        if (ec) {
+            log("[ERROR] Cannot create shader output folder: " + AssetPath::toStored(shaderDstDir) +
+                " : " + ec.message());
+            return false;
+        }
         int shaderCount = 0;
-        if (fs::exists(shaderSrcDir)) {
+        if (!shaderSrcDir.empty()) {
             for (auto& entry : fs::directory_iterator(shaderSrcDir, ec)) {
+                if (ec) break;
                 if (entry.path().extension() == ".glsl") {
-                    if (copyFile(entry.path(), shaderDstDir / entry.path().filename(), log)) {
-                        ++shaderCount;
+                    if (!copyFile(entry.path(), shaderDstDir / entry.path().filename(), log)) {
+                        log("[ERROR] Failed to package runtime shader: " + AssetPath::toStored(entry.path()));
+                        return false;
                     }
+                    ++shaderCount;
                 }
             }
         }
-        if (shaderCount > 0) log("[OK] Shaders copied: " + std::to_string(shaderCount) + " file(s)");
-        else log("[WARN] No .glsl files found in shaders/ — rendering may be broken");
+        if (ec) {
+            log("[ERROR] Shader directory enumeration failed: " + AssetPath::toStored(shaderSrcDir) +
+                " : " + ec.message());
+            return false;
+        }
+        if (shaderCount > 0) {
+            log("[OK] Shaders copied: " + std::to_string(shaderCount) + " file(s)");
+        } else {
+            log("[WARN] No .glsl files found in shaders/ — rendering may be broken");
+        }
     }
 
     // Load scene YAML
@@ -830,6 +868,10 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
             if (fs::exists(legacySource)) src = legacySource;
         }
         if (!fs::exists(src)) {
+            if (isShader(rawPath)) {
+                log("[ERROR] Shader file not found: " + rawPath);
+                return false;
+            }
             log("[WARN] File not found, skipping: " + rawPath);
             continue;
         }
@@ -872,6 +914,9 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
                 const std::string storedRel = AssetPath::toStored(rel);
                 pathMap[rawPath] = storedRel;
                 log("[OK] Copied: " + rawPath + " -> " + storedRel);
+            } else if (isShader(rawPath)) {
+                log("[ERROR] Failed to package shader: " + rawPath);
+                return false;
             }
         }
     }
@@ -959,7 +1004,7 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
         log("[ERROR] Editor executable path is empty; cannot locate RecubinEngine.exe");
         return false;
     }
-    const fs::path exeDir = AssetPath::fromStored(cfg.engineExePath).parent_path();
+    const fs::path exeDir = fs::absolute(AssetPath::fromStored(cfg.engineExePath)).parent_path();
     const fs::path runtime = exeDir / "RecubinEngine.exe";
     if (!fs::exists(runtime) || !fs::is_regular_file(runtime)) {
         log("[ERROR] RecubinEngine.exe not found next to editor executable: " + AssetPath::toStored(runtime));
@@ -971,22 +1016,53 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
     }
     log("[OK] Runtime: RecubinEngine.exe");
 
-    // Copy launcher.exe
+    // The Windows package entry point must be present beside the runtime.
     fs::path launcher = exeDir / "launcher.exe";
-    if (fs::exists(launcher)) {
-        copyFile(launcher, gameDir / "launcher.exe", log);
-        log("[OK] launcher.exe");
-    } else {
-        log("[WARN] launcher.exe not found — run 'py build.py launcher Release' first");
+    if (!fs::is_regular_file(launcher) || !copyFile(launcher, gameDir / "launcher.exe", log)) {
+        log("[ERROR] Required launcher.exe could not be packaged: " + AssetPath::toStored(launcher));
+        return false;
+    }
+    log("[OK] launcher.exe");
+
+    // SDL GPU and shader compiler DLLs are required by RecubinEngine.  xmake
+    // emits luar_compiler.dll into the target's dlls subdirectory; do not
+    // depend on the editor's build PATH to find any of these files.
+    const std::vector<std::pair<std::string, fs::path>> requiredRuntimeDlls = {
+        {"SDL3.dll", exeDir / "SDL3.dll"},
+        {"glslang.dll", exeDir / "glslang.dll"},
+        {"glslang-default-resource-limits.dll", exeDir / "glslang-default-resource-limits.dll"},
+        {"dxcompiler.dll", exeDir / "dxcompiler.dll"},
+        {"dxil.dll", exeDir / "dxil.dll"},
+        {"luar_compiler.dll", exeDir / "dlls" / "luar_compiler.dll"}
+    };
+    for (const auto& [name, source] : requiredRuntimeDlls) {
+        if (!fs::is_regular_file(source)) {
+            log("[ERROR] Required runtime DLL not found: " + name +
+                " (expected " + AssetPath::toStored(source) + ")");
+            return false;
+        }
+        if (!copyFile(source, gameDir / name, log)) {
+            log("[ERROR] Failed to package required runtime DLL: " + name);
+            return false;
+        }
+        log("[OK] Required runtime DLL: " + name);
     }
 
     // Copy all DLLs from the same directory
-    for (auto& entry : fs::directory_iterator(exeDir, ec)) {
-        if (entry.path().extension() == ".dll") {
-            if (copyFile(entry.path(), gameDir / entry.path().filename(), log)) {
-                log("[OK] DLL: " + AssetPath::toStored(entry.path().filename()));
+    ec.clear();
+    for (fs::directory_iterator it(exeDir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().extension() == ".dll") {
+            if (!copyFile(it->path(), gameDir / it->path().filename(), log)) {
+                log("[ERROR] Failed to package runtime DLL: " + AssetPath::toStored(it->path()));
+                return false;
             }
+            log("[OK] DLL: " + AssetPath::toStored(it->path().filename()));
         }
+    }
+    if (ec) {
+        log("[ERROR] Runtime DLL directory enumeration failed: " + AssetPath::toStored(exeDir) +
+            " : " + ec.message());
+        return false;
     }
 #endif
 

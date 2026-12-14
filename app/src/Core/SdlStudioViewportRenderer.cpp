@@ -4,6 +4,7 @@
 #include <Core/SdlBasicRenderer.hpp>
 #include <Core/SdlGameGuiResources.hpp>
 #include <Core/SdlSurfaceGuiRenderer.hpp>
+#include <Core/SdlImagePreviewCache.hpp>
 #include <Core/Renderer.hpp>
 #include <Editor/ViewportSceneQueries.hpp>
 #include <Instances/BaseCube.hpp>
@@ -61,6 +62,7 @@ SdlStudioViewportRenderer::SdlStudioViewportRenderer(
       m_guiBackend(guiBackend),
       m_gameGuiResources(std::make_unique<SdlGameGuiResources>(device)),
       m_surfaceGui(std::make_unique<SdlSurfaceGuiRenderer>(device)),
+      m_imagePreviews(std::make_unique<SdlImagePreviewCache>(device)),
       m_onButtonActivated(std::move(onButtonActivated)) {
     m_gameGuiResources->initializeFonts(gameFont);
 }
@@ -98,6 +100,7 @@ void SdlStudioViewportRenderer::beginFrame(SDL_GPUCommandBuffer& commandBuffer, 
     m_elapsed = elapsed;
     m_error.clear();
     m_renderedPanes.clear();
+    m_imagePreviews->beginFrame();
     m_frameActive = true;
 }
 
@@ -112,6 +115,11 @@ void SdlStudioViewportRenderer::endFrame() {
     // these objects alive until here also keeps ImGui's texture references
     // valid while its draw data is being recorded.
     m_retiredScenes.clear();
+    m_imagePreviews->endFrame();
+}
+
+ImagePreviewProvider& SdlStudioViewportRenderer::imagePreviewProvider() {
+    return *m_imagePreviews;
 }
 
 bool SdlStudioViewportRenderer::loadWelcomeLogo(ImTextureRef& image, int& width, int& height,

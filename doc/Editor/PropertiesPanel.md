@@ -69,6 +69,9 @@ Position/Size/CFrame を一括編集できる。Position と CFrame はワール
 
 ## 依存関係
 
+画像パスと Skybox の各面は、ポインターを重ねると SDL GPU の画像プレビューを表示する。
+ファイルが削除または読み込み不能になった場合は、プレビューに理由を表示する。
+
 SurfaceMarkにはFilterModeコンボとFilterInstancesリストを表示する。任意Instance PickerによるAdd、行ごとのRemove、Clearを専用Undoコマンドで操作でき、未解決パスも編集対象として表示する。
 
 - `EditorPanel`, `Instance`, `CommandHistory`, ImGui

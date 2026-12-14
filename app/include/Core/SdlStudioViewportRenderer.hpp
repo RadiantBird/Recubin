@@ -17,6 +17,8 @@ class SdlImGuiBackend;
 class SdlSurfaceGuiRenderer;
 class GuiButton;
 class ViewportPanel;
+class ImagePreviewProvider;
+class SdlImagePreviewCache;
 
 // SDL GPU scene targets used by Studio viewports.  The renderer does not own
 // the SDL device or command buffer; the Studio frame owns both of them.
@@ -31,6 +33,7 @@ public:
 
     void beginFrame(SDL_GPUCommandBuffer& commandBuffer, float elapsed);
     void endFrame();
+    ImagePreviewProvider& imagePreviewProvider();
     bool loadWelcomeLogo(ImTextureRef& image, int& width, int& height, std::string& error);
 
     ImTextureRef renderViewport(const ViewportPanel& panel,
@@ -57,6 +60,7 @@ private:
     SdlImGuiBackend& m_guiBackend;
     std::unique_ptr<SdlGameGuiResources> m_gameGuiResources;
     std::unique_ptr<SdlSurfaceGuiRenderer> m_surfaceGui;
+    std::unique_ptr<SdlImagePreviewCache> m_imagePreviews;
     std::function<void(GuiButton*)> m_onButtonActivated;
 
     void reportError(const std::string& message);

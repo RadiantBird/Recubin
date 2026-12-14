@@ -61,6 +61,19 @@
 namespace StudioMain {
 namespace {
 
+#ifdef RECUBIN_SDL_GPU_STUDIO
+const char* sdlGpuDriverArgument(SdlGpuDriver driver)
+{
+    switch (driver) {
+        case SdlGpuDriver::Auto:        return "auto";
+        case SdlGpuDriver::Vulkan:      return "vulkan";
+        case SdlGpuDriver::Direct3D12:  return "direct3d12";
+        case SdlGpuDriver::Metal:       return "metal";
+    }
+    return "auto";
+}
+#endif
+
 void migrateLegacyLighting(
     const std::shared_ptr<System>& system,
     const std::shared_ptr<Workspace>& workspace,
@@ -727,6 +740,7 @@ private:
 #ifdef RECUBIN_SDL_GPU_STUDIO
         if (m_sdlViewportRenderer) {
             m_editor->setViewportSceneRenderer(m_sdlViewportRenderer.get());
+            m_editor->setImagePreviewProvider(&m_sdlViewportRenderer->imagePreviewProvider());
             ImTextureRef logo;
             int logoWidth = 0;
             int logoHeight = 0;
@@ -1042,6 +1056,7 @@ private:
 #ifdef RECUBIN_SDL_GPU_STUDIO
         if (m_options.gpuDriver) {
             m_sdlShouldClose = false;
+            return false;
         } else
 #endif
         glfwSetWindowShouldClose(m_window, GLFW_FALSE);
@@ -1414,6 +1429,12 @@ private:
                 "--window-title", clientName,
                 "--editor-test"
             };
+#ifdef RECUBIN_SDL_GPU_STUDIO
+            if (m_options.gpuDriver) {
+                options.arguments.insert(options.arguments.end() - 1,
+                    {"--gpu-driver", sdlGpuDriverArgument(*m_options.gpuDriver)});
+            }
+#endif
             options.workingDirectory = workingDirectory.string();
             options.outputLogPath = logPath.string();
             auto process = getPlatform().launchChildProcess(options);

@@ -2101,6 +2101,11 @@ void EditorManager::setViewportSceneRenderer(ViewportSceneRenderer* renderer) {
     }
 }
 
+void EditorManager::setImagePreviewProvider(ImagePreviewProvider* provider) {
+    if (propertiesPanel) propertiesPanel->m_imagePreviewProvider = provider;
+    if (contentBrowserPanel) contentBrowserPanel->m_imagePreviewProvider = provider;
+}
+
 void EditorManager::beginViewportRender() {
     viewportPanel->beginRender();
 }
