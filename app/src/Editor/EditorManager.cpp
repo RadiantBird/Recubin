@@ -608,6 +608,7 @@ void EditorManager::openSecondaryViewport(Workspace* ws) {
     if (!ws) return;
     auto wsSp = std::static_pointer_cast<Workspace>(ws->shared_from_this());
     auto panel = std::make_unique<ViewportPanel>();
+    panel->isOpen = true;
     panel->setSceneRenderer(viewportPanel ? viewportPanel->sceneRenderer() : nullptr);
     panel->workspace = ws;
     panel->user = m_user;
@@ -619,7 +620,8 @@ void EditorManager::openSecondaryViewport(Workspace* ws) {
     panel->m_decalPlace = &m_decalPlace;
     panel->m_weldMode   = &m_weldMode;
     panel->m_guiEdit    = &m_guiEdit;
-    panel->title = std::string(Loc::t(Loc::LocKey::PanelViewport)) + ": " + ws->Name + "###SecVP_" + std::to_string(reinterpret_cast<std::uintptr_t>(panel.get()));
+    panel->title = std::string(Loc::t(Loc::LocKey::PanelViewport)) + ": " + ws->Name +
+                   "###SecVP_" + std::to_string(m_nextSecondaryViewportId++);
     panel->m_useOwnCamera = true;
     panel->initOwnCameraFrom(*m_user);
     secondaryViewports.push_back(std::move(panel));

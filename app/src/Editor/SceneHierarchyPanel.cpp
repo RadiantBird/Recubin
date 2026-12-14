@@ -1495,7 +1495,10 @@ void SceneHierarchyPanel::renderContextMenu(Instance* inst) {
         if (ImGui::MenuItem(Loc::t(Loc::LocKey::SwitchToWorkspace)) && onSwitchWorkspace) {
             onSwitchWorkspace(ws);
         }
-        if (ImGui::MenuItem(Loc::t(Loc::LocKey::OpenInNewViewport)) && onOpenSecondaryViewport) {
+        const bool openInNewViewportClicked =
+            ImGui::MenuItem(Loc::t(Loc::LocKey::OpenInNewViewport));
+        GuiAutomation::registerLastItem("Explorer/Context/OpenInNewViewport");
+        if (openInNewViewportClicked && onOpenSecondaryViewport) {
             onOpenSecondaryViewport(ws);
         }
         ImGui::Separator();

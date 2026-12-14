@@ -20,6 +20,7 @@
 #include <Editor/AutosaveManager.hpp>
 #include <include/GLFW/glfw3.h>
 #include <memory>
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <filesystem>
@@ -217,6 +218,7 @@ public:
                              const std::shared_ptr<Instance>& parent, const ImVec2& btnSize, Args&&... args);
 
 private:
+    std::uint64_t m_nextSecondaryViewportId = 1;
     Workspace* m_workspace = nullptr;
     Instance*  m_system    = nullptr;
     User*      m_user      = nullptr;

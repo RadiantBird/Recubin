@@ -1091,3 +1091,9 @@
 - `validate-post-reload-same-stamp.ps1` を uninstrumented Engine で再実行し、Vulkan/D3D12 とも red→green→syntax error後に green成功版を保持、warning 1回。`validate-post-effects.ps1` も両 GPU で完走。Engine/Studio Windows Release build 成功。
 - Skybox environment の失敗 signature が A で記録された後、別 signature B の更新が成功しても A の抑制が残り、後で A に戻ると再試行されない状態を source review で発見。成功した更新で古い failure signature を reset するよう変更。SDL GPU texture creation の deterministic failure injection は既存経路に無く、実際の allocation failure/fallback は未検証。memory exhaustion は用いない。
 - 次: SDL allocation/prefilter failure を安全に検証する test seam の必要性と境界を設計し、複数 viewport の Particle/Liquid/SurfaceMark/Highlight を Studio で確認。item 1/2 の Windows 作業後、Studio preview/input、クリーン配布、SDL GPU 既定化/旧経路撤去へ移る。Metal hardware はmacOS工程。
+## 2026-12-15 Studio 分離ビューポート
+
+- `openSecondaryViewport` が `isOpen` を設定せず、生成直後の除去処理で分離パネルが破棄される問題を修正。保存レイアウトで使えるよう ImGui ID をポインタから単調増加 ID に変更し、Explorer の新規ビューポート操作を UI automation に登録。
+- Windows xmake Release の Studio build 成功。アプリ内 UI automation の `capture` と `capture_window` で、Highlight、SurfaceMark、LiquidCube、ParticleEmitter のメインと分離 viewport を Vulkan/D3D12 で取得。Highlight の分離画像は両 GPU で SHA256 一致。SurfaceMark の分離画像で投影と遮蔽を確認。粒子と波は時間依存のため画像全体の一致は判定しない。
+- 検証用レイアウトと画像は `build/sdl-gpu-validation/multi-*`。分離 window の capture にはメイン window の外へ配置したレイアウトを使用。異なる DPI・IME・相対マウス、画像プレビュー、起動と配布、既定化は未完。Skybox allocation failure は安全な注入点がなく実機失敗未検証。
+- 次: Studio 画像プレビューの SDL texture 所有権と更新・解放を移行し、入力・配布工程へ進む。
