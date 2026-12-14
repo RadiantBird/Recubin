@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <sstream>
@@ -63,6 +64,7 @@ std::string readFile(const std::filesystem::path& path, std::string& error) {
 struct SdlPostEffects::EffectState {
     std::filesystem::file_time_type stamp{};
     bool hasStamp = false;
+    std::chrono::steady_clock::time_point nextSourceCheck{};
     std::string sourceSnapshot;
     bool hasSourceSnapshot = false;
     bool failureReported = false;
@@ -214,22 +216,30 @@ bool SdlPostEffects::refreshEffect(EffectState& state, const std::string& path, 
     }
     const std::filesystem::path file = AssetPath::fromStored(path);
     std::error_code ec;
-    const auto stamp = std::filesystem::last_write_time(file, ec);
+    std::filesystem::file_time_type stamp{};
+    const auto now = std::chrono::steady_clock::now();
+    constexpr auto SOURCE_CHECK_INTERVAL = std::chrono::milliseconds(50);
+    if (now < state.nextSourceCheck) {
+        return state.pipeline != nullptr;
+    }
+    state.nextSourceCheck = now + SOURCE_CHECK_INTERVAL;
+    stamp = std::filesystem::last_write_time(file, ec);
     if (ec) {
         error = path + ": cannot stat shader file";
         return false;
     }
+    const bool stampChanged = !state.hasStamp || state.stamp != stamp;
+    state.stamp = stamp;
+    state.hasStamp = true;
     std::string readError;
     const std::string source = readFile(file, readError);
     if (!readError.empty()) {
         error = path + ": " + readError;
         return false;
     }
-    if (state.hasStamp && state.stamp == stamp && state.hasSourceSnapshot && state.sourceSnapshot == source) {
+    if (!stampChanged && state.hasSourceSnapshot && state.sourceSnapshot == source) {
         return state.pipeline != nullptr;
     }
-    state.stamp = stamp;
-    state.hasStamp = true;
     state.sourceSnapshot = source;
     state.hasSourceSnapshot = true;
     state.failureReported = false;

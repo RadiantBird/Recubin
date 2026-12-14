@@ -2400,6 +2400,9 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
             if (m_skyboxPrefilteredCubemap) SDL_ReleaseGPUTexture(m_device, m_skyboxPrefilteredCubemap);
             m_skyboxPrefilteredCubemap = prefilteredCubemap;
         }
+        if (!retrySuppressed) {
+            m_skyboxEnvironmentFailureSignature.reset();
+        }
         }
     }
 
