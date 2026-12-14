@@ -175,26 +175,40 @@ cbuffer MaterialLighting : register(b1, space3) {
     float4 shadowCameraForward;
 };
 
-float sampleCascadeShadow(float4 position, uint cascade) {
+float sampleCascadeShadow(float4 position, uint cascade, float3 worldNormal, float3 lightDirection) {
+    if (position.w <= 0.0) {
+        return 1.0;
+    }
     const float3 coord = position.xyz / position.w;
     const float2 uv = float2(coord.x * 0.5 + 0.5, 0.5 - coord.y * 0.5);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || coord.z < 0.0 || coord.z > 1.0) {
         return 1.0;
     }
+    const float normalLength = length(worldNormal);
+    const float lightLength = length(lightDirection);
+    const float3 normal = normalLength > 1e-4 ? worldNormal / normalLength : float3(0.0, 1.0, 0.0);
+    const float3 light = lightLength > 1e-4 ? lightDirection / lightLength : float3(0.0, 1.0, 0.0);
+    const float normalLight = saturate(dot(normal, light));
+    const float bias = max(0.0012 * (1.0 - normalLight), 0.00035);
     const float2 texel = float2(1.0 / 2048.0, 1.0 / 2048.0);
-    float result = 0.0;
+    float shadowed = 0.0;
+    float samples = 0.0;
     [unroll]
     for (int oy = -1; oy <= 1; ++oy) {
         [unroll]
         for (int ox = -1; ox <= 1; ++ox) {
             const float2 sampleUv = uv + float2(ox, oy) * texel;
+            if (sampleUv.x < 0.0 || sampleUv.x > 1.0 || sampleUv.y < 0.0 || sampleUv.y > 1.0) {
+                continue;
+            }
             const float depth = cascade == 0u ? shadowTexture.Sample(shadowSampler, sampleUv) :
                                 (cascade == 1u ? shadowTexture1.Sample(shadowSampler1, sampleUv) :
                                                  shadowTexture2.Sample(shadowSampler2, sampleUv));
-            result += coord.z - 0.002 > depth ? 0.45 : 1.0;
+            shadowed += coord.z - bias > depth ? 1.0 : 0.0;
+            samples += 1.0;
         }
     }
-    return result / 9.0;
+    return samples > 0.0 ? 1.0 - shadowed / samples : 1.0;
 }
 
 static const float PBR_PI = 3.14159265;
@@ -329,22 +343,43 @@ float4 PSMain(VSOutput input) : SV_Target0 {
         const float viewDepth = dot(input.worldPosition - cameraAndLightCount.xyz,
                                     shadowCameraForward.xyz);
         const bool cascadesValid = shadowSplits.w > 0.5;
-        uint cascade = !cascadesValid ? 0u :
-                       (viewDepth < shadowSplits.x ? 0u :
-                       (viewDepth < shadowSplits.y ? 1u : 2u));
-        float4 shadowPosition = cascade == 0u ? input.shadowPosition0 :
-                                (cascade == 1u ? input.shadowPosition1 : input.shadowPosition2);
-        shadowFactor = sampleCascadeShadow(shadowPosition, cascade);
-        const float fragmentDistance = length(input.worldPosition - cameraAndLightCount.xyz);
-        const float blendWidth = cascadesValid && cascade == 0u ? shadowBlendWidths.x :
-                                 (cascadesValid && cascade == 1u ? shadowBlendWidths.y : 0.0);
-        const float split = cascade == 0u ? shadowSplits.x : shadowSplits.y;
-        if (cascade < 2u && blendWidth > 0.0 && viewDepth > split - blendWidth) {
-            const float blend = saturate((viewDepth - (split - blendWidth)) / blendWidth);
-            const uint nextCascade = cascade + 1u;
-            const float4 nextPosition = nextCascade == 1u ? input.shadowPosition1 : input.shadowPosition2;
-            shadowFactor = lerp(shadowFactor, sampleCascadeShadow(nextPosition, nextCascade), blend);
+        const float3 shadowNormal = input.worldNormal;
+        const float3 shadowLight = sunDirection.xyz;
+        if (cascadesValid && viewDepth >= 0.0 && viewDepth <= shadowSplits.z) {
+            const uint cascade = viewDepth < shadowSplits.x ? 0u :
+                                 (viewDepth < shadowSplits.y ? 1u : 2u);
+            const float4 shadowPosition = cascade == 0u ? input.shadowPosition0 :
+                                          (cascade == 1u ? input.shadowPosition1 : input.shadowPosition2);
+            shadowFactor = sampleCascadeShadow(shadowPosition, cascade, shadowNormal, shadowLight);
+            if (cascade > 0u) {
+                const float previousSplit = cascade == 1u ? shadowSplits.x : shadowSplits.y;
+                const float previousWidth = cascade == 1u ? shadowBlendWidths.x : shadowBlendWidths.y;
+                if (previousWidth > 0.0 && abs(viewDepth - previousSplit) < previousWidth) {
+                    const float blend = smoothstep(previousSplit - previousWidth,
+                                                   previousSplit + previousWidth, viewDepth);
+                    const float4 previousPosition = cascade == 1u ? input.shadowPosition0 : input.shadowPosition1;
+                    shadowFactor = lerp(sampleCascadeShadow(previousPosition, cascade - 1u,
+                                                            shadowNormal, shadowLight),
+                                        shadowFactor, blend);
+                }
+            }
+            if (cascade < 2u) {
+                const float nextSplit = cascade == 0u ? shadowSplits.x : shadowSplits.y;
+                const float nextWidth = cascade == 0u ? shadowBlendWidths.x : shadowBlendWidths.y;
+                if (nextWidth > 0.0 && abs(viewDepth - nextSplit) < nextWidth) {
+                    const float blend = smoothstep(nextSplit - nextWidth,
+                                                   nextSplit + nextWidth, viewDepth);
+                    const uint nextCascade = cascade + 1u;
+                    const float4 nextPosition = nextCascade == 1u ? input.shadowPosition1 : input.shadowPosition2;
+                    shadowFactor = lerp(shadowFactor,
+                                        sampleCascadeShadow(nextPosition, nextCascade, shadowNormal, shadowLight),
+                                        blend);
+                }
+            }
+        } else if (!cascadesValid) {
+            shadowFactor = sampleCascadeShadow(input.shadowPosition0, 0u, shadowNormal, shadowLight);
         }
+        const float fragmentDistance = length(input.worldPosition - cameraAndLightCount.xyz);
         const float fadeDistance = max(environmentParams.z, 0.0);
         const float fadeWidth = max(environmentParams.w, 0.0);
         float shadowFade = 0.0;

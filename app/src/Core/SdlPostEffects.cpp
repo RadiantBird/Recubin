@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -56,11 +57,14 @@ std::string readFile(const std::filesystem::path& path, std::string& error) {
     }
     return contents.str();
 }
+
 }
 
 struct SdlPostEffects::EffectState {
     std::filesystem::file_time_type stamp{};
     bool hasStamp = false;
+    std::string sourceSnapshot;
+    bool hasSourceSnapshot = false;
     bool failureReported = false;
     SDL_GPUShader* fragmentShader = nullptr;
     SDL_GPUGraphicsPipeline* pipeline = nullptr;
@@ -215,16 +219,20 @@ bool SdlPostEffects::refreshEffect(EffectState& state, const std::string& path, 
         error = path + ": cannot stat shader file";
         return false;
     }
-    if (state.hasStamp && state.stamp == stamp) return state.pipeline != nullptr;
-    state.stamp = stamp;
-    state.hasStamp = true;
-    state.failureReported = false;
     std::string readError;
     const std::string source = readFile(file, readError);
     if (!readError.empty()) {
         error = path + ": " + readError;
         return false;
     }
+    if (state.hasStamp && state.stamp == stamp && state.hasSourceSnapshot && state.sourceSnapshot == source) {
+        return state.pipeline != nullptr;
+    }
+    state.stamp = stamp;
+    state.hasStamp = true;
+    state.sourceSnapshot = source;
+    state.hasSourceSnapshot = true;
+    state.failureReported = false;
     const auto compiled = PostEffectSpirv::compile(source, path);
     if (!compiled.success) {
         error = compiled.diagnostic.message;
@@ -314,7 +322,19 @@ bool SdlPostEffects::apply(Workspace& workspace, SDL_GPUCommandBuffer& commandBu
         SDL_GPUGraphicsPipeline* pipeline = m_builtinPipeline;
         if (effect->Type == PostEffectKind::Custom) {
             const std::string path = AssetPath::normalize(effect->FragmentShaderFile);
-            if (path.empty()) continue;
+            if (path.empty()) {
+                const std::string warningKey = std::string(1, '\x1F') + effect->getFullPath();
+                auto& state = m_effects[warningKey];
+                if (!state) {
+                    state = std::make_unique<EffectState>();
+                }
+                if (!state->failureReported) {
+                    RCBN_WARN("SDL PostEffect '" << effect->getFullPath()
+                              << "' has an empty FragmentShaderFile (effect bypassed)");
+                    state->failureReported = true;
+                }
+                continue;
+            }
             auto& state = m_effects[path];
             if (!state) state = std::make_unique<EffectState>();
             std::string refreshError;

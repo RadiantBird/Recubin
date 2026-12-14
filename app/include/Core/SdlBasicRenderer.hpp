@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -213,8 +214,8 @@ private:
     SDL_GPUTexture* m_skyboxSourceDepth = nullptr;
     SDL_GPUTexture* m_skyboxPrefilteredCubemap = nullptr;
     SDL_GPUTexture* m_surfaceMarkDepthTarget = nullptr;
-    std::uint64_t m_skyboxSourceSignature = 0;
-    std::uint64_t m_skyboxEnvironmentFailureSignature = 0;
+    std::optional<std::uint64_t> m_skyboxSourceSignature;
+    std::optional<std::uint64_t> m_skyboxEnvironmentFailureSignature;
     SDL_GPUTexture* m_selectionMaskTarget = nullptr;
     unsigned m_selectionWidth = 0;
     unsigned m_selectionHeight = 0;

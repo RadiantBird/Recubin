@@ -556,8 +556,8 @@ void SdlBasicRenderer::releaseResources() {
     m_skyboxSourceDepth = nullptr;
     m_skyboxPrefilteredCubemap = nullptr;
     m_surfaceMarkDepthTarget = nullptr;
-    m_skyboxSourceSignature = 0;
-    m_skyboxEnvironmentFailureSignature = 0;
+    m_skyboxSourceSignature.reset();
+    m_skyboxEnvironmentFailureSignature.reset();
     m_selectionMaskTarget = nullptr;
     m_selectionWidth = 0;
     m_selectionHeight = 0;
@@ -929,6 +929,14 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
     shadowPi.target_info.has_depth_stencil_target = true;
     // Chunks include faces with the legacy terrain winding.
     shadowPi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    // Match the legacy GL shadow pass's glPolygonOffset(1.0f, 1.0f).
+    // DEPTH_FORMAT is D32_FLOAT, so SDL's constant factor is measured in
+    // representable depth units while the slope factor follows the polygon
+    // depth slope. Receiver-side bias remains in basic.hlsl for sampling.
+    shadowPi.rasterizer_state.depth_bias_constant_factor = 1.0f;
+    shadowPi.rasterizer_state.depth_bias_slope_factor = 1.0f;
+    shadowPi.rasterizer_state.depth_bias_clamp = 0.0f;
+    shadowPi.rasterizer_state.enable_depth_bias = true;
     m_shadowPipeline = SDL_CreateGPUGraphicsPipeline(&device, &shadowPi);
     if (!m_shadowPipeline) {
         error = sdlError("SDL_CreateGPUGraphicsPipeline(shadow)");
@@ -2204,20 +2212,27 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
     const auto discDraws = celestial.first(static_cast<std::size_t>(firstFlare - celestial.begin()));
     const auto flareDraws = celestial.subspan(static_cast<std::size_t>(firstFlare - celestial.begin()));
 
-    const bool hasSkyboxImage = std::ranges::any_of(skyFaces, [](const SdlBasicCube& face) {
-        return face.faceTexture != 0 || face.surfaceTexture != nullptr;
-    });
-    if (skyboxSource == nullptr || skyFaces.empty() || !hasSkyboxImage) {
+    if (skyboxSource == nullptr || skyFaces.empty()) {
+        if (m_skyboxSourceCubemap) {
+            SDL_ReleaseGPUTexture(m_device, m_skyboxSourceCubemap);
+            m_skyboxSourceCubemap = nullptr;
+        }
+        if (m_skyboxSourceDepth) {
+            SDL_ReleaseGPUTexture(m_device, m_skyboxSourceDepth);
+            m_skyboxSourceDepth = nullptr;
+        }
         if (m_skyboxPrefilteredCubemap) {
             SDL_ReleaseGPUTexture(m_device, m_skyboxPrefilteredCubemap);
             m_skyboxPrefilteredCubemap = nullptr;
         }
-        m_skyboxSourceSignature = std::numeric_limits<std::uint64_t>::max();
-        m_skyboxEnvironmentFailureSignature = 0;
+        m_skyboxSourceSignature.reset();
+        m_skyboxEnvironmentFailureSignature.reset();
     } else if (skyboxSource != nullptr && !skyFaces.empty()) {
-        const bool sourceSignatureChanged = skyboxSource->signature != m_skyboxSourceSignature;
+        const bool sourceSignatureChanged = !m_skyboxSourceSignature.has_value() ||
+                                            skyboxSource->signature != *m_skyboxSourceSignature;
         const bool retrySuppressed =
-            skyboxSource->signature == m_skyboxEnvironmentFailureSignature;
+            m_skyboxEnvironmentFailureSignature.has_value() &&
+            skyboxSource->signature == *m_skyboxEnvironmentFailureSignature;
         const bool updateSource = sourceSignatureChanged && !retrySuppressed;
         const bool updatePrefilter = !retrySuppressed &&
             (sourceSignatureChanged || m_skyboxPrefilteredCubemap == nullptr);
