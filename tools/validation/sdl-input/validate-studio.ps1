@@ -13,7 +13,7 @@ $OutputDirectory = (Resolve-Path -LiteralPath $OutputDirectory).Path
 $settings = Join-Path $OutputDirectory 'settings.yaml'
 $layout = Join-Path $OutputDirectory 'layout.ini'
 @'
-{Panels: {Explorer: true, Properties: false, Viewport: true, ContentBrowser: false, Console: false, Animation: false, Profiler: false, AudioDebug: false}, Preferences: {PhysicsDebug: false, RenderingDebug: false, VSync: true, Language: EN, Theme: Classic, Camera: {Pos: [0, 3, 8], Rot: [0, 0, 0, 1]}, SnapTranslate: false, SnapTranslateVal: 1, SnapRotate: false, SnapRotateVal: 15, SnapScale: false, SnapScaleVal: 1, CollisionFit: true, SurfaceDrag: true, GizmoSize: 0.2, GizmoOp: 7, GizmoMode: 1, MultiResizeMode: Individual, SelectOnly: false, ToolNone: false, PlayMode: Normal, NetworkClientCount: 2}}
+{Panels: {Explorer: true, Properties: false, Viewport: true, ContentBrowser: false, Console: true, Animation: false, Profiler: false, AudioDebug: false}, Preferences: {PhysicsDebug: false, RenderingDebug: false, VSync: true, Language: EN, Theme: Classic, Camera: {Pos: [0, 3, 8], Rot: [0, 0, 0, 1]}, SnapTranslate: false, SnapTranslateVal: 1, SnapRotate: false, SnapRotateVal: 15, SnapScale: false, SnapScaleVal: 1, CollisionFit: true, SurfaceDrag: true, GizmoSize: 0.2, GizmoOp: 7, GizmoMode: 1, MultiResizeMode: Individual, SelectOnly: false, ToolNone: false, PlayMode: Normal, NetworkClientCount: 2}}
 '@ | Set-Content -LiteralPath $settings -Encoding utf8
 @'
 [Window][###Explorer]
@@ -29,6 +29,11 @@ Collapsed=0
 [Window][###Properties]
 Pos=1050,100
 Size=530,700
+Collapsed=0
+
+[Window][###Console]
+Pos=100,520
+Size=700,300
 Collapsed=0
 
 [Window][###SecVP_1]
@@ -57,7 +62,8 @@ foreach ($driver in @('vulkan', 'direct3d12')) {
     $stdout = $process.StandardOutput.ReadToEndAsync()
     $stderr = $process.StandardError.ReadToEndAsync()
     try {
-        foreach ($command in @('wait_frames 60', 'state',
+        foreach ($command in @('wait_frames 60', 'wait Console/SystemFilter 120',
+            'click Console/SystemFilter', 'wait_frames 10', 'state', 'key Ctrl+N', 'wait_frames 10', 'state',
             "capture_window `"Viewport: Workspace`" `"$capture`"",
             'wait_frames 30', 'state', 'quit')) {
             $process.StandardInput.WriteLine($command)
@@ -72,8 +78,8 @@ foreach ($driver in @('vulkan', 'direct3d12')) {
         if ($process.ExitCode -ne 0 -or $log.Contains('[UIAUTO] ERROR') -or
             !$log.Contains('[UIAUTO] OK capture') -or
             !$log.Contains('SDL detached window resize/minimize/restore and relative mode state validation passed') -or
-            $states.Count -ne 2 -or !($states[0].windows -contains '###SecVP_1') -or
-            ($states[1].windows -contains '###SecVP_1') -or
+            $states.Count -ne 3 -or !$states[0].wantTextInput -or !$states[1].wantTextInput -or
+            !($states[1].windows -contains '###SecVP_1') -or ($states[2].windows -contains '###SecVP_1') -or
             !(Test-Path -LiteralPath $capture)) {
             throw "Detached capture failed on $driver (exit $($process.ExitCode)). $($stderr.Result) $log"
         }

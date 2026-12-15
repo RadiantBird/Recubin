@@ -62,6 +62,8 @@ observed keyboard focus after raising the window. A successful state check does
 not establish real relative mouse movement, keyboard focus or IME composition.
 The opt-in probe opens the viewport through the editor's normal creation path,
 then requests a new scene and checks that the old detached viewport closes.
+It also focuses the console filter and checks that Ctrl+N leaves the scene open
+while text input is active. This uses ImGui automation and does not test IME composition.
 For a saved layout, launch Studio with the directory containing `imgui.ini`
 as its working directory. The same directory supplies `editor_settings.yaml`
 and relative asset paths.

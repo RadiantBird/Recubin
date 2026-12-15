@@ -1,4 +1,5 @@
 #include <Editor/ConsolePanel.hpp>
+#include <Editor/GuiAutomation.hpp>
 #include <Editor/Localization.hpp>
 #include <Util/Logger.hpp>
 #include <include/imgui/imgui.h>
@@ -165,6 +166,7 @@ void ConsolePanel::onRender() {
             ImGui::SameLine();
             ImGui::SetNextItemWidth(filterWidth > 1.0f ? filterWidth : 1.0f);
             ImGui::InputText("##sys", filterBuf, sizeof(filterBuf));
+            GuiAutomation::registerLastItem("Console/SystemFilter");
             std::string joined;
             for (const auto& line : logs) {
                 if (filterBuf[0] != '\0' && line.find(filterBuf) == std::string::npos) continue;

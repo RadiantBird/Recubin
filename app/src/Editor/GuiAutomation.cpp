@@ -73,6 +73,7 @@ std::string stateJson() {
 
     std::string json = "{\"frame\":" + std::to_string(frame);
     json += std::string(",\"hiddenWindow\":") + (hiddenFlag.load() ? "true" : "false");
+    json += std::string(",\"wantTextInput\":") + (ImGui::GetIO().WantTextInput ? "true" : "false");
     json += ",\"popups\":[" + popups + "]";
     json += ",\"modal\":" + windowLabel(ImGui::GetTopMostPopupModal());
     json += ",\"focus\":" + windowLabel(g.NavWindow);

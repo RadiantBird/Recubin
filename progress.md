@@ -1162,3 +1162,9 @@
 
 - `RecubinGpuSmoke` に反転ホイール、フォーカス喪失時の保留入力破棄、旧ウィンドウのイベント拒否を追加した。
 - Windows xmake Release の `RecubinGpuSmoke` をビルドし、Vulkan/D3D12 の両方で通過。SDL イベントを直接渡す検査のため、OS フォーカス移動の実操作は未確認。残る実機確認は前項を参照。
+
+## 2026-12-15 項目3 テキスト入力とショートカット
+
+- テキスト編集中の Ctrl+N と Ctrl+O がシーン操作を起動する経路を抑止した。
+- Studio UI automation で Console の入力欄を操作し、WantTextInput が有効な間は Ctrl+N で分離画面が閉じないことを両 GPU で確認。Release Studio ビルドと `validate-studio.ps1` が成功。
+- ImGui 自動入力の検証であり、日本語 IME の OS 変換・確定は未確認。SDL のテキスト入力経路は ImGui SDL3 バックエンドを使用する。

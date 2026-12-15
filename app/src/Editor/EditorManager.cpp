@@ -631,7 +631,7 @@ void EditorManager::handleEditorShortcuts() {
     bool textActive = ImGui::GetIO().WantTextInput;
 
     // Ctrl+N: シーンの新規作成
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_N)) {
+    if (!textActive && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_N)) {
         requestNewScene();
         return;
     }
@@ -645,7 +645,7 @@ void EditorManager::handleEditorShortcuts() {
     }
 
     // Ctrl+O: シーンを開く
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O)) {
+    if (!textActive && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O)) {
         openSceneDialog();
         return;
     }
