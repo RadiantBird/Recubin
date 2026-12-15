@@ -167,6 +167,7 @@ void ConsolePanel::onRender() {
             ImGui::SetNextItemWidth(filterWidth > 1.0f ? filterWidth : 1.0f);
             ImGui::InputText("##sys", filterBuf, sizeof(filterBuf));
             GuiAutomation::registerLastItem("Console/SystemFilter");
+            GuiAutomation::registerTextValue("Console/SystemFilter", filterBuf);
             std::string joined;
             for (const auto& line : logs) {
                 if (filterBuf[0] != '\0' && line.find(filterBuf) == std::string::npos) continue;

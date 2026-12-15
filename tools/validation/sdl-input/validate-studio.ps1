@@ -79,6 +79,7 @@ foreach ($driver in @('vulkan', 'direct3d12')) {
             !$log.Contains('[UIAUTO] OK capture') -or
             !$log.Contains('SDL detached window resize/minimize/restore and relative mode state validation passed') -or
             $states.Count -ne 3 -or !$states[0].wantTextInput -or !$states[1].wantTextInput -or
+            $states[0].textValues.'Console/SystemFilter' -ne '日本語' -or
             !($states[1].windows -contains '###SecVP_1') -or ($states[2].windows -contains '###SecVP_1') -or
             !(Test-Path -LiteralPath $capture)) {
             throw "Detached capture failed on $driver (exit $($process.ExitCode)). $($stderr.Result) $log"

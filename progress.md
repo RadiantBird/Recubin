@@ -1168,3 +1168,9 @@
 - テキスト編集中の Ctrl+N と Ctrl+O がシーン操作を起動する経路を抑止した。
 - Studio UI automation で Console の入力欄を操作し、WantTextInput が有効な間は Ctrl+N で分離画面が閉じないことを両 GPU で確認。Release Studio ビルドと `validate-studio.ps1` が成功。
 - ImGui 自動入力の検証であり、日本語 IME の OS 変換・確定は未確認。SDL のテキスト入力経路は ImGui SDL3 バックエンドを使用する。
+
+## 2026-12-15 項目3 SDL テキスト入力の経路検証
+
+- Studio の検証時に SDL_TEXT_INPUT をイベントキューへ渡し、SDL のイベント処理と ImGui を経て Console の入力欄に日本語 UTF-8 が届くことを確認した。通常起動では実行しない。
+- Windows xmake Release の Studio、Engine、Test、Runtime ビルドが成功。`validate-studio.ps1` は Vulkan/D3D12 の両方で入力値とシーン操作の抑止を確認した。
+- 合成イベントは OS IME の変換・候補表示・確定を検証しない。現端末はモニター1台。異なる DPI 間の移動、実フォーカス、相対マウス操作、OS IME は手動確認が必要。

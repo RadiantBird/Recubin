@@ -20,6 +20,7 @@ struct Target { ImVec2 min{}, max{}; ImGuiID id=0; bool visible=false; std::uint
 enum class Kind { Move, Click, RightClick, Type, Key, Mouse, Down, Up, Wheel, Wait, Focus, Capture, Quit, State, Profile, ScriptProfile, WaitFrames };
 struct Action { Kind kind{}; std::string target,text,path; ImVec2 point{}; int button=0; ImGuiKey key=ImGuiKey_None; std::vector<ImGuiKey> modifiers; float x=0,y=0; std::uint64_t timeout=600,deadline=0; };
 std::atomic_bool enabledFlag{false},hiddenFlag{false},quitFlag{false},started{false}; std::mutex mutex; std::deque<Action> queue; std::unordered_map<std::string,Target> current,published; Action active{}; bool activeValid=false,tapRelease=false,rightClickPressPending=false; std::uint64_t frame=0;
+std::unordered_map<std::string, std::string> currentTextValues, publishedTextValues;
 void report(bool ok,const std::string& s){(ok?std::cout:std::cerr)<<"[UIAUTO] "<<(ok?"OK ":"ERROR ")<<s<<'\n'<<std::flush;}
 bool uintValue(std::string_view s,std::uint64_t& v){auto r=std::from_chars(s.data(),s.data()+s.size(),v);return r.ec==std::errc{}&&r.ptr==s.data()+s.size();}
 bool floatValue(std::string_view s,float& v){auto r=std::from_chars(s.data(),s.data()+s.size(),v);return r.ec==std::errc{}&&r.ptr==s.data()+s.size();}
@@ -74,6 +75,14 @@ std::string stateJson() {
     std::string json = "{\"frame\":" + std::to_string(frame);
     json += std::string(",\"hiddenWindow\":") + (hiddenFlag.load() ? "true" : "false");
     json += std::string(",\"wantTextInput\":") + (ImGui::GetIO().WantTextInput ? "true" : "false");
+    json += ",\"textValues\":{";
+    bool firstText = true;
+    for (const auto& [id, value] : publishedTextValues) {
+        if (!firstText) json += ',';
+        json += jsonString(id) + ":" + jsonString(value);
+        firstText = false;
+    }
+    json += '}';
     json += ",\"popups\":[" + popups + "]";
     json += ",\"modal\":" + windowLabel(ImGui::GetTopMostPopupModal());
     json += ",\"focus\":" + windowLabel(g.NavWindow);
@@ -345,13 +354,18 @@ void beforeNewFrame() {
         report(true, "quit");
     }
 }
-void afterNewFrame(){if(!enabledFlag)return;std::lock_guard l(mutex);current.clear();if(activeValid&&active.kind==Kind::Focus){ImGui::SetWindowFocus(active.text.c_str());report(true,"focus_window");activeValid=false;}}
+void afterNewFrame(){if(!enabledFlag)return;std::lock_guard l(mutex);current.clear();currentTextValues.clear();if(activeValid&&active.kind==Kind::Focus){ImGui::SetWindowFocus(active.text.c_str());report(true,"focus_window");activeValid=false;}}
 void registerLastItem(std::string_view id){if(!enabledFlag)return;ImVec2 a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();current[std::string(id)]={a,b,ImGui::GetItemID(),ImGui::IsItemVisible()&&b.x>=a.x&&b.y>=a.y,frame};}
+void registerTextValue(std::string_view id, std::string_view value) {
+    if (!enabledFlag) return;
+    currentTextValues[std::string(id)] = value;
+}
 RenderRequest finishRender() {
     RenderRequest request;
     if (!enabledFlag) return request;
     std::lock_guard lock(mutex);
     published = current;
+    publishedTextValues = currentTextValues;
     if (activeValid && active.kind == Kind::Capture) {
         request.capturePath = active.path;
         if (!active.text.empty()) request.captureWindowTitle = active.text;

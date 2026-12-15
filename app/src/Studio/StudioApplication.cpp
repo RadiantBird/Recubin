@@ -1472,6 +1472,19 @@ private:
             blitSdlSceneFrame(*frame.command, *m_sdlColorTarget, *frame.swapchain, frame.width, frame.height);
         }
         const auto request = GuiAutomation::finishRender();
+        const char* validateText = std::getenv("RECUBIN_VALIDATE_SDL_WINDOW_LIFECYCLE");
+        if (GuiAutomation::enabled() && validateText && std::string_view(validateText) == "1" &&
+            ImGui::GetIO().WantTextInput && !m_validationTextSent) {
+            SDL_Event event{};
+            event.type = SDL_EVENT_TEXT_INPUT;
+            event.text.windowID = m_sdlMainWindowId;
+            event.text.text = "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E";
+            if (!SDL_PushEvent(&event)) {
+                RCBN_ERROR("Could not queue SDL text validation event: " << SDL_GetError());
+            } else {
+                m_validationTextSent = true;
+            }
+        }
         bool submitted = false;
         const bool captureDetached = request.capturePath && request.captureWindowTitle;
         if (request.capturePath && !captureDetached && composeMain) {
@@ -1630,6 +1643,7 @@ private:
     bool m_sdlShouldClose = false;
     bool m_sdlRenderFailed = false;
     bool m_sdlAutomationDone = false;
+    bool m_validationTextSent = false;
     bool m_sdlLastVSyncRequest = true;
     SDL_WindowID m_sdlMainWindowId = 0;
     SDLInputBackend* m_sdlInputBackend = nullptr;

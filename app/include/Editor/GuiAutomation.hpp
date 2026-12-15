@@ -15,6 +15,7 @@ void start();
 void beforeNewFrame();
 void afterNewFrame();
 void registerLastItem(std::string_view id);
+void registerTextValue(std::string_view id, std::string_view value);
 RenderRequest finishRender();
 void completeCapture(std::string_view path, bool success, std::string_view error);
 bool enabled();
