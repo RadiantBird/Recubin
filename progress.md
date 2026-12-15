@@ -1157,3 +1157,8 @@
 - シーン置換前に分離画面を閉じ、フォーカス管理の参照を解除する。分離画面が解放済み Workspace を参照する経路を除いた。
 - Studio 検証でメニューの模擬クリックが時折失敗したため、検証時は通常の分離画面生成関数を直接呼ぶ。キャプチャ後に新規シーンを要求し、旧分離画面が消えることを両 GPU の UI 状態で確認する。
 - Windows xmake Release の Studio/Test ビルド、`--user-input-controls-regression`、`--viewport-helper-regression`、`validate-studio.ps1` が成功。SDL フォーカス取得は両 GPU で観測できず、実際の相対マウス移動、OS IME 変換・確定、異なる DPI のモニター間移動は引き続き未確認。次は対応する実機操作で確認する。
+
+## 2026-12-15 項目3 SDL 入力イベントの追加回帰
+
+- `RecubinGpuSmoke` に反転ホイール、フォーカス喪失時の保留入力破棄、旧ウィンドウのイベント拒否を追加した。
+- Windows xmake Release の `RecubinGpuSmoke` をビルドし、Vulkan/D3D12 の両方で通過。SDL イベントを直接渡す検査のため、OS フォーカス移動の実操作は未確認。残る実機確認は前項を参照。

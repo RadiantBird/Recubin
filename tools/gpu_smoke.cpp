@@ -344,6 +344,20 @@ void checkWindowInput(SDL_Window* window) {
         input.consumeScrollDelta() != 0.0) {
         throw std::runtime_error("SDL input failed to consume the window's wheel event");
     }
+    event.wheel.direction = SDL_MOUSEWHEEL_FLIPPED;
+    if (!SDLInputBackend::processEvent(event) || input.consumeScrollDelta() != -1.5) {
+        throw std::runtime_error("SDL input failed to normalize the flipped wheel direction");
+    }
+    event.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+    if (!SDLInputBackend::processEvent(event)) {
+        throw std::runtime_error("SDL input failed to queue the window's wheel event");
+    }
+    SDL_Event focusEvent{};
+    focusEvent.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    focusEvent.window.windowID = SDL_GetWindowID(window);
+    if (!SDLInputBackend::processEvent(focusEvent) || input.consumeScrollDelta() != 0.0) {
+        throw std::runtime_error("SDL input retained wheel input after focus loss");
+    }
     std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> child(
         SDL_CreateWindow("Secondary SDL input window", WIDTH, HEIGHT, SDL_WINDOW_HIDDEN),
         &SDL_DestroyWindow);
@@ -358,11 +372,19 @@ void checkWindowInput(SDL_Window* window) {
     if (!SDLInputBackend::processEvent(event) || input.consumeScrollDelta() != 1.5) {
         throw std::runtime_error("SDL input did not route the secondary window's scroll");
     }
+    focusEvent.window.windowID = SDL_GetWindowID(window);
+    if (SDLInputBackend::processEvent(focusEvent)) {
+        throw std::runtime_error("SDL input accepted a focus event from the previous window");
+    }
+    focusEvent.window.windowID = SDL_GetWindowID(child.get());
+    if (!SDLInputBackend::processEvent(focusEvent)) {
+        throw std::runtime_error("SDL input did not route the secondary window's focus loss");
+    }
     child.reset();
     if (!input.setWindow(window) || SDLInputBackend::processEvent(event)) {
         throw std::runtime_error("SDL input did not release the destroyed window's registration");
     }
-    std::cout << "SDL input reassignment and destroyed-window cleanup verified\n";
+    std::cout << "SDL input wheel direction, focus loss, reassignment and cleanup verified\n";
 }
 }
 
