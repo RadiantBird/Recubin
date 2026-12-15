@@ -581,12 +581,12 @@ BaseCube::~BaseCube() {
     // backend body の所有権と逆引き情報は、登録元の Physics が一元的に破棄する。
     if (m_physicsOwner) m_physicsOwner->onCubeDestroyed(*this);
 }
-TextureHandle BaseCube::getDecalTexture(Face face, TextureHandle fallback) const {
+std::string BaseCube::getDecalTexture(Face face, const std::string& fallback) const {
     for (auto const& [name, child] : children) {
         if (child->IsA("Decal")) {
             Decal* d = static_cast<Decal*>(child.get());
-            if (d->face == face && d->TextureID) {
-                return d->TextureID;
+            if (d->face == face && !d->texturePath.empty()) {
+                return d->texturePath;
             }
         }
     }
@@ -595,8 +595,8 @@ TextureHandle BaseCube::getDecalTexture(Face face, TextureHandle fallback) const
         for (auto const& [name, child] : materialInstance->children) {
             if (child->IsA("Decal")) {
                 Decal* d = static_cast<Decal*>(child.get());
-                if (d->face == face && d->TextureID) {
-                    return d->TextureID;
+                if (d->face == face && !d->texturePath.empty()) {
+                    return d->texturePath;
                 }
             }
         }

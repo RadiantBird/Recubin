@@ -43,7 +43,7 @@ public:
     // owner: このストリーマーを所有する Terrain インスタンス。
     // チャンクの物理オブジェクトの userData に設定し、レイキャストで地形だと識別できるようにする。
     TerrainStreamer(Workspace* workspace, Instance* owner = nullptr, const std::string& dataDir = "terrain",
-                    uint32_t seed = 12345u, bool flat = false, bool cpuGeometryOnly = false);
+                    uint32_t seed = 12345u, bool flat = false);
 
     ~TerrainStreamer();
 
@@ -163,7 +163,6 @@ public:
 
 private:
     std::unordered_map<ChunkKey, ChunkEntry, ChunkKeyHash> m_chunks;
-    const bool m_cpuGeometryOnly;
     uint64_t m_geometryRevisionCounter = 0;
     uint64_t m_loadRequestCounter = 0;
 

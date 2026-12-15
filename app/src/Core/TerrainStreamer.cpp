@@ -144,9 +144,8 @@ void rleDecode(const std::vector<RleEntry>& rle, BlockArray& blocks) {
 //  コンストラクタ / デストラクタ
 // ================================================================== //
 TerrainStreamer::TerrainStreamer(Workspace* workspace, Instance* owner, const std::string& dataDir,
-                                 uint32_t seed, bool flat, bool cpuGeometryOnly)
-    : m_workspace(workspace), m_owner(owner), m_noise(seed), m_flat(flat),
-      m_cpuGeometryOnly(cpuGeometryOnly)
+                                 uint32_t seed, bool flat)
+    : m_workspace(workspace), m_owner(owner), m_noise(seed), m_flat(flat)
 {
     terrainDir = AssetPath::normalize(dataDir);
     ensureDir(terrainDir);
@@ -254,12 +253,7 @@ void TerrainStreamer::releaseChunkResources(Chunk& chunk) {
             chunk.physicsHandle = {};
         }
     }
-    if (!m_cpuGeometryOnly) {
-        if (chunk.mesh.VAO) { glDeleteVertexArrays(1, &chunk.mesh.VAO); chunk.mesh.VAO = 0; }
-        if (chunk.mesh.VBO) { glDeleteBuffers(1, &chunk.mesh.VBO);      chunk.mesh.VBO = 0; }
-        if (chunk.mesh.EBO) { glDeleteBuffers(1, &chunk.mesh.EBO);      chunk.mesh.EBO = 0; }
-    }
-    chunk.mesh.indexCount = 0;
+    chunk.mesh.dirty = true;
 }
 
 // ================================================================== //
@@ -369,23 +363,15 @@ void TerrainStreamer::update(const Vector3& playerPos)
 void TerrainStreamer::rebuildIfDirty(ChunkEntry& entry)
 {
     if (!entry.chunk.mesh.dirty) return;
-    if (m_cpuGeometryOnly) {
-        auto geometry = buildTerrainChunkGeometry(entry.chunk, this);
-        entry.cpuGeometry.emplace();
-        if (!geometry.indices.empty()) {
-            entry.cpuGeometry->vertices = std::move(geometry.vertices);
-            entry.cpuGeometry->indices = std::move(geometry.indices);
-        }
-        entry.geometryRevision = ++m_geometryRevisionCounter;
-        entry.chunk.mesh.dirty = false;
-        if (m_workspace) {
-            entry.chunk.physVerts = std::move(geometry.physVerts);
-            entry.chunk.physIndices = std::move(geometry.physIndices);
-            entry.chunk.physConvexBlocks = std::move(geometry.physConvexBlocks);
-        }
-    } else {
-        buildChunkMesh(entry.chunk, this);
-    }
+    auto geometry = buildTerrainChunkGeometry(entry.chunk, this);
+    entry.cpuGeometry.emplace();
+    entry.cpuGeometry->vertices = std::move(geometry.vertices);
+    entry.cpuGeometry->indices = std::move(geometry.indices);
+    entry.geometryRevision = ++m_geometryRevisionCounter;
+    entry.chunk.mesh.dirty = false;
+    entry.chunk.physVerts = std::move(geometry.physVerts);
+    entry.chunk.physIndices = std::move(geometry.physIndices);
+    entry.chunk.physConvexBlocks = std::move(geometry.physConvexBlocks);
     Physics* phys = getPhysics();
     if (phys) {
         buildChunkPhysics(entry.chunk, *phys, m_owner);
@@ -394,9 +380,6 @@ void TerrainStreamer::rebuildIfDirty(ChunkEntry& entry)
 
 void TerrainStreamer::markAdjacentChunksDirty(int32_t cx, int32_t cy, int32_t cz)
 {
-    if (!m_cpuGeometryOnly) {
-        return;
-    }
     static constexpr std::array<std::array<int32_t, 3>, 6> directions = {{
         {{-1, 0, 0}}, {{1, 0, 0}}, {{0, -1, 0}},
         {{0, 1, 0}}, {{0, 0, -1}}, {{0, 0, 1}}

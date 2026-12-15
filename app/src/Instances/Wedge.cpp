@@ -9,9 +9,6 @@ static const bool s_wedgeRegistered = [] {
     return true;
 }();
 
-TextureHandle Wedge::defaultTextureID;
-unsigned int Wedge::s_VAO = 0;
-int Wedge::s_IndexCount = 0;
 std::vector<float> Wedge::s_HighlightEdgeVerts;
 
 // 断面(YZ)の直角三角形。P0=前方下端, P1=背面下端, P2=背面上端（直角はP1）
@@ -105,8 +102,6 @@ PrimitiveMeshData Wedge::buildGeometry() {
 Wedge::Wedge(Vector3 Pos, Vector3 Sz)
     : Named<Wedge, BaseCube>(Pos, Sz)
 {}
-
-void Wedge::draw(MainShaderState&) {}
 
 std::shared_ptr<Instance> Wedge::clone() const {
     auto copy = std::make_shared<Wedge>(this->getPosition(), this->Size);

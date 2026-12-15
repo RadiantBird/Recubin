@@ -1,22 +1,21 @@
 # Core
 
-エンジンコアシステム群。各システムは独立したシングルトンまたは静的クラスとして動作し、`main.cpp` が初期化・フレームループ管理を行う。
+エンジンコアシステム群。Windows の Studio と Engine は SDL3 GPU の描画・入力経路を共有する。
 
 | クラス | ファイル | 概要 |
 |---|---|---|
-| [Physics](Physics.md) | `include/Core/Physics.hpp` | PhysX 物理シミュレーション |
-| [Renderer](Renderer.md) | `include/Core/Renderer.hpp` | OpenGL レンダリングパイプライン（GUI描画は `Renderer_GUI.cpp` に分割） |
-| [LuauEngine](LuauEngine.md) | `include/Core/LuauEngine.hpp` | Luau スクリプティングランタイム（Dispatch/Math は `LuauEngine_Dispatch.cpp` / `LuauEngine_Math.cpp` に分割） |
-| [AudioService](AudioService.md) | `include/Core/AudioService.hpp` | miniaudio 空間オーディオ |
-| [SceneLoader](SceneLoader.md) | `include/Core/SceneLoader.hpp` | YAML シーンデシリアライズ |
-| [SceneRuntime](SceneRuntime.md) | `include/Core/SceneRuntime.hpp` | シーンロード〜グローバル登録の起動手順の一括関数群 |
-| [FileLoader](FileLoader.md) | `include/Core/FileLoader.hpp` | テキスト・バイナリ I/O |
-| [User](User.md) | `include/Core/User.hpp` | カメラ・キャラクター制御 |
-| [SystemState](SystemState.md) | `include/Core/SystemState.hpp` | グローバルエンジン状態フラグ |
-| [GLFWInputBackend](GLFWInputBackend.md) | `include/Core/GLFWInputBackend.hpp` | GLFW 入力バックエンド（`IInputBackend` 実装） |
-| [PropertyRegistry](PropertyRegistry.md) | `include/Core/PropertyRegistry.hpp` | プロパティ宣言の一元管理（Luau/YAML/clone/エディター駆動） |
-| [RCBNScriptSignal](RCBNScriptSignal.md) | `include/Core/RCBNScriptSignal.hpp` | Luau 向けイベント（シグナル/コネクション）実装 |
-| [Terrain](Terrain.md) | `include/Core/Terrain.hpp` | ボクセル地形 Instance（実データは TerrainStreamer） |
-| [TerrainStreamer](TerrainStreamer.md) | `include/Core/TerrainStreamer.hpp` | 地形チャンクの非同期ストリーミング・生成・保存 |
-| [LuarCompiler](LuarCompiler.md) | `include/Core/LuarCompiler.hpp` | `.luar`→Luau トランスパイラ DLL ラッパー |
-| [Packager](Packager.md) | `include/Core/Packager.hpp` | ゲームの配布用パッケージ書き出し |
+| Physics | app/include/Core/Physics.hpp | Box3D 物理シミュレーション |
+| SdlGpuWindow | app/include/Core/SdlGpuWindow.hpp | SDL GPU デバイスとフレーム管理 |
+| SdlLiveScene | app/include/Core/SdlScenePreview.hpp | Workspace の同期と共通シーン描画 |
+| SdlBasicRenderer | app/include/Core/SdlBasicRenderer.hpp | 3D 描画、影、空、天体、ハイライト |
+| SdlStudioViewportRenderer | app/include/Core/SdlStudioViewportRenderer.hpp | Studio ビューポート描画 |
+| SdlPostEffects | app/include/Core/SdlPostEffects.hpp | 組み込み・カスタムポストエフェクト |
+| SDLInputBackend | app/include/Core/SDLInputBackend.hpp | SDL 入力イベントの変換 |
+| LuauEngine | app/include/Core/LuauEngine.hpp | Luau スクリプティングランタイム |
+| AudioService | app/include/Core/AudioService.hpp | miniaudio 空間オーディオ |
+| SceneLoader | app/include/Core/SceneLoader.hpp | YAML シーンデシリアライズ |
+| SceneRuntime | app/include/Core/SceneRuntime.hpp | シーンロードと起動手順 |
+| TerrainStreamer | app/include/Core/TerrainStreamer.hpp | 地形チャンクの非同期ストリーミング |
+| Packager | app/include/Core/Packager.hpp | 配布パッケージの書き出し |
+
+詳細な描画経路は Rendering.md と Renderer.md を参照する。

@@ -32,7 +32,7 @@ bool GuiObject::hasRenderableOwnContent() {
         text->TextColor.a > GUI_ALPHA_EPSILON) {
         return true;
     }
-    if (auto* image = imageContent(); image && image->textureID) {
+    if (auto* image = imageContent(); image && !image->path.empty()) {
         return true;
     }
     return false;

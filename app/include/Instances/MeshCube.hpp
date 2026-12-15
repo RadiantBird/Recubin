@@ -10,8 +10,6 @@
 #include <string>
 #include <cstdint>
 
-class MainShaderState;
-
 // MeshCube::raycastLocal() の結果。ヒットした三角形のUVをバリセントリック補間した値を持つ
 struct MeshHitResult {
     bool    hit = false;
@@ -59,17 +57,12 @@ public:
 
     std::string MeshFile; // GLBファイルパス(空文字なら未ロード)
 
-    // Legacy renderer compatibility hook. SDL GPU consumes the CPU data below.
-    void draw(MainShaderState& shader);
-
     virtual void setProperty(const std::string& name, const YAML::Node& value) override;
     std::shared_ptr<Instance> clone() const override;
 
     PhysicsShape getPhysicsShape() const override { return PhysicsShape::ConvexMesh; }
     std::vector<Vector3> getConvexVertices() const override;
 
-    unsigned int getHighlightVAO() const override;
-    unsigned int getHighlightIndexCount() const override;
     const std::vector<float>& getHighlightEdgeVerts() const override;
 
     // GLBファイルをロードしてCPUメッシュ・マテリアル・埋め込み画像を再構築する。
@@ -83,11 +76,6 @@ public:
     std::span<const MeshMaterialSection> cpuMaterialSections() const { return m_materialSections; }
     std::span<const MeshEmbeddedTexture> cpuEmbeddedTextures() const { return m_embeddedTextures; }
     std::uint64_t cpuGeometryRevision() const { return m_cpuGeometryRevision; }
-    // Legacy OpenGL getters remain until the old Renderer is removed. They do
-    // not create or access GL objects.
-    unsigned int getVAO() const { return 0; }
-    unsigned int getIndexCount() const { return 0; }
-
     // 全MeshVertexのU/Vそれぞれのmin/maxを走査し、範囲(max-min)が閾値未満なら
     // 縮退(UV未設定/重複)と判定してfalseを返す。
     bool hasValidUV() const;
@@ -97,8 +85,7 @@ public:
     // CPU側のジオメトリ差し替え後にAABBとハイライト辺を再計算する。
     bool regenerateUV();
 
-    // Legacy name retained for callers; this no longer uploads to OpenGL.
-    void uploadToGPU();
+    void updateGeometryMetadata();
 
     // MeshCubeのローカル空間(loadFromGLB時に最大軸1.0で正規化・中心化済み)でのレイ原点・方向を
     // 受け取り、m_cpuVertices/m_cpuIndicesの三角形をMöller–Trumbore法で走査してレイに最も近い
@@ -115,7 +102,7 @@ private:
     std::uint64_t m_cpuGeometryRevision = 0;
     std::vector<float>        m_highlightEdgeVerts;
 
-    // ローカル空間AABB(uploadToGPUで算出)。Face貼りDecalの射影範囲に使用する
+    // ローカル空間AABB。Face貼りDecalの射影範囲に使用する。
     Vector3 m_localBoundsMin;
     Vector3 m_localBoundsMax;
 

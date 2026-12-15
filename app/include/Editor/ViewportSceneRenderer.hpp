@@ -2,15 +2,32 @@
 
 #include <include/imgui/imgui.h>
 #include <span>
+#include <Math/Vector3.hpp>
+#include <vector>
 
 class ViewportPanel;
-struct ViewportRenderDesc;
+class Instance;
 class BaseCube;
 class User;
 class Workspace;
 struct GameGuiRenderContext;
 struct Color4;
 struct Vector3;
+
+struct ViewportRenderDesc {
+    int width = 0;
+    int height = 0;
+    Vector3 cameraPosition{};
+    Vector3 cameraForward{};
+    Vector3 cameraUp{};
+    Workspace* workspace = nullptr;
+    Instance* primarySelection = nullptr;
+    const std::vector<Instance*>* selectionTargets = nullptr;
+    bool renderHighlights = false;
+    bool renderPhysicsDebug = false;
+    bool renderRenderingDebug = false;
+    bool isFocused = false;
+};
 
 // Host-owned viewport renderer.  No SDL/GPU types cross this editor boundary.
 class ViewportSceneRenderer {

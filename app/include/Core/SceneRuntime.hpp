@@ -11,7 +11,6 @@ class Instance;
 class LuauEngine;
 class Terrain;
 struct Vector3;
-struct GLFWwindow;
 struct SDL_Window;
 
 namespace SceneRuntime {
@@ -47,16 +46,14 @@ namespace SceneRuntime {
     Bound commitAndBind(StagedSceneLoad&& staged,
                         const std::shared_ptr<System>& system,
                         const std::shared_ptr<User>& user,
-                        LuauEngine& engine,
-                        GLFWwindow* window);
+                        LuauEngine& engine);
 
     // stageSceneLoad → commitAndBind の起動用便利関数。
     // 物理初期化・Lighting移行・editor固有処理は呼び出し側に残すこと。
     Bound loadAndBind(const std::string& scenePath,
                       const std::shared_ptr<System>& system,
                       const std::shared_ptr<User>& user,
-                      LuauEngine& engine,
-                      GLFWwindow* window);
+                      LuauEngine& engine);
 
     void applyDefaultCameraMode(const System& system, User& user);
 
@@ -70,10 +67,10 @@ namespace SceneRuntime {
 
     // Workspace配下のFolder/Modelを含めて全Terrainを列挙する。
     std::vector<Terrain*> collectTerrains(Instance* root);
-    void updateTerrains(Workspace* workspace, const Vector3& centerPos, bool cpuRenderGeometry = false);
+    void updateTerrains(Workspace* workspace, const Vector3& centerPos);
     void releaseTerrainStreamers(const std::vector<std::shared_ptr<Workspace>>& workspaces);
 
-    void applyAppIcon(GLFWwindow* window, Instance* root);
+    void applyAppIcon(Instance* root);
     void applyAppIcon(SDL_Window* window, Instance* root);
 
     // workspace->Name / "workspace" / "System" / "system" / "User" を一括登録

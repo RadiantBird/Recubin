@@ -40,7 +40,6 @@ ViewportPanel::~ViewportPanel() {
         m_sceneRenderer->removeViewport(*this);
         m_sceneRenderer = nullptr;
     }
-    destroyFBO();
 }
 
 
@@ -449,6 +448,7 @@ bool ViewportPanel::updateWeldMode(const ViewportLayout& layout) {
         if (hoveredCube && m_sceneRenderer) {
             m_sceneRenderer->renderOutline(*this, {&hoveredCube, 1},
                                            Color4(0.15f, 1.0f, 0.25f, 1.0f), 3.0f);
+        }
 
 
         if (hoveredCube && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsUsing()) {
@@ -518,7 +518,7 @@ void ViewportPanel::handleViewportClick(
             MeshHitResult hitResult = mc->raycastLocal(localOri, localDir);
             if (hitResult.hit && m_history) {
                 auto mcSp = std::static_pointer_cast<Instance>(mc->shared_from_this());
-                auto decal = std::make_shared<Decal>(TextureHandle{}, Face::Front);
+                auto decal = std::make_shared<Decal>(std::string{}, Face::Front);
                 decal->UVCenter = hitResult.uv;
 
                 std::string name = "Decal";

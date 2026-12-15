@@ -105,7 +105,7 @@ void Weather::ensureChildren() {
     };
 
     auto makeAnchor = [](const char* name) {
-        auto cube = std::make_shared<Cube>(Vector3(0.0f, 0.0f, 0.0f), Vector3(0.1f, 0.1f, 0.1f), Cube::defaultTextureID);
+        auto cube = std::make_shared<Cube>(Vector3(0.0f, 0.0f, 0.0f), Vector3(0.1f, 0.1f, 0.1f));
         cube->Name = name;
         cube->Anchored   = true;
         cube->CanCollide = false;

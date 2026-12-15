@@ -515,54 +515,6 @@ TerrainChunkGeometry buildTerrainChunkGeometry(const Chunk& chunk, const Terrain
 }
 
 // ================================================================== //
-//  buildChunkMesh
-//  描画用 VAO/VBO/EBO を生成し、同時に physVerts / physIndices を埋める。
-// ================================================================== //
-void buildChunkMesh(Chunk& chunk, const TerrainStreamer* streamer)
-{
-    TerrainChunkGeometry geometry = buildTerrainChunkGeometry(chunk, streamer);
-    TerrainMesh& m = chunk.mesh;
-    if (m.VAO == 0) glGenVertexArrays(1, &m.VAO);
-    if (m.VBO == 0) glGenBuffers(1, &m.VBO);
-    if (m.EBO == 0) glGenBuffers(1, &m.EBO);
-
-    glBindVertexArray(m.VAO);
-
-    glBindBuffer(GL_ARRAY_BUFFER, m.VBO);
-    glBufferData(GL_ARRAY_BUFFER,
-                 (GLsizeiptr)(geometry.vertices.size() * sizeof(TerrainVertex)),
-                 geometry.vertices.data(), GL_DYNAMIC_DRAW);
-
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.EBO);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-                 (GLsizeiptr)(geometry.indices.size() * sizeof(uint32_t)),
-                 geometry.indices.data(), GL_DYNAMIC_DRAW);
-
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(TerrainVertex),
-                          (void*)offsetof(TerrainVertex, x));
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(TerrainVertex),
-                          (void*)offsetof(TerrainVertex, nx));
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(TerrainVertex),
-                          (void*)offsetof(TerrainVertex, u));
-    glEnableVertexAttribArray(3);
-    glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(TerrainVertex),
-                          (void*)offsetof(TerrainVertex, r));
-
-    glBindVertexArray(0);
-
-    m.indexCount = (uint32_t)geometry.indices.size();
-    m.dirty      = false;
-
-    // ---- CPU 物理キャッシュを保存 ----
-    chunk.physVerts        = std::move(geometry.physVerts);
-    chunk.physIndices      = std::move(geometry.physIndices);
-    chunk.physConvexBlocks = std::move(geometry.physConvexBlocks);
-}
-
-// ================================================================== //
 //  buildChunkPhysics
 // ================================================================== //
 #include <include/Core/Physics.hpp>
@@ -704,7 +656,7 @@ std::shared_ptr<Instance> Terrain::clone() const {
     return result;
 }
 
-void Terrain::update(const Vector3& centerPos, bool cpuRenderGeometry) {
+void Terrain::update(const Vector3& centerPos) {
     if (!Enabled || DataPath.empty()) {
         releaseStreamer();
         return;
@@ -720,14 +672,9 @@ void Terrain::update(const Vector3& centerPos, bool cpuRenderGeometry) {
         releaseStreamer();
         m_workspaceOwner = workspace;
     }
-    if (streamer && cpuRenderGeometry != m_cpuRenderGeometry) {
-        releaseStreamer();
-    }
     if (!streamer) {
         streamer = std::make_unique<TerrainStreamer>(workspace, this, DataPath,
-                                                     static_cast<uint32_t>(Seed), Flat,
-                                                     cpuRenderGeometry);
-        m_cpuRenderGeometry = cpuRenderGeometry;
+                                                     static_cast<uint32_t>(Seed), Flat);
         ++m_streamerRevision;
         m_appliedDataPath = DataPath;
     }

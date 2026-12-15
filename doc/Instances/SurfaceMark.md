@@ -16,7 +16,7 @@
 
 ローカル `-Z` 軸が投影 Forward です。原点が投影のnear planeで、投影volumeはローカルZ=[-Size.z, 0]です。投影領域内の各位置で最初に接触する表面へ投影するため、隣接する面や複数の `BaseCube` をまたげます。
 
-`TexturePath` と `TextureID` は Luau から読み取りできます。画像の設定は `Source` に `FileRef` を代入します。
+`TexturePath` は Luau から読み取りできます。画像の設定は `Source` に `FileRef` を代入します。
 
 `FilterMode` は既定値が `Exclude` です。空のExcludeは全BaseCubeを許可し、空のIncludeは全て拒否します。`FilterInstances` はWorkspace相対パスで保存され、ModelやFolderを指定すると子孫BaseCubeも一致します。Exclude対象は深度生成から除外されるため、その奥の許可対象へ投影が通ります。解決できないパスは保存・編集用に保持され、描画時だけ無視されます。
 

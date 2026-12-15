@@ -7,7 +7,7 @@ static const bool s_skyboxRegistered = [] {
     return true;
 }();
 
-Skybox::Skybox() : Named<Skybox, Cube>(Vector3(0,0,0), Vector3(5000.0f, 5000.0f, 5000.0f), TextureHandle{}) {
+Skybox::Skybox() : Named<Skybox, Cube>(Vector3(0,0,0), Vector3(5000.0f, 5000.0f, 5000.0f)) {
     Name = "Skybox";
     Anchored = true;
     CanCollide = false;

@@ -1579,7 +1579,7 @@ void PropertiesPanel::onRender() {
             ImGui::Separator();
             if (ImGui::Button(Loc::t(Loc::LocKey::RegenerateConfirmButton), ImVec2(120, 0))) {
                 if (mc->regenerateUV()) {
-                    mc->uploadToGPU();
+                    mc->updateGeometryMetadata();
                 } else {
                     RCBN_WARN("MeshCube: UV再生成に失敗しました: " << mc->MeshFile);
                 }

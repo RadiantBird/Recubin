@@ -1,7 +1,7 @@
 #include <Core/SdlSurfaceGuiRenderer.hpp>
 
 #include <Core/SdlImGuiBackend.hpp>
-#include <Core/Renderer.hpp>
+#include <Core/GameGuiDrawing.hpp>
 #include <Core/ScreenGuiLayout.hpp>
 #include <Core/SurfaceGuiDrawing.hpp>
 #include <Editor/ViewportGeometry.hpp>
@@ -19,7 +19,7 @@ bool hasSdlContent(SurfaceGui& surface) {
     if (surface.hasRenderableOwnContent()) return true;
     for (const auto& [name, child] : surface.getChildren()) {
         (void)name;
-        if (SurfaceGui::isRenderableDirectChild(child.get(), true)) return true;
+        if (SurfaceGui::isRenderableDirectChild(child.get())) return true;
     }
     return false;
 }
@@ -61,7 +61,7 @@ bool SdlSurfaceGuiRenderer::bake(Workspace& workspace, SDL_GPUCommandBuffer& com
         }
         SurfaceGuiLayout layout;
         if (!computeSurfaceGuiLayout(*surface, layout)) continue;
-        const auto signature = surface->computeRenderContentSignature(ImGui::GetFontSize(), true);
+        const auto signature = surface->computeRenderContentSignature(ImGui::GetFontSize());
         auto& entry = m_entries[surface];
         const bool replace = !entry.texture || entry.width != layout.w || entry.height != layout.h;
         auto& target = m_layers[cube][face];
@@ -91,7 +91,7 @@ bool SdlSurfaceGuiRenderer::bake(Workspace& workspace, SDL_GPUCommandBuffer& com
         drawList.PushTexture(ImGui::GetIO().Fonts->TexRef);
         for (auto& [name, child] : surface->getChildren()) {
             (void)name;
-            if (!SurfaceGui::isRenderableDirectChild(child.get(), true)) continue;
+            if (!SurfaceGui::isRenderableDirectChild(child.get())) continue;
             auto* element = static_cast<ScreenGuiObject*>(child.get());
             const auto rect = ScreenGuiLayout::computeRect(*element, 0.0f, 0.0f,
                                                            layout.cW, layout.cH, {1.0f, 1.0f});

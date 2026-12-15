@@ -397,11 +397,9 @@ struct SetDecalModeCommand : Command {
 struct SetDecalTextureCommand : Command {
     std::shared_ptr<Decal> m_target;
     std::string   m_beforePath, m_afterPath;
-    TextureHandle m_beforeID,   m_afterID;
 
     SetDecalTextureCommand(std::shared_ptr<Decal> target,
-                           std::string beforePath, TextureHandle beforeID,
-                           std::string afterPath,  TextureHandle afterID);
+                           std::string beforePath, std::string afterPath);
     void execute() override; void undo() override;
 };
 
@@ -430,11 +428,9 @@ struct SetTextureFaceCommand : Command {
 struct SetTextureTextureCommand : Command {
     std::shared_ptr<Texture> m_target;
     std::string  m_beforePath, m_afterPath;
-    TextureHandle m_beforeID,  m_afterID;
 
     SetTextureTextureCommand(std::shared_ptr<Texture> target,
-                             std::string beforePath, TextureHandle beforeID,
-                             std::string afterPath,  TextureHandle afterID);
+                             std::string beforePath, std::string afterPath);
     void execute() override; void undo() override;
 };
 

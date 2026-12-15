@@ -14,9 +14,7 @@ class ScreenGuiObject;
 
 namespace GameGuiDrawing {
 
-// Resources supplied by a renderer-specific front end. The legacy renderer
-// still owns the image cache, while the SDL path can provide its own handles
-// as the texture bridge is migrated.
+// Resources supplied by the renderer hosting the game GUI.
 struct Resources {
     std::function<ImFont*(ScreenGuiObject*)> font;
     std::function<ImTextureRef(ScreenGuiObject*)> image;

@@ -129,13 +129,13 @@ void buildDefaultRigParts(const std::shared_ptr<Instance>& parent, const Vector3
     walkAnimation->ContentPath = "assets/anims/r6_walk.rcanim";
     walkAnimation->loadContent();
 
-    auto root     = std::make_shared<Cube>(basePos, Vector3(2.0f, 2.0f, 1.0f), TextureHandle{});
+    auto root     = std::make_shared<Cube>(basePos, Vector3(2.0f, 2.0f, 1.0f));
     auto head     = std::make_shared<Sphere>(basePos, Vector3(1.25f, 1.25f, 1.25f));
-    auto torso    = std::make_shared<Cube>(basePos, Vector3(2.0f, 2.0f, 1.0f), TextureHandle{});
-    auto leftArm  = std::make_shared<Cube>(basePos, Vector3(1.0f, 2.0f, 1.0f), TextureHandle{});
-    auto rightArm = std::make_shared<Cube>(basePos, Vector3(1.0f, 2.0f, 1.0f), TextureHandle{});
-    auto leftLeg  = std::make_shared<Cube>(basePos, Vector3(1.0f, 2.0f, 1.0f), TextureHandle{});
-    auto rightLeg = std::make_shared<Cube>(basePos, Vector3(1.0f, 2.0f, 1.0f), TextureHandle{});
+    auto torso    = std::make_shared<Cube>(basePos, Vector3(2.0f, 2.0f, 1.0f));
+    auto leftArm  = std::make_shared<Cube>(basePos, Vector3(1.0f, 2.0f, 1.0f));
+    auto rightArm = std::make_shared<Cube>(basePos, Vector3(1.0f, 2.0f, 1.0f));
+    auto leftLeg  = std::make_shared<Cube>(basePos, Vector3(1.0f, 2.0f, 1.0f));
+    auto rightLeg = std::make_shared<Cube>(basePos, Vector3(1.0f, 2.0f, 1.0f));
 
     root->Name     = "Root";
     head->Name     = "Head";

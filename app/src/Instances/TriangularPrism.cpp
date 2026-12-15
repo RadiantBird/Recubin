@@ -8,9 +8,6 @@ static const bool s_triangularPrismRegistered = [] {
     return true;
 }();
 
-TextureHandle TriangularPrism::defaultTextureID;
-unsigned int TriangularPrism::s_VAO = 0;
-int TriangularPrism::s_IndexCount = 0;
 std::vector<float> TriangularPrism::s_HighlightEdgeVerts;
 
 // 正三角形を半径0.5の円に内接 (角度: 90°, 210°, 330°)
@@ -122,8 +119,6 @@ PrimitiveMeshData TriangularPrism::buildGeometry() {
 TriangularPrism::TriangularPrism(Vector3 Pos, Vector3 Sz)
     : Named<TriangularPrism, BaseCube>(Pos, Sz)
 {}
-
-void TriangularPrism::draw(MainShaderState&) {}
 
 std::shared_ptr<Instance> TriangularPrism::clone() const {
     auto copy = std::make_shared<TriangularPrism>(this->getPosition(), this->Size);

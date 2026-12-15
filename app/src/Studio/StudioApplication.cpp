@@ -4,15 +4,9 @@
 
 #include "Studio.hpp"
 
-#include <GL/glew.h>
-#include <GLFW/glfw3.h>
-
 #include <Core/AudioService.hpp>
-#include <Core/GLFWInputBackend.hpp>
 #include <Core/LuauEngine.hpp>
 #include <Core/Physics.hpp>
-#include <Core/Renderer.hpp>
-#ifdef RECUBIN_SDL_GPU_STUDIO
 #include <Core/SdlGpuWindow.hpp>
 #include <Core/SdlImGuiBackend.hpp>
 #include <Core/SdlScenePreview.hpp>
@@ -21,7 +15,6 @@
 #include <Editor/IconsDef.hpp>
 #include <SDL3/SDL.h>
 #include <include/imgui/imgui.h>
-#endif
 #include <Core/SceneRuntime.hpp>
 #include <Core/SystemState.hpp>
 #include <Editor/EditorManager.hpp>
@@ -61,7 +54,6 @@
 namespace StudioMain {
 namespace {
 
-#ifdef RECUBIN_SDL_GPU_STUDIO
 const char* sdlGpuDriverArgument(SdlGpuDriver driver)
 {
     switch (driver) {
@@ -72,7 +64,6 @@ const char* sdlGpuDriverArgument(SdlGpuDriver driver)
     }
     return "auto";
 }
-#endif
 
 void migrateLegacyLighting(
     const std::shared_ptr<System>& system,
@@ -101,46 +92,6 @@ void migrateLegacyLighting(
     }
 }
 
-GLFWwindow* createWindow()
-{
-#ifdef _WIN32
-    // GLFW/ImGui が論理座標と Framebuffer 座標を正しく扱えるよう生成前に設定する。
-    if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
-        SetProcessDPIAware();
-    }
-#endif
-    if (!glfwInit()) {
-        RCBN_ERROR("GLFW initialization failed.");
-        return nullptr;
-    }
-
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
-    if (GuiAutomation::hiddenWindow()) {
-        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    }
-
-    GLFWwindow* window = glfwCreateWindow(1600, 900, "Recubin Studio", nullptr, nullptr);
-    if (!window) {
-        glfwTerminate();
-        RCBN_ERROR("Studio window creation failed.");
-        return nullptr;
-    }
-
-    glfwMakeContextCurrent(window);
-    glfwSwapInterval(1);
-    glewExperimental = GL_TRUE;
-    if (glewInit() != GLEW_OK) {
-        glfwDestroyWindow(window);
-        glfwTerminate();
-        RCBN_ERROR("GLEW initialization failed.");
-        return nullptr;
-    }
-    return window;
-}
-
 class EditorSettings {
 public:
     explicit EditorSettings(const std::filesystem::path& path)
@@ -152,7 +103,7 @@ public:
     void saveLastScenePath(const std::string& path);
     void loadPanelVisibility(EditorManager* editor);
     void savePanelVisibility(EditorManager* editor);
-    void loadEditorPreferences(EditorManager* editor, User* user, GLFWwindow* window);
+    void loadEditorPreferences(EditorManager* editor, User* user);
     void saveEditorPreferences(EditorManager* editor, User* user);
 
 private:
@@ -284,8 +235,7 @@ void EditorSettings::savePanelVisibility(EditorManager* ed) {
 
 // エディター環境設定（物理デバッグ表示・言語・カメラ・スナップ/フィット・ギズモモード）を
 // editor_settings.yaml から復元する。記録が無い/壊れている場合は既定値のまま変更しない。
-void EditorSettings::loadEditorPreferences(
-    EditorManager* ed, User* user, GLFWwindow* window) {
+void EditorSettings::loadEditorPreferences(EditorManager* ed, User* user) {
     if (!ed || !user) return;
     YAML::Node root = loadEditorSettings();
     YAML::Node p;
@@ -301,7 +251,7 @@ void EditorSettings::loadEditorPreferences(
 
     if (p["PhysicsDebug"]) ed->viewportPanel->showPhysicsDebug = p["PhysicsDebug"].as<bool>();
     if (p["RenderingDebug"]) ed->viewportPanel->showRenderingDebug = p["RenderingDebug"].as<bool>();
-    if (p["VSync"]) ed->setVSyncEnabled(p["VSync"].as<bool>(), window);
+    if (p["VSync"]) ed->setVSyncEnabled(p["VSync"].as<bool>());
 
     if (p["Language"]) {
         std::string lang = p["Language"].as<std::string>();
@@ -451,86 +401,12 @@ static std::string studioWindowTitle(const std::string& scenePath, bool dirty) {
     return title;
 }
 
-class EditorInteractionTracker {
-public:
-    explicit EditorInteractionTracker(GLFWwindow* window)
-        : m_previousKeyState(GLFW_KEY_LAST + 1, GLFW_RELEASE)
-    {
-        glfwGetCursorPos(window, &m_previousCursorX, &m_previousCursorY);
-        glfwGetFramebufferSize(
-            window, &m_previousFramebufferWidth, &m_previousFramebufferHeight);
-    }
-
-    bool detect(GLFWwindow* window, bool windowInactive)
-    {
-        bool interaction = false;
-        if (!windowInactive) {
-            for (int key = 0; key <= GLFW_KEY_LAST; ++key) {
-                const unsigned char keyState =
-                    glfwGetKey(window, key) == GLFW_PRESS ? GLFW_PRESS : GLFW_RELEASE;
-                if (keyState != m_previousKeyState[key]) {
-                    interaction = true;
-                }
-                m_previousKeyState[key] = keyState;
-            }
-
-            for (int button = 0; button < 3; ++button) {
-                const unsigned char buttonState =
-                    glfwGetMouseButton(window, button) == GLFW_PRESS ? GLFW_PRESS : GLFW_RELEASE;
-                if (buttonState != m_previousMouseState[button]) {
-                    interaction = true;
-                }
-                m_previousMouseState[button] = buttonState;
-            }
-
-            double cursorX = 0.0;
-            double cursorY = 0.0;
-            glfwGetCursorPos(window, &cursorX, &cursorY);
-            if (cursorX != m_previousCursorX || cursorY != m_previousCursorY) {
-                interaction = true;
-            }
-            m_previousCursorX = cursorX;
-            m_previousCursorY = cursorY;
-
-            int framebufferWidth = 0;
-            int framebufferHeight = 0;
-            glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
-            if (framebufferWidth != m_previousFramebufferWidth ||
-                framebufferHeight != m_previousFramebufferHeight) {
-                interaction = true;
-            }
-            m_previousFramebufferWidth = framebufferWidth;
-            m_previousFramebufferHeight = framebufferHeight;
-        }
-
-        const ImGuiIO& io = ImGui::GetIO();
-        if (!windowInactive) {
-            interaction = interaction || io.MouseDelta.x != 0.0f ||
-                          io.MouseDelta.y != 0.0f || io.MouseWheel != 0.0f ||
-                          io.MouseWheelH != 0.0f || io.InputQueueCharacters.Size > 0;
-        }
-        return interaction;
-    }
-
-private:
-    std::vector<unsigned char> m_previousKeyState;
-    std::array<unsigned char, 3> m_previousMouseState{
-        GLFW_RELEASE, GLFW_RELEASE, GLFW_RELEASE
-    };
-    double m_previousCursorX = 0.0;
-    double m_previousCursorY = 0.0;
-    int m_previousFramebufferWidth = 0;
-    int m_previousFramebufferHeight = 0;
-};
 
 class StudioApplication {
 public:
     explicit StudioApplication(const LaunchOptions& options)
         : m_options(options), m_settings(options.settingsPath)
     {
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        m_useSdlGpu = true;
-#endif
     }
 
     int run()
@@ -542,11 +418,9 @@ public:
 
         runLoop();
         shutdown();
-#ifdef RECUBIN_SDL_GPU_STUDIO
         if (m_sdlRenderFailed) {
             return -1;
         }
-#endif
         return 0;
     }
 
@@ -560,46 +434,14 @@ private:
         bool navMeshBusy = false;
         bool runtimeFrameOk = true;
         bool playTransitionAccepted = true;
-#ifdef RECUBIN_SDL_GPU_STUDIO
         SDL_WindowID sdlFocusedWindowId = 0;
-#endif
     };
 
     bool initialize()
     {
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_useSdlGpu) {
-            return initializeSdl();
-        }
-#endif
-        m_window = createWindow();
-        if (!m_window) {
-            return false;
-        }
-
-        m_renderer = std::make_unique<Renderer>();
-        m_audio = std::make_unique<AudioService>();
-        m_system = std::make_shared<System>();
-        m_luau = std::make_unique<LuauEngine>();
-        m_user = std::make_shared<User>(std::make_unique<GLFWInputBackend>(m_window));
-        m_user->setControlMode(User::ControlMode::Free);
-        m_renderer->init(m_window);
-        if (!m_audio->initialize()) {
-            RCBN_ERROR("AudioService initialization failed.");
-            return false;
-        }
-
-        Physics::s_touchCallback = [this](BaseCube* a, BaseCube* b) {
-            m_luau->onTouched(a, b);
-        };
-        Physics::s_touchEndCallback = [this](BaseCube* a, BaseCube* b) {
-            m_luau->onTouchEnded(a, b);
-        };
-
-        return initializeSceneAndEditor();
+        return initializeSdl();
     }
 
-#ifdef RECUBIN_SDL_GPU_STUDIO
     bool initializeSdl()
     {
         SdlGpuWindowConfig config;
@@ -702,37 +544,20 @@ private:
                                          io.Fonts->GetGlyphRangesJapanese());
         }
     }
-#endif
 
     bool initializeSceneAndEditor()
     {
         const auto lastScenePath = m_settings.loadLastScenePath();
         updateWindowTitle(m_options.initialScenePath, false);
         auto bound = SceneRuntime::loadAndBind(
-            m_options.initialScenePath, m_system, m_user, *m_luau,
-#ifdef RECUBIN_SDL_GPU_STUDIO
-            m_useSdlGpu ? nullptr : m_window);
-#else
-            m_window);
-#endif
+            m_options.initialScenePath, m_system, m_user, *m_luau);
         const auto metadata = bound.metadata;
         if (!installScene(std::move(bound), false)) {
             return false;
         }
         migrateLegacyLighting(m_system, m_workspace, m_workspaces);
 
-        if (m_renderer) {
-            m_renderer->m_onButtonActivated = [this](GuiButton* button) {
-                m_luau->onGuiButtonActivated(button);
-            };
-        }
-
-        ImFont* codeFont = m_renderer ? m_renderer->codeEditorFont() : nullptr;
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_sdlImGuiContext) {
-            codeFont = m_sdlCodeFont;
-        }
-#endif
+        ImFont* codeFont = m_sdlCodeFont;
         auto editor = std::make_unique<EditorManager>(
             m_workspace.get(), m_user.get(), m_system.get(), m_options.autosaveRoot,
             codeFont, m_luau->runtimeFileSystem());
@@ -740,7 +565,6 @@ private:
         m_editor->setSceneMetadata(metadata);
         m_editor->engineExePath = m_options.executablePath.string();
         m_editor->scenePath = m_options.initialScenePath;
-#ifdef RECUBIN_SDL_GPU_STUDIO
         if (m_sdlViewportRenderer) {
             m_editor->setViewportSceneRenderer(m_sdlViewportRenderer.get());
             m_editor->setImagePreviewProvider(&m_sdlViewportRenderer->imagePreviewProvider());
@@ -755,10 +579,9 @@ private:
                 RCBN_WARN("SDL Studio welcome logo unavailable: " << logoError);
             }
         }
-#endif
         m_editor->initializeAutosaveRecovery();
         m_settings.loadPanelVisibility(m_editor);
-        m_settings.loadEditorPreferences(m_editor, m_user.get(), m_window);
+        m_settings.loadEditorPreferences(m_editor, m_user.get());
         m_editor->welcomePanel->lastScenePath = lastScenePath;
 
         m_editor->hierarchyPanel->onSwitchWorkspace = [this](Workspace* workspace) {
@@ -767,23 +590,12 @@ private:
         m_editor->hierarchyPanel->onOpenSecondaryViewport = [this](Workspace* workspace) {
             m_editor->openSecondaryViewport(workspace);
         };
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_sdlViewportRenderer) {
-            m_editorOwner = std::move(editor);
-        } else
-#endif
-        {
-            m_renderer->editor = std::move(editor);
-        }
+        m_editorOwner = std::move(editor);
         RCBN_LOG("Editor initialized.");
 
         m_lastFrame = currentTime();
         m_lastTitlePath = m_editor->scenePath;
         m_lastEditorInteraction = m_lastFrame;
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        if (!m_useSdlGpu)
-#endif
-            m_interactionTracker.emplace(m_window);
         return true;
     }
 
@@ -858,7 +670,7 @@ private:
         m_editor->endAutosaveSessionNormally();
         clearSceneForReplacement();
         if (!installScene(SceneRuntime::commitAndBind(
-                std::move(staged), m_system, m_user, *m_luau, m_window), false)) {
+                std::move(staged), m_system, m_user, *m_luau), false)) {
             return false;
         }
         m_editor->scenePath = request.logicalPath;
@@ -867,14 +679,7 @@ private:
             m_editor->markDirty();
         }
         m_editor->evaluateSceneMigration();
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_useSdlGpu) {
-            SceneRuntime::applyAppIcon(m_sdlWindow.window(), m_system.get());
-        } else
-#endif
-        {
-            SceneRuntime::applyAppIcon(m_window, m_system.get());
-        }
+        SceneRuntime::applyAppIcon(m_sdlWindow.window(), m_system.get());
         return true;
     }
 
@@ -897,7 +702,7 @@ private:
         m_user->despawnCharacter();
         clearSceneForReplacement();
         installScene(
-            SceneRuntime::loadAndBind(SNAPSHOT_PATH, m_system, m_user, *m_luau, m_window),
+            SceneRuntime::loadAndBind(SNAPSHOT_PATH, m_system, m_user, *m_luau),
             m_snapshotDirty);
         m_editor->setSceneMetadata(m_originalSceneMetadata);
     }
@@ -943,8 +748,7 @@ private:
 
     bool beginFrame(FrameState& frame)
     {
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_useSdlGpu) {
+        {
             if (m_sdlRenderFailed || m_sdlAutomationDone) {
                 return false;
             }
@@ -996,80 +800,32 @@ private:
             state.inputState = frame.isPlaying ? InputState::Gameplay : InputState::Editor;
             return true;
         }
-#endif
-        frame.windowInactive = glfwGetWindowAttrib(m_window, GLFW_FOCUSED) == GLFW_FALSE ||
-            glfwGetWindowAttrib(m_window, GLFW_ICONIFIED) == GLFW_TRUE;
-        if (!m_wasPlaying && !PathfindingService::IsBuildActive() &&
-            (m_energySavingMode || frame.windowInactive)) {
-            // Wake on input, resize or close, or refresh once at the idle rate.
-            glfwWaitEventsTimeout(1.0 / 15.0);
-        }
-
-        // don't delete just comment-out it
-        if (glfwGetKey(m_window, GLFW_KEY_F12) == GLFW_PRESS) {
-            std::cout << "F12 emergency stop DD:\n";
-            std::abort();
-        }
-        if (glfwWindowShouldClose(m_window) && checkExit()) {
-            return false;
-        }
-
-        frame.now = currentTime();
-        frame.deltaTime = static_cast<float>(std::max(0.0, frame.now - m_lastFrame));
-        m_lastFrame = frame.now;
-        pollNetworkClientCleanup(frame.now);
-
-        auto& state = SystemState::get();
-        state.deltaTime = frame.deltaTime;
-        // 非同期 FindPath の完了はシミュレーション停止中も処理する。
-        m_luau->pollPathfindingRequests();
-        frame.navMeshBusy = PathfindingService::IsBuildActive();
-        frame.isPlaying = state.isPlaying = !m_editor->isEditMode();
-        frame.isPaused = state.isPaused = m_editor->isPauseMode();
-        state.inputState = frame.isPlaying ? InputState::Gameplay : InputState::Editor;
-        return true;
+        return false;
     }
 
     double currentTime() const
     {
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_useSdlGpu) {
-            return static_cast<double>(SDL_GetTicks()) / 1000.0;
-        }
-#endif
-        return glfwGetTime();
+        return static_cast<double>(SDL_GetTicks()) / 1000.0;
     }
 
     void updateWindowTitle(const std::string& path, bool dirty)
     {
         const auto title = studioWindowTitle(path, dirty);
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_useSdlGpu) {
-            if (!SDL_SetWindowTitle(m_sdlWindow.window(), title.c_str())) {
-                RCBN_WARN("Could not set SDL Studio window title: " << SDL_GetError());
-            }
-            return;
+        if (!SDL_SetWindowTitle(m_sdlWindow.window(), title.c_str())) {
+            RCBN_WARN("Could not set SDL Studio window title: " << SDL_GetError());
         }
-#endif
-        glfwSetWindowTitle(m_window, title.c_str());
     }
 
     bool checkExit()
     {
         if (m_editor->isDirty()) {
-            m_editor->requestSaveDialog(m_window);
+            m_editor->requestSaveDialog();
         } else if (m_editor->hasDirtyCodeEditors()) {
-            m_editor->requestCodeEditorSaveDialog(m_window);
+            m_editor->requestCodeEditorSaveDialog();
         } else {
             return true;
         }
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_useSdlGpu) {
-            m_sdlShouldClose = false;
-            return false;
-        } else
-#endif
-        glfwSetWindowShouldClose(m_window, GLFW_FALSE);
+        m_sdlShouldClose = false;
         return false;
     }
 
@@ -1109,12 +865,10 @@ private:
         const auto* viewport = GetFocusedViewport();
         state.viewportFocused = !frame.windowInactive && viewport &&
             viewport == m_editor->viewportPanel.get() && viewport->isOpen;
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_useSdlGpu && state.viewportFocused) {
+        if (state.viewportFocused) {
             const auto focusedHandle = reinterpret_cast<void*>(static_cast<std::uintptr_t>(frame.sdlFocusedWindowId));
             state.viewportFocused = viewport->platformHandle() == focusedHandle;
         }
-#endif
         state.viewportHovered = m_editor->viewportPanel && m_editor->viewportPanel->isHoveringViewport;
         if (!frame.navMeshBusy) {
             FrameProfiler::Scope processInput("main.processInput");
@@ -1196,7 +950,7 @@ private:
                     center = root->getWorldCFrame().Position;
                 }
             }
-            SceneRuntime::updateTerrains(m_workspace.get(), center, m_useSdlGpu);
+            SceneRuntime::updateTerrains(m_workspace.get(), center);
         }
         {
             // ParticleEmitter より先に風と発生源位置を反映する。
@@ -1212,21 +966,7 @@ private:
 
     void recordEditorInteraction(const FrameState& frame)
     {
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_useSdlGpu) {
-            m_lastEditorInteraction = frame.now;
-            return;
-        }
-#endif
-        // A held key does not continuously wake the editor from energy-saving mode.
-        const bool interaction = m_interactionTracker->detect(m_window, frame.windowInactive);
-        const double now = glfwGetTime();
-        if (interaction || frame.isPlaying || frame.navMeshBusy) {
-            m_lastEditorInteraction = now;
-        }
-        // Idle throttling for a focused editor remains disabled.
-        // m_energySavingMode = !frame.isPlaying &&
-        //     (frame.windowInactive || now - m_lastEditorInteraction >= 2.0);
+        m_lastEditorInteraction = frame.now;
     }
 
 
@@ -1439,13 +1179,9 @@ private:
                 "--window-title", clientName,
                 "--editor-test"
             };
-#ifdef RECUBIN_SDL_GPU_STUDIO
-            if (m_useSdlGpu) {
-                options.arguments.insert(options.arguments.end() - 1,
-                    {"--gpu-driver", sdlGpuDriverArgument(
-                        m_options.gpuDriver.value_or(SdlGpuDriver::Auto))});
-            }
-#endif
+            options.arguments.insert(options.arguments.end() - 1,
+                {"--gpu-driver", sdlGpuDriverArgument(
+                    m_options.gpuDriver.value_or(SdlGpuDriver::Auto))});
             options.workingDirectory = workingDirectory.string();
             options.outputLogPath = logPath.string();
             auto process = getPlatform().launchChildProcess(options);
@@ -1475,9 +1211,9 @@ private:
             m_chat->onSendRequested = [](const std::string& text) {
                 NetworkManager::get().sendChatMessage(text);
             };
-            if (m_renderer) {
-                m_renderer->setChatService(m_chat);
-            }
+        if (m_sdlViewportRenderer) {
+            m_sdlViewportRenderer->setChatService(m_chat.get());
+        }
         }
         m_replication = std::make_unique<ReplicationManager>(m_workspace, m_user, m_system.get());
         network.onGameMessage = [this](uint8_t type, const uint8_t* payload, size_t len, PeerId senderId) {
@@ -1570,8 +1306,8 @@ private:
         if (m_chat) {
             m_chat->onSendRequested = nullptr;
         }
-        if (m_renderer) {
-            m_renderer->setChatService(nullptr);
+        if (m_sdlViewportRenderer) {
+            m_sdlViewportRenderer->setChatService(nullptr);
         }
         m_chat.reset();
         m_replication.reset();
@@ -1646,7 +1382,6 @@ private:
     }
 
 
-#ifdef RECUBIN_SDL_GPU_STUDIO
     bool ensureSdlColorTarget(unsigned width, unsigned height, std::string& error)
     {
         if (m_sdlColorTarget && width == m_sdlColorWidth && height == m_sdlColorHeight) {
@@ -1715,7 +1450,7 @@ private:
         }
         m_sdlViewportRenderer->beginFrame(*frame.command, static_cast<float>(m_lastFrame));
         m_editor->beginImGuiFrame();
-        m_editor->renderImGuiPanels(nullptr);
+        m_editor->renderImGuiPanels();
         ImDrawData* drawData = m_editor->finishImGuiFrame();
         error = m_sdlViewportRenderer->error();
         if (error.empty() && !drawData) {
@@ -1785,35 +1520,21 @@ private:
             RCBN_WARN("Could not change SDL Studio presentation mode: " << SDL_GetError());
         }
     }
-#endif
 
     void renderFrame()
     {
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_useSdlGpu) {
-            std::string error;
-            if (!renderSdlFrame(error)) {
-                RCBN_ERROR("SDL Studio rendering failed: " << error);
-                m_sdlRenderFailed = true;
-            }
-            m_audio->updateSounds(m_user->cpos, m_user->right);
-            FrameProfiler::get().endFrame();
-            return;
+        std::string error;
+        if (!renderSdlFrame(error)) {
+            RCBN_ERROR("SDL Studio rendering failed: " << error);
+            m_sdlRenderFailed = true;
         }
-#endif
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        m_renderer->render(*m_user, m_window, *m_workspace);
         m_audio->updateSounds(m_user->cpos, m_user->right);
         FrameProfiler::get().endFrame();
     }
 
     void shutdown()
     {
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        if (!m_window && !m_sdlWindow.device()) {
-#else
-        if (!m_window) {
-#endif
+        if (!m_sdlWindow.device()) {
             return;
         }
         RCBN_LOG("Shutting down...");
@@ -1825,17 +1546,8 @@ private:
             releaseEditorSceneReferences();
         }
 
-        // Workspace の物理と GL が有効な間に Editor の参照をすべて解放する。
-        if (m_renderer) {
-            m_renderer->editor.reset();
-        }
-#ifdef RECUBIN_SDL_GPU_STUDIO
         m_editorOwner.reset();
-#endif
         m_editor = nullptr;
-        if (m_renderer) {
-            m_renderer->m_onButtonActivated = nullptr;
-        }
 
         if (m_luau && m_system) {
             releaseSceneRuntime();
@@ -1855,13 +1567,10 @@ private:
         m_workspace.reset();
         m_workspaces.clear();
         m_luau.reset();
-#ifdef RECUBIN_SDL_GPU_STUDIO
         m_sdlInputBackend = nullptr;
-#endif
         m_user.reset();
         m_system.reset();
         m_audio.reset();
-#ifdef RECUBIN_SDL_GPU_STUDIO
         if (m_sdlColorTarget && m_sdlWindow.device()) {
             SDL_ReleaseGPUTexture(m_sdlWindow.device(), m_sdlColorTarget);
             m_sdlColorTarget = nullptr;
@@ -1876,13 +1585,6 @@ private:
         if (m_sdlWindow.device()) {
             m_sdlWindow.shutdown();
         }
-#endif
-        m_renderer.reset();
-        if (m_window) {
-            glfwDestroyWindow(m_window);
-            m_window = nullptr;
-            glfwTerminate();
-        }
     }
 
     LaunchOptions m_options;
@@ -1894,10 +1596,6 @@ private:
     std::optional<double> m_networkCleanupDeadline;
     std::unique_ptr<ReplicationManager> m_replication;
     std::shared_ptr<ChatService> m_chat;
-    GLFWwindow* m_window = nullptr;
-    std::unique_ptr<Renderer> m_renderer;
-    bool m_useSdlGpu = false;
-#ifdef RECUBIN_SDL_GPU_STUDIO
     static constexpr SDL_GPUTextureFormat SDL_COLOR_FORMAT = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     SdlGpuWindow m_sdlWindow;
     SdlImGuiBackend m_sdlImGui;
@@ -1914,18 +1612,16 @@ private:
     bool m_sdlLastVSyncRequest = true;
     SDL_WindowID m_sdlMainWindowId = 0;
     SDLInputBackend* m_sdlInputBackend = nullptr;
-#endif
     std::unique_ptr<AudioService> m_audio;
     std::shared_ptr<System> m_system;
     std::unique_ptr<LuauEngine> m_luau;
     std::shared_ptr<User> m_user;
     std::shared_ptr<Workspace> m_workspace;
     std::vector<std::shared_ptr<Workspace>> m_workspaces;
-    EditorManager* m_editor = nullptr; // SDL または OpenGL ホストが所有する Editor を参照する。
+    EditorManager* m_editor = nullptr; // SDL ホストが所有する Editor を参照する。
     double m_lastFrame = 0.0;
     std::string m_lastTitlePath;
     bool m_lastDirty = false;
-    std::optional<EditorInteractionTracker> m_interactionTracker;
     double m_lastEditorInteraction = 0.0;
     bool m_energySavingMode = false;
 };

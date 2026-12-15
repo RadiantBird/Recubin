@@ -8,9 +8,6 @@ static const bool s_cylinderRegistered = [] {
     return true;
 }();
 
-TextureHandle Cylinder::defaultTextureID;
-unsigned int Cylinder::s_VAO = 0;
-int Cylinder::s_IndexCount = 0;
 std::vector<float> Cylinder::s_HighlightEdgeVerts;
 
 static const int CYL_SEG = 32;
@@ -107,8 +104,6 @@ PrimitiveMeshData Cylinder::buildGeometry() {
 Cylinder::Cylinder(Vector3 Pos, Vector3 Sz)
     : Named<Cylinder, BaseCube>(Pos, Sz)
 {}
-
-void Cylinder::draw(MainShaderState&) {}
 
 std::shared_ptr<Instance> Cylinder::clone() const {
     auto copy = std::make_shared<Cylinder>(this->getPosition(), this->Size);

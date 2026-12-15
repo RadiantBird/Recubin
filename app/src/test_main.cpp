@@ -92,7 +92,7 @@
 #include <Core/TimeStretchNode.hpp>
 #include <Core/NullInputBackend.hpp>
 #include <Core/Physics.hpp>
-#include <Core/Renderer.hpp>
+#include <Core/GameGuiDrawing.hpp>
 #include <Core/SvgRaster.hpp>
 #include <Core/Terrain.hpp>
 #include <Core/TerrainStreamer.hpp>
@@ -737,10 +737,10 @@ int runMotorServoRegression() {
 
     auto workspace = std::make_shared<Workspace>();
     workspace->Name = "MotorServoWorkspace";
-    auto anchor = std::make_shared<Cube>(Vector3(0, 100, 0), Vector3(2, 2, 2), TextureHandle{});
+    auto anchor = std::make_shared<Cube>(Vector3(0, 100, 0), Vector3(2, 2, 2));
     anchor->Name = "ServoAnchor";
     anchor->Anchored = true;
-    auto rotor = std::make_shared<Cube>(Vector3(4, 100, 0), Vector3(4, 1, 1), TextureHandle{});
+    auto rotor = std::make_shared<Cube>(Vector3(4, 100, 0), Vector3(4, 1, 1));
     rotor->Name = "ServoRotor";
     workspace->addChild(anchor);
     workspace->addChild(rotor);
@@ -1056,7 +1056,7 @@ int runSpringPrismaticRegression() {
     auto workspace = std::make_shared<Workspace>();
     workspace->Name = "SpringPrismaticWorkspace";
     auto makeCube = [&](const char* name, const Vector3& position, bool anchored) {
-        auto cube = std::make_shared<Cube>(position, Vector3(2, 2, 2), TextureHandle{});
+        auto cube = std::make_shared<Cube>(position, Vector3(2, 2, 2));
         cube->Name = name;
         cube->Anchored = anchored;
         workspace->addChild(cube);
@@ -1208,7 +1208,7 @@ int runSpringPrismaticRegression() {
         auto ws = std::make_shared<Workspace>();
         ws->Name = "BallerProbe" + std::to_string(withRider);
         auto mk = [&](const char* n, Vector3 pos, Vector3 size, bool anchored) {
-            auto c = std::make_shared<Cube>(pos, size, TextureHandle{});
+            auto c = std::make_shared<Cube>(pos, size);
             c->Name = n; c->Anchored = anchored; ws->addChild(c); return c;
         };
         auto floorCube = mk("Floor", {0, -1, 0}, {200, 2, 200}, true);
@@ -1646,7 +1646,7 @@ int runStarterWeldRenameRegression() {
 
     auto system = std::make_shared<System>();
     auto starter = std::make_shared<StarterCharacter>();
-    auto hair = std::make_shared<Cube>(Vector3{}, Vector3(1, 1, 1), TextureHandle{});
+    auto hair = std::make_shared<Cube>(Vector3{}, Vector3(1, 1, 1));
     auto head = std::make_shared<Sphere>(Vector3{}, Vector3(1, 1, 1));
     hair->Name = "Hair";
     head->Name = "Head";
@@ -1661,7 +1661,7 @@ int runStarterWeldRenameRegression() {
     hair->renameTo("HairTemporary");
     head->renameTo("HeadTemporary");
     auto hairCollision = std::make_shared<Cube>(
-        Vector3{}, Vector3(1, 1, 1), TextureHandle{});
+        Vector3{}, Vector3(1, 1, 1));
     auto headCollision = std::make_shared<Sphere>(
         Vector3{}, Vector3(1, 1, 1));
     hairCollision->Name = "Hair";
@@ -1800,7 +1800,7 @@ int runStarterAccessoryWeldRegression() {
         expect(false, "default StarterCharacter contains Head");
         return 1;
     }
-    auto templateHair = std::make_shared<Cube>(Vector3{}, Vector3(1.5f, 0.8f, 1.4f), TextureHandle{});
+    auto templateHair = std::make_shared<Cube>(Vector3{}, Vector3(1.5f, 0.8f, 1.4f));
     templateHair->Name = "Hair";
     templateHair->Anchored = true;
     templateHair->CanCollide = false;
@@ -1813,7 +1813,7 @@ int runStarterAccessoryWeldRegression() {
     templateWeld->Name = "HairWeld";
     templateHead->addChild(templateWeld);
 
-    auto templateGlasses = std::make_shared<Cube>(Vector3{}, Vector3(1.7f, 0.3f, 0.3f), TextureHandle{});
+    auto templateGlasses = std::make_shared<Cube>(Vector3{}, Vector3(1.7f, 0.3f, 0.3f));
     templateGlasses->Name = "Glasses";
     templateGlasses->Anchored = true;
     templateGlasses->CanCollide = false;
@@ -2238,7 +2238,7 @@ int runSpawnLocationRegression() {
     skybox->skyboxPaths[2] = "custom/top.png";
     auto skyboxClone = std::dynamic_pointer_cast<Skybox>(skybox->clone());
     auto seat = std::make_shared<Seat>(
-        Vector3(0, 0, 0), Vector3(1, 1, 1), Cube::defaultTextureID);
+        Vector3(0, 0, 0), Vector3(1, 1, 1));
     seat->Steer = 1.0f;
     seat->Throttle = -1.0f;
     auto seatClone = std::dynamic_pointer_cast<Seat>(seat->clone());
@@ -2461,7 +2461,7 @@ int runRemoteAvatarSpawnTransformRegression() {
     auto templateHead = std::dynamic_pointer_cast<BaseCube>(
         starter->children.at("Head"));
     auto templateHair = std::make_shared<Cube>(
-        Vector3(), Vector3(1.4f, 0.4f, 1.4f), Cube::defaultTextureID);
+        Vector3(), Vector3(1.4f, 0.4f, 1.4f));
     templateHair->Name = "Hair";
     templateHair->setCFrame(templateHead->getCFrame() * CFrame(
         Vector3(0.15f, 0.85f, -0.1f),
@@ -2685,7 +2685,7 @@ int runMeshCubeFallbackRegression() {
     const bool loaded = mesh->loadFromGLB(missingPath);
     expect(!loaded && mesh->MeshFile == missingPath &&
                mesh->isUsingFallback() && mesh->hasGeometry() &&
-               mesh->getIndexCount() == 36,
+               mesh->cpuIndices().size() == 36,
            "missing GLB preserves its path and activates box fallback geometry");
 
     const auto vertices = mesh->getConvexVertices();
@@ -2701,14 +2701,14 @@ int runMeshCubeFallbackRegression() {
     auto clone = std::dynamic_pointer_cast<MeshCube>(mesh->clone());
     expect(clone && clone->MeshFile == missingPath &&
                clone->isUsingFallback() && clone->hasGeometry() &&
-               clone->getIndexCount() == 36 &&
+               clone->cpuIndices().size() == 36 &&
                clone->getConvexVertices().size() == 8,
            "clone preserves fallback state without discarding the requested path");
 
     auto empty = std::make_shared<MeshCube>(Vector3{}, Vector3(1, 1, 1));
     expect(!empty->loadFromGLB("") && empty->MeshFile.empty() &&
                !empty->isUsingFallback() && !empty->hasGeometry() &&
-               empty->getIndexCount() == 0 &&
+               empty->cpuIndices().empty() &&
                empty->getConvexVertices().empty(),
            "empty mesh request remains an explicit no-model state");
 
@@ -2723,7 +2723,7 @@ int runShadowModeRegression() {
         std::cout << "[ShadowMode] " << (condition ? "PASS: " : "FAIL: ") << message << '\n';
         if (!condition) ++failures;
     };
-    auto cube = std::make_shared<Cube>(Vector3{}, Vector3(1, 1, 1), TextureHandle{});
+    auto cube = std::make_shared<Cube>(Vector3{}, Vector3(1, 1, 1));
     expect(cube->ShadowMode == ShadowMode::Normal, "default mode is Normal");
     cube->Color.a = 0.0f;
     cube->CastShadow = true;
@@ -3181,7 +3181,7 @@ CharacterCollisionFilterProbeResult runCharacterCollisionFilterProbe() {
         parts.model = std::make_shared<Model>();
         parts.model->Name = name;
         parts.root = std::make_shared<Cube>(
-            Vector3(x, 2, 0), Vector3(2, 2, 2), TextureHandle{});
+            Vector3(x, 2, 0), Vector3(2, 2, 2));
         parts.root->Name = "Root";
         parts.root->Anchored = anchored;
         parts.humanoid = std::make_shared<Humanoid>();
@@ -3383,18 +3383,18 @@ int runSeatNetworkRegression() {
     workspace->initPhysics();
     auto character = std::make_shared<Model>();
     character->Name = "SeatRegressionCharacter";
-    auto root = std::make_shared<Cube>(Vector3(0, 1.0f, 0), Vector3(2, 2, 2), Cube::defaultTextureID);
+    auto root = std::make_shared<Cube>(Vector3(0, 1.0f, 0), Vector3(2, 2, 2));
     root->Name = "Root";
     character->addChild(root);
     auto humanoid = std::make_shared<Humanoid>();
     character->addChild(humanoid);
-    auto leg = std::make_shared<Cube>(Vector3(0, 0.2f, 0), Vector3(1, 2, 1), Cube::defaultTextureID);
+    auto leg = std::make_shared<Cube>(Vector3(0, 0.2f, 0), Vector3(1, 2, 1));
     leg->Name = "LeftLeg";
     leg->CanCollide = false;
     character->addChild(leg);
     humanoid->resolveParts(character.get());
     workspace->addChild(character);
-    auto seat = std::make_shared<Seat>(Vector3(0, 0, 0), Vector3(2, 1, 2), Cube::defaultTextureID);
+    auto seat = std::make_shared<Seat>(Vector3(0, 0, 0), Vector3(2, 1, 2));
     seat->Name = "RegressionSeat";
     workspace->addChild(seat);
     auto* physics = workspace->getPhysicsEngine();
@@ -3439,7 +3439,7 @@ int runCharacterTickControlRegression() {
         auto workspace = std::make_shared<Workspace>();
         workspace->Name = "TickControlWorkspace";
         auto floor = std::make_shared<Cube>(
-            Vector3(0.0f, -0.5f, 0.0f), Vector3(200.0f, 1.0f, 200.0f), Cube::defaultTextureID);
+            Vector3(0.0f, -0.5f, 0.0f), Vector3(200.0f, 1.0f, 200.0f));
         floor->Anchored = true;
         workspace->addChild(floor);
         auto character = std::make_shared<Model>();
@@ -3543,7 +3543,7 @@ int runNetworkAvatarRegression() {
         world.system->addChild(starter);
         world.workspace->addChild(std::make_shared<SpawnLocation>(Vector3(0.0f, -0.5f, 0.0f)));
         auto floor = std::make_shared<Cube>(
-            Vector3(0.0f, -0.5f, 0.0f), Vector3(400.0f, 1.0f, 400.0f), Cube::defaultTextureID);
+            Vector3(0.0f, -0.5f, 0.0f), Vector3(400.0f, 1.0f, 400.0f));
         floor->Name = "Floor";
         floor->Anchored = true;
         world.workspace->addChild(floor);
@@ -3624,7 +3624,7 @@ int runNetworkAvatarRegression() {
 
         // 着席中は、Clientの操作軸がHost上のSeat.Throttle/Steerに入る
         auto seat = std::make_shared<Seat>(root->getWorldPosition() + Vector3(0.0f, -1.0f, 0.0f),
-                                           Vector3(4.0f, 1.0f, 2.0f), Cube::defaultTextureID);
+                                           Vector3(4.0f, 1.0f, 2.0f));
         seat->Name = "ProxySeat";
         seat->Anchored = true;
         host.workspace->addChild(seat);
@@ -3644,13 +3644,13 @@ int runNetworkAvatarRegression() {
         auto car = std::make_shared<Model>();
         car->Name = "Car";
         host.workspace->addChild(car);
-        auto chassis = std::make_shared<Cube>(Vector3(20.0f, 2.0f, 0.0f), Vector3(8.0f, 1.0f, 4.0f), Cube::defaultTextureID);
+        auto chassis = std::make_shared<Cube>(Vector3(20.0f, 2.0f, 0.0f), Vector3(8.0f, 1.0f, 4.0f));
         chassis->Name = "Chassis";
-        auto seat = std::make_shared<Seat>(Vector3(20.0f, 3.0f, 0.0f), Vector3(2.0f, 1.0f, 2.0f), Cube::defaultTextureID);
+        auto seat = std::make_shared<Seat>(Vector3(20.0f, 3.0f, 0.0f), Vector3(2.0f, 1.0f, 2.0f));
         seat->Name = "Seat";
-        auto wheel = std::make_shared<Cube>(Vector3(24.0f, 1.0f, 3.0f), Vector3(2.0f, 2.0f, 1.0f), Cube::defaultTextureID);
+        auto wheel = std::make_shared<Cube>(Vector3(24.0f, 1.0f, 3.0f), Vector3(2.0f, 2.0f, 1.0f));
         wheel->Name = "Wheel";
-        auto crate = std::make_shared<Cube>(Vector3(20.0f, 4.0f, 6.0f), Vector3(1.0f, 1.0f, 1.0f), Cube::defaultTextureID);
+        auto crate = std::make_shared<Cube>(Vector3(20.0f, 4.0f, 6.0f), Vector3(1.0f, 1.0f, 1.0f));
         crate->Name = "Crate";
         car->addChild(chassis);
         car->addChild(seat);
@@ -3734,10 +3734,10 @@ int runNetworkAvatarRegression() {
     {
         auto workspace = std::make_shared<Workspace>();
         workspace->Name = "NetworkAvatarClientOwnershipWorkspace";
-        auto body = std::make_shared<Cube>(Vector3(0.0f, 5.0f, 0.0f), Vector3(2.0f, 1.0f, 2.0f), Cube::defaultTextureID);
+        auto body = std::make_shared<Cube>(Vector3(0.0f, 5.0f, 0.0f), Vector3(2.0f, 1.0f, 2.0f));
         body->Name = "OwnedBody";
         body->Anchored = true;
-        auto rotor = std::make_shared<Cube>(Vector3(3.0f, 5.0f, 0.0f), Vector3(1.0f, 1.0f, 1.0f), Cube::defaultTextureID);
+        auto rotor = std::make_shared<Cube>(Vector3(3.0f, 5.0f, 0.0f), Vector3(1.0f, 1.0f, 1.0f));
         rotor->Name = "Rotor";
         rotor->Anchored = true;
         workspace->addChild(body);
@@ -3956,7 +3956,7 @@ Root:
         workspace->Name = "NetworkAvatarClientWorkspace";
         workspace->Gravity = {};
         auto floor = std::make_shared<Cube>(
-            Vector3(0.0f, -0.5f, 0.0f), Vector3(40.0f, 1.0f, 40.0f), Cube::defaultTextureID);
+            Vector3(0.0f, -0.5f, 0.0f), Vector3(40.0f, 1.0f, 40.0f));
         floor->Anchored = true;
         workspace->addChild(floor);
         auto character = std::make_shared<Model>();
@@ -3969,7 +3969,7 @@ Root:
         workspace->addChild(syncedModel);
         syncedModel->setCFrame(CFrame(Vector3(10.0f, 0.0f, 0.0f)));
         auto syncedCube = std::make_shared<Cube>(
-            Vector3(10.0f, 5.0f, 0.0f), Vector3(1.0f, 1.0f, 1.0f), Cube::defaultTextureID);
+            Vector3(10.0f, 5.0f, 0.0f), Vector3(1.0f, 1.0f, 1.0f));
         syncedCube->Name = "SyncedCube";
         syncedCube->Anchored = false;
         syncedModel->addChild(syncedCube);
@@ -4018,11 +4018,11 @@ Root:
         auto workspace = std::make_shared<Workspace>();
         workspace->Name = "NetworkAvatarWeldedClientWorkspace";
         auto chassis = std::make_shared<Cube>(
-            Vector3(0.0f, 5.0f, 0.0f), Vector3(8.0f, 1.0f, 4.0f), Cube::defaultTextureID);
+            Vector3(0.0f, 5.0f, 0.0f), Vector3(8.0f, 1.0f, 4.0f));
         chassis->Name = "Chassis";
         chassis->Anchored = true;
         auto seat = std::make_shared<Cube>(
-            Vector3(0.0f, 6.0f, 0.0f), Vector3(2.0f, 1.0f, 2.0f), Cube::defaultTextureID);
+            Vector3(0.0f, 6.0f, 0.0f), Vector3(2.0f, 1.0f, 2.0f));
         seat->Name = "SeatPart";
         seat->Anchored = true;
         workspace->addChild(chassis);
@@ -4086,7 +4086,7 @@ Root:
             system->NetworkInterpolationDelay = delaySeconds;
             auto workspace = std::make_shared<Workspace>();
             system->addChild(workspace);
-            auto cube = std::make_shared<Cube>(Vector3(), Vector3(1.0f, 1.0f, 1.0f), Cube::defaultTextureID);
+            auto cube = std::make_shared<Cube>(Vector3(), Vector3(1.0f, 1.0f, 1.0f));
             cube->Anchored = true;
             workspace->addChild(cube);
             ReplicationManager replication(workspace, nullptr, system.get());
@@ -4129,11 +4129,11 @@ Root:
         auto workspace = std::make_shared<Workspace>();
         workspace->Name = "NetworkAvatarKinematicStepWorkspace";
         auto chassis = std::make_shared<Cube>(
-            Vector3(0.0f, 5.0f, 0.0f), Vector3(8.0f, 1.0f, 4.0f), Cube::defaultTextureID);
+            Vector3(0.0f, 5.0f, 0.0f), Vector3(8.0f, 1.0f, 4.0f));
         chassis->Name = "StepChassis";
         chassis->Anchored = true;
         auto seat = std::make_shared<Cube>(
-            Vector3(0.0f, 6.0f, 0.0f), Vector3(2.0f, 1.0f, 2.0f), Cube::defaultTextureID);
+            Vector3(0.0f, 6.0f, 0.0f), Vector3(2.0f, 1.0f, 2.0f));
         seat->Name = "StepSeat";
         seat->Anchored = true;
         workspace->addChild(chassis);
@@ -4206,11 +4206,10 @@ Root:
         auto workspace = std::make_shared<Workspace>();
         workspace->Name = "NetworkAvatarSeatWorkspace";
         auto floor = std::make_shared<Cube>(
-            Vector3(0.0f, -0.5f, 0.0f), Vector3(100.0f, 1.0f, 100.0f), Cube::defaultTextureID);
+            Vector3(0.0f, -0.5f, 0.0f), Vector3(100.0f, 1.0f, 100.0f));
         floor->Anchored = true;
         workspace->addChild(floor);
-        auto seat = std::make_shared<Seat>(Vector3(0.0f, 1.0f, 0.0f), Vector3(4.0f, 1.0f, 2.0f),
-                                           Cube::defaultTextureID);
+        auto seat = std::make_shared<Seat>(Vector3(0.0f, 1.0f, 0.0f), Vector3(4.0f, 1.0f, 2.0f));
         seat->Name = "AuthoritySeat";
         seat->Anchored = true;
         workspace->addChild(seat);
@@ -7344,7 +7343,7 @@ int runPhysicsRollbackRegression() {
            "removed pending Cube is not resurrected when physics resumes");
 
     auto saveRoot = std::make_shared<Instance>("SaveRoot");
-    auto locked = std::make_shared<Cube>(Vector3(), Vector3(1, 1, 1), TextureHandle{});
+    auto locked = std::make_shared<Cube>(Vector3(), Vector3(1, 1, 1));
     locked->Name = "LockedCube";
     locked->LockFlags = PhysicsLockFlags::LinearX |
         PhysicsLockFlags::AngularY | PhysicsLockFlags::AngularZ;
@@ -7615,7 +7614,7 @@ int runTerrainInstanceRegression() {
            "ramp is rendered and keeps its convex collision shape");
 
     {
-        TerrainStreamer streamer(nullptr, nullptr, "build/terrain_cpu_stream_regression", 12345u, true, true);
+        TerrainStreamer streamer(nullptr, nullptr, "build/terrain_cpu_stream_regression", 12345u, true);
         constexpr auto loadTimeout = std::chrono::seconds(15);
         const auto waitForTerrain = [&](const Vector3& center) {
             const auto deadline = std::chrono::steady_clock::now() + loadTimeout;
@@ -7636,8 +7635,8 @@ int runTerrainInstanceRegression() {
             expect(false, "origin chunk has CPU geometry");
         } else {
             const auto revision = entry->second.geometryRevision;
-            expect(!entry->second.cpuGeometry->indices.empty() && entry->second.chunk.mesh.VAO == 0,
-                   "streamed chunk contains render geometry without OpenGL buffers");
+            expect(!entry->second.cpuGeometry->indices.empty(),
+                   "streamed chunk contains render geometry");
             streamer.markDirty(0, 0, 0);
             expect(waitForTerrain(origin) && streamer.getChunks().at(originKey).geometryRevision > revision,
                    "dirty chunk publishes a newer mesh revision");
@@ -7670,7 +7669,7 @@ int runTerrainInstanceRegression() {
             << "    blocks:\n"
             << "      - [4096, 1, 2, 17, 33, 91]\n";
         {
-            TerrainStreamer streamer(nullptr, nullptr, previousPath.string(), 12345u, true, true);
+            TerrainStreamer streamer(nullptr, nullptr, previousPath.string(), 12345u, true);
             const Vector3 origin(0, 0, 0);
             const auto waitForCurrentTerrain = [&] {
                 const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
@@ -8655,7 +8654,7 @@ int runViewportHelperRegression() {
     auto physicsEditorModel = std::make_shared<Model>();
     physicsEditorModel->Name = "PhysicsEditorModel";
     auto physicsEditorChild = std::make_shared<Cube>(
-        Vector3(), Vector3(2.0f, 2.0f, 2.0f), Cube::defaultTextureID);
+        Vector3(), Vector3(2.0f, 2.0f, 2.0f));
     physicsEditorChild->Name = "PhysicsEditorChild";
     physicsEditorChild->Anchored = true;
     physicsEditorWorkspace->addChild(physicsEditorModel);
@@ -8815,11 +8814,11 @@ int runViewportHelperRegression() {
     const Vector3 guiCameraForward(0.0f, 0.0f, -1.0f);
     const Vector3 guiCameraRight(1.0f, 0.0f, 0.0f);
     const Vector3 guiCameraUp(0.0f, 1.0f, 0.0f);
-    const GameGuiRenderContext normalDpiContext = Renderer::makeGameGuiRenderContext(
+    const GameGuiRenderContext normalDpiContext = GameGuiDrawing::makeContext(
         0.0f, 0.0f, 1280.0f, 720.0f,
         guiCameraPosition, guiCameraForward, guiCameraRight, guiCameraUp,
         1280.0f / 720.0f);
-    const GameGuiRenderContext retinaContext = Renderer::makeGameGuiRenderContext(
+    const GameGuiRenderContext retinaContext = GameGuiDrawing::makeContext(
         0.0f, 0.0f, 1280.0f, 720.0f,
         guiCameraPosition, guiCameraForward, guiCameraRight, guiCameraUp,
         2560.0f / 1440.0f);
@@ -9929,7 +9928,7 @@ int runAppImageRegression() {
     expect(mockPlatform.setApplicationIcon("") == ApplicationIconResult::Unsupported &&
                mockPlatform.setApplicationIcon("assets/image/hooo.png") ==
                    ApplicationIconResult::Unsupported,
-           "unsupported platforms leave application icons to the GLFW fallback");
+           "unsupported platforms leave application icons to the window backend");
 
 #ifdef __APPLE__
     MacPlatform macPlatform;
@@ -10064,12 +10063,12 @@ static int runSurfaceMarkRegression() {
     expect(child->intersectsSphere(Vector3(8, 0, 2), 0.1f),
            "SurfaceMark projection volume follows rotation");
     auto filterWorkspace = std::make_shared<Workspace>();
-    auto exactCube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1), TextureHandle{}); exactCube->Name = "Exact";
+    auto exactCube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1)); exactCube->Name = "Exact";
     auto modelFilter = std::make_shared<Model>(); modelFilter->Name = "ModelFilter";
-    auto modelCube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1), TextureHandle{}); modelCube->Name = "ModelCube";
+    auto modelCube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1)); modelCube->Name = "ModelCube";
     auto folderFilter = std::make_shared<Folder>(); folderFilter->Name = "FolderFilter";
-    auto folderCube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1), TextureHandle{}); folderCube->Name = "FolderCube";
-    auto unrelatedCube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1), TextureHandle{}); unrelatedCube->Name = "Unrelated";
+    auto folderCube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1)); folderCube->Name = "FolderCube";
+    auto unrelatedCube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1)); unrelatedCube->Name = "Unrelated";
     auto filterMark = std::make_shared<SurfaceMark>(); filterMark->Name = "FilterMark";
     modelFilter->addChild(modelCube); filterWorkspace->addChild(exactCube);
     folderFilter->addChild(folderCube);
@@ -10093,7 +10092,7 @@ static int runSurfaceMarkRegression() {
            filterMark->allowsSurfaceTarget(*unrelatedCube),
            "SurfaceMark Exclude filter rejects exact and descendant targets");
     {
-        auto expiring = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1), TextureHandle{});
+        auto expiring = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
         filterMark->setFilterInstances({expiring});
         expiring.reset();
         expect(filterMark->allowsSurfaceTarget(*unrelatedCube), "Expired SurfaceMark filter references are ignored");
@@ -10211,9 +10210,7 @@ static int runSurfaceMarkRegression() {
             "mark.Color = Color4.new(0.2, 0.4, 0.6, 0.8) "
             "mark.Source = f "
             "local expectedPath = mark.TexturePath "
-            "local expectedId = mark.TextureID "
             "mark.TexturePath = 'bad.png' "
-            "mark.TextureID = 4 "
             "mark.FilterMode = 'Include' "
             "mark.FilterInstances = { f } "
             "local filterSnapshot = mark.FilterInstances "
@@ -10224,12 +10221,12 @@ static int runSurfaceMarkRegression() {
             "math.abs(mark.Color.r - 0.2) < 0.00001 and "
             "math.abs(mark.Color.g - 0.4) < 0.00001 and math.abs(mark.Color.b - 0.6) < 0.00001 and "
             "math.abs(mark.Color.a - 0.8) < 0.00001 and mark.TexturePath == expectedPath and "
-            "mark.TexturePath == 'assets/paint.png' and mark.TextureID == expectedId and not filterOk and filterAtomic and "
+            "mark.TexturePath == 'assets/paint.png' and not filterOk and filterAtomic and "
             "#mark.FilterInstances == 0 and "
-            "type(mark.TextureID) == 'number' then print('[SurfaceMarkLuau]') end";
+            "type(mark.TexturePath) == 'string' then print('[SurfaceMarkLuau]') end";
         expect(engine.execute(*script), "SurfaceMark Luau factory script executes");
         g_luauLogHook = oldLogHook;
-        expect(luauMarker, "SurfaceMark Luau exposes Color, Source, TexturePath and TextureID");
+        expect(luauMarker, "SurfaceMark Luau exposes Color, Source and TexturePath");
     }
     return failures == 0 ? 0 : 1;
 }
@@ -10375,7 +10372,7 @@ static int runAnimationClipRegression() {
         legacyAnimation->Name = "LegacyTracksAnimation";
         legacyAnimation->Length = 1.0f;
         legacyAnimation->addOrReplaceKey("LeftArm", 0.0f, CFrame(), EasingType::Linear);
-        auto followingCube = std::make_shared<Cube>(Vector3(3.0f, 2.0f, 1.0f), Vector3(1.0f, 1.0f, 1.0f), TextureHandle{});
+        auto followingCube = std::make_shared<Cube>(Vector3(3.0f, 2.0f, 1.0f), Vector3(1.0f, 1.0f, 1.0f));
         followingCube->Name = "FollowingChild";
         legacySceneRoot->addChild(legacyAnimation);
         legacySceneRoot->addChild(followingCube);
@@ -11209,7 +11206,7 @@ static int runSceneLoadTransactionRegression() {
 
     LuauEngine engine;
     const auto bound = SceneRuntime::commitAndBind(
-        std::move(staged), liveSystem, liveUser, engine, nullptr);
+        std::move(staged), liveSystem, liveUser, engine);
     const auto committedUsersIt = liveSystem->children.find("Users");
     auto committedUsers = committedUsersIt != liveSystem->children.end()
         ? std::dynamic_pointer_cast<Users>(committedUsersIt->second) : nullptr;
@@ -11257,7 +11254,7 @@ static int runSceneLoadTransactionRegression() {
     LuauEngine missingEngine;
     const auto missingBound = SceneRuntime::commitAndBind(
         std::move(missingStage), missingUserSystem, missingUser,
-        missingEngine, nullptr);
+        missingEngine);
     const auto generatedUsersIt = missingUserSystem->children.find("Users");
     auto generatedUsers = generatedUsersIt != missingUserSystem->children.end()
         ? std::dynamic_pointer_cast<Users>(generatedUsersIt->second) : nullptr;
@@ -11280,7 +11277,7 @@ static int runSceneLoadTransactionRegression() {
     auto emptyStage = SceneRuntime::stageSceneLoad({}, emptySystem, emptyUser);
     LuauEngine emptyEngine;
     const auto emptyBound = SceneRuntime::commitAndBind(
-        std::move(emptyStage), emptySystem, emptyUser, emptyEngine, nullptr);
+        std::move(emptyStage), emptySystem, emptyUser, emptyEngine);
     expect(emptyBound.workspace && emptyBound.workspace->getChild("Lighting"),
            "empty path commits a new scene with default Workspace and Lighting");
     expect(emptyBound.workspace && emptyBound.workspace->getChild("Sun") &&
@@ -11824,11 +11821,8 @@ static int runGuiVisibilityRegression() {
 
     expect(surface->hasRenderableDirectChild(),
            "SurfaceGui detects its visible direct child without a render scratch allocation");
-    expect(!surface->contributesBakedVisualOverride(),
-           "SurfaceGui without a baked texture does not block primitive instancing");
-    surface->m_texID = TextureHandle(1u);
     expect(surface->contributesBakedVisualOverride(),
-           "visible baked SurfaceGui content contributes a cube face override");
+           "visible SurfaceGui content contributes a cube face override");
     surface->Visible = false;
     expect(!surface->contributesBakedVisualOverride(),
            "invisible baked SurfaceGui does not block primitive instancing");
@@ -11865,16 +11859,9 @@ static int runGuiVisibilityRegression() {
     expect(inputOnlySignature == originalSignature,
            "SurfaceGui signature ignores input-only child state");
 
-    surface->m_bakedContentSignature = originalSignature;
-    surface->m_hasBakedContentSignature = true;
     auto clonedSurface = std::static_pointer_cast<SurfaceGui>(surface->clone());
-    expect(!clonedSurface->m_hasBakedContentSignature &&
-               clonedSurface->m_bakedContentSignature == 0 &&
-               clonedSurface->m_fboID == 0 && !clonedSurface->m_texID,
-           "SurfaceGui clone does not inherit runtime bake cache state");
-
-    // 1はpredicate検査専用の疑似ID。デストラクタからGLへ渡さない。
-    surface->m_texID = TextureHandle{};
+    expect(clonedSurface->hasRenderableDirectChild(),
+           "SurfaceGui clone preserves visible child content");
 
     surfaceLabel->FontSize = 0.0f;
     const std::uint64_t defaultFontSignature =
@@ -12064,9 +12051,9 @@ static int runSceneHierarchyGroupingRegression() {
            "select children returns an empty selection for a leaf");
 
     auto orderingRoot = std::make_shared<Folder>();
-    auto orderingCube10 = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1), Cube::defaultTextureID);
-    auto orderingCube2 = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1), Cube::defaultTextureID);
-    auto orderingCube1 = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1), Cube::defaultTextureID);
+    auto orderingCube10 = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
+    auto orderingCube2 = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
+    auto orderingCube1 = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
     auto orderingScript = std::make_shared<Script>();
     auto orderingValue = std::make_shared<IntValue>();
     auto orderingFile = std::make_shared<TextFile>();
@@ -12089,7 +12076,7 @@ static int runSceneHierarchyGroupingRegression() {
     expect(orderedChildren == expectedOrderedChildren,
            "Explorer groups priorities and compares numeric name suffixes naturally");
 
-    auto renameOrderingCube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1), Cube::defaultTextureID);
+    auto renameOrderingCube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
     renameOrderingCube->Name = "Cube3";
     orderingRoot->addChild(renameOrderingCube);
     renameOrderingCube->renameTo("Cube0");
@@ -12123,7 +12110,7 @@ static int runSceneHierarchyGroupingRegression() {
                std::find(cachedFolderChildren.begin(), cachedFolderChildren.end(), renameOrderingCube.get()) !=
                cachedFolderChildren.end(),
            "Explorer direct-child caches rebuild after a reparent");
-    auto cachedFolderCube1 = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1), Cube::defaultTextureID);
+    auto cachedFolderCube1 = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
     cachedFolderCube1->Name = "Cube1";
     cachedFolder->addChild(cachedFolderCube1);
     const auto& cachedBeforeRename = directChildrenCache.get(*cachedFolder);
@@ -12140,7 +12127,7 @@ static int runSceneHierarchyGroupingRegression() {
         // 破棄された親のエントリは捨てられ、新しい親へ古い子リストが引き継がれない
         auto doomed = std::make_shared<Folder>();
         doomed->Name = "Doomed";
-        auto doomedChild = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1), Cube::defaultTextureID);
+        auto doomedChild = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
         doomed->addChild(doomedChild);
         directChildrenCache.get(*doomed);
         doomedChild->setParent(nullptr);
@@ -12148,7 +12135,7 @@ static int runSceneHierarchyGroupingRegression() {
         doomedChild.reset();
         directChildrenCache.purgeExpired();
         auto fresh = std::make_shared<Folder>();
-        auto freshChild = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1), Cube::defaultTextureID);
+        auto freshChild = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
         fresh->addChild(freshChild);
         const auto& freshChildren = directChildrenCache.get(*fresh);
         expect(freshChildren.size() == 1 && freshChildren.front() == freshChild.get(),
@@ -12156,11 +12143,11 @@ static int runSceneHierarchyGroupingRegression() {
     }
 
     auto workspace = std::make_shared<Workspace>();
-    auto cube = std::make_shared<Cube>(Vector3(4, 2, -3), Vector3(1, 1, 1), Cube::defaultTextureID);
+    auto cube = std::make_shared<Cube>(Vector3(4, 2, -3), Vector3(1, 1, 1));
     auto folder = std::make_shared<Folder>();
     cube->Name = "Cube";
     folder->Name = "Folder";
-    auto nested = std::make_shared<Cube>(Vector3(1, 2, 3), Vector3(1, 1, 1), Cube::defaultTextureID);
+    auto nested = std::make_shared<Cube>(Vector3(1, 2, 3), Vector3(1, 1, 1));
     folder->addChild(nested);
     workspace->addChild(cube);
     workspace->addChild(folder);
@@ -12187,9 +12174,9 @@ static int runSceneHierarchyGroupingRegression() {
     // Multi-selection rename uses canonical names without disturbing an
     // unselected sibling, and runtime-locked instances are skipped.
     auto renameParent = std::make_shared<Folder>();
-    auto renameA = std::make_shared<Cube>(Vector3(), Vector3(1, 1, 1), Cube::defaultTextureID);
-    auto renameB = std::make_shared<Cube>(Vector3(), Vector3(1, 1, 1), Cube::defaultTextureID);
-    auto occupied = std::make_shared<Cube>(Vector3(), Vector3(1, 1, 1), Cube::defaultTextureID);
+    auto renameA = std::make_shared<Cube>(Vector3(), Vector3(1, 1, 1));
+    auto renameB = std::make_shared<Cube>(Vector3(), Vector3(1, 1, 1));
+    auto occupied = std::make_shared<Cube>(Vector3(), Vector3(1, 1, 1));
     renameA->Name = "oldA"; renameB->Name = "oldB"; occupied->Name = "base";
     renameB->lockRuntimeName();
     renameParent->addChild(renameA); renameParent->addChild(renameB); renameParent->addChild(occupied);
@@ -12217,8 +12204,8 @@ static int runSceneHierarchyGroupingRegression() {
     auto parentA = std::make_shared<Model>(Vector3(10, 0, 0));
     auto parentB = std::make_shared<Model>(Vector3(-4, 2, 3));
     parentB->setRotation(Quaternion::fromAxisAngle(Vector3(0, 1, 0), 90.0f));
-    auto transformA = std::make_shared<Cube>(Vector3(1, 0, 0), Vector3(1, 2, 3), Cube::defaultTextureID);
-    auto transformB = std::make_shared<Cube>(Vector3(0, 1, 0), Vector3(2, 2, 2), Cube::defaultTextureID);
+    auto transformA = std::make_shared<Cube>(Vector3(1, 0, 0), Vector3(1, 2, 3));
+    auto transformB = std::make_shared<Cube>(Vector3(0, 1, 0), Vector3(2, 2, 2));
     parentA->addChild(transformA); parentB->addChild(transformB);
     transformRoot->addChild(parentA); transformRoot->addChild(parentB);
     const CFrame beforeA = transformA->getWorldCFrame();
@@ -12272,14 +12259,14 @@ static int runSceneHierarchyGroupingRegression() {
     auto system = std::make_shared<System>();
     auto refWorkspace = std::make_shared<Workspace>();
     system->addChild(refWorkspace);
-    auto target = std::make_shared<Cube>(Vector3(2, 3, 4), Vector3(5, 6, 7), Cube::defaultTextureID);
+    auto target = std::make_shared<Cube>(Vector3(2, 3, 4), Vector3(5, 6, 7));
     target->Name = "Target";
     target->Anchored = true;
     target->Color = Color4(0.2f, 0.4f, 0.6f, 1.0f);
     auto targetChild = std::make_shared<Folder>();
     targetChild->Name = "Child";
     target->addChild(targetChild);
-    auto other = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1), Cube::defaultTextureID);
+    auto other = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
     other->Name = "Other";
     auto objectValue = std::make_shared<ObjectValue>();
     objectValue->Name = "TargetValue";
@@ -12759,8 +12746,7 @@ std::shared_ptr<System> buildScene(const AssetTable& assets, const fs::path& pro
         if (auto material = create("Material", "IntegrityMaterial")) materialService->addChild(material);
     }
 
-    auto floor = std::make_shared<Cube>(Vector3(0.0f, -0.5f, 0.0f), Vector3(80.0f, 1.0f, 60.0f),
-                                        Cube::defaultTextureID);
+    auto floor = std::make_shared<Cube>(Vector3(0.0f, -0.5f, 0.0f), Vector3(80.0f, 1.0f, 60.0f));
     floor->Name = "Floor";
     floor->Anchored = true;
     workspace->addChild(floor);
@@ -12807,7 +12793,7 @@ std::shared_ptr<System> buildScene(const AssetTable& assets, const fs::path& pro
     for (const std::string& className : cubeChildClasses) {
         auto instance = create(className, "Integrity" + className);
         if (!instance) continue;
-        auto host = std::make_shared<Cube>(Vector3(), Vector3(4.0f, 4.0f, 4.0f), Cube::defaultTextureID);
+        auto host = std::make_shared<Cube>(Vector3(), Vector3(4.0f, 4.0f, 4.0f));
         host->Name = "Host" + className;
         workspace->addChild(host);
         place(*host);
@@ -13943,7 +13929,7 @@ static int runPropertySchemaRegression() {
     auto liquid = std::make_shared<LiquidCube>(Vector3(), Vector3(1.0f, 1.0f, 1.0f));
     auto spawn = std::make_shared<SpawnLocation>();
     auto seat = std::make_shared<Seat>(
-        Vector3(), Vector3(1.0f, 1.0f, 1.0f), Cube::defaultTextureID);
+        Vector3(), Vector3(1.0f, 1.0f, 1.0f));
     const auto liquidSchema = PropertyRegistry::collectApplicableSchema(liquid.get());
     const auto spawnSchema = PropertyRegistry::collectApplicableSchema(spawn.get());
     const auto seatSchema = PropertyRegistry::collectApplicableSchema(seat.get());
@@ -14459,11 +14445,11 @@ static int runSpatialCoordinateAssertions() {
     auto luauWorkspace = std::make_shared<Workspace>();
     luauWorkspace->Gravity = {};
     luauWorkspace->initPhysics();
-    auto directCube = std::make_shared<Cube>(Vector3(3, 2, -1), Vector3(2, 2, 2), TextureHandle{});
+    auto directCube = std::make_shared<Cube>(Vector3(3, 2, -1), Vector3(2, 2, 2));
     directCube->Anchored = true;
     auto transformedParent = std::make_shared<Model>(Vector3(10, 4, -6));
     transformedParent->setRotation(Quaternion::fromAxisAngle(Vector3(0, 1, 0), 37));
-    auto nestedCube = std::make_shared<Cube>(Vector3(1, 2, 3), Vector3(2, 2, 2), TextureHandle{});
+    auto nestedCube = std::make_shared<Cube>(Vector3(1, 2, 3), Vector3(2, 2, 2));
     nestedCube->Anchored = true;
     luauWorkspace->addChild(directCube);
     luauWorkspace->addChild(transformedParent);
@@ -14495,7 +14481,7 @@ static int runSpatialCoordinateAssertions() {
         Vector3(4, 2, -3), Vector3(1, 1, 1));
     auto pivotFolder = std::make_shared<Folder>();
     auto pivotChild = std::make_shared<Cube>(
-        Vector3(2, 1, 5), Vector3(1, 1, 1), TextureHandle{});
+        Vector3(2, 1, 5), Vector3(1, 1, 1));
     pivotChild->setRotation(Quaternion::fromAxisAngle(Vector3(1, 0, 0), 17));
     pivotModel->addChild(pivotFolder);
     pivotFolder->addChild(pivotChild);
@@ -14521,8 +14507,8 @@ static int runSpatialCoordinateAssertions() {
            "Model.PivotTo preserves descendant relative world poses");
 
     auto weldedPivotModel = std::make_shared<Model>(Vector3(0, 0, 0));
-    auto weldedA = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(2, 2, 2), TextureHandle{});
-    auto weldedB = std::make_shared<Cube>(Vector3(4, 0, 0), Vector3(2, 2, 2), TextureHandle{});
+    auto weldedA = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(2, 2, 2));
+    auto weldedB = std::make_shared<Cube>(Vector3(4, 0, 0), Vector3(2, 2, 2));
     weldedA->Anchored = true;
     weldedB->Anchored = true;
     auto weldedAssembly = std::make_shared<Weld>(weldedA, weldedB);
@@ -14545,7 +14531,7 @@ static int runSpatialCoordinateAssertions() {
 
     auto attachmentPivotModel = std::make_shared<Model>(Vector3(1, 2, 3));
     auto attachmentRoot = std::make_shared<Cube>(Vector3(2, 1, -4),
-        Vector3(2, 2, 2), TextureHandle{});
+        Vector3(2, 2, 2));
     attachmentRoot->Anchored = true;
     auto attachmentParent = std::make_shared<Attachment>(Vector3(0.75f, 0.0f, 0.25f));
     auto attachmentChild = std::make_shared<Attachment>(Vector3(0.0f, 1.0f, -0.5f));
@@ -14581,13 +14567,13 @@ static int runSpatialCoordinateAssertions() {
     // PrimaryCube: 設定するとModelの原点/Pivotがその座標になり、子のワールド姿勢は変わらない
     auto primaryModel = std::make_shared<Model>(Vector3(0, 0, 0));
     primaryModel->Name = "PrimaryModel";
-    auto primaryA = std::make_shared<Cube>(Vector3(-16, 1, 6), Vector3(4, 1, 4), TextureHandle{});
+    auto primaryA = std::make_shared<Cube>(Vector3(-16, 1, 6), Vector3(4, 1, 4));
     primaryA->Name = "PrimaryA";
     primaryA->Anchored = true;
-    auto primaryB = std::make_shared<Cube>(Vector3(-15.8f, 2.5f, 6.06f), Vector3(1, 1, 1), TextureHandle{});
+    auto primaryB = std::make_shared<Cube>(Vector3(-15.8f, 2.5f, 6.06f), Vector3(1, 1, 1));
     primaryB->Name = "PrimaryB";
     primaryB->Anchored = true;
-    auto outsideCube = std::make_shared<Cube>(Vector3(50, 1, 50), Vector3(1, 1, 1), TextureHandle{});
+    auto outsideCube = std::make_shared<Cube>(Vector3(50, 1, 50), Vector3(1, 1, 1));
     outsideCube->Name = "PrimaryOutside";
     outsideCube->Anchored = true;
     primaryModel->addChild(primaryA);
@@ -14630,11 +14616,11 @@ static int runSpatialCoordinateAssertions() {
     // Attachment: 回転した親のModel子Cubeへ追加しても親の原点に置かれ、localは単位になる
     auto attachModel = std::make_shared<Model>(Vector3(30, 5, -8));
     attachModel->Name = "AttachModel";
-    auto attachCube = std::make_shared<Cube>(Vector3(2, 1, 3), Vector3(2, 2, 2), TextureHandle{});
+    auto attachCube = std::make_shared<Cube>(Vector3(2, 1, 3), Vector3(2, 2, 2));
     attachCube->Name = "AttachCube";
     attachCube->setRotation(Quaternion::fromAxisAngle(Vector3(0, 1, 0), 40));
     attachCube->Anchored = true;
-    auto attachOther = std::make_shared<Cube>(Vector3(8, 1, 3), Vector3(2, 2, 2), TextureHandle{});
+    auto attachOther = std::make_shared<Cube>(Vector3(8, 1, 3), Vector3(2, 2, 2));
     attachOther->Name = "AttachOther";
     attachOther->Anchored = true;
     attachModel->addChild(attachCube);
@@ -14728,9 +14714,9 @@ static int runWeldAssemblyAssertions() {
     auto workspace = std::make_shared<Workspace>();
     workspace->Gravity = {};
     workspace->initPhysics();
-    auto root = std::make_shared<Cube>(Vector3(0, 4, 0), Vector3(2, 2, 2), TextureHandle{});
-    auto member = std::make_shared<Cube>(Vector3(3, 4, 0), Vector3(1, 1, 1), TextureHandle{});
-    auto anchored = std::make_shared<Cube>(Vector3(0, 4, 3), Vector3(1, 1, 1), TextureHandle{});
+    auto root = std::make_shared<Cube>(Vector3(0, 4, 0), Vector3(2, 2, 2));
+    auto member = std::make_shared<Cube>(Vector3(3, 4, 0), Vector3(1, 1, 1));
+    auto anchored = std::make_shared<Cube>(Vector3(0, 4, 3), Vector3(1, 1, 1));
     root->Anchored = true;
     workspace->addChild(root); workspace->addChild(member); workspace->addChild(anchored);
     auto weld = std::make_shared<Weld>(root, member);
@@ -14767,8 +14753,8 @@ static int runDriftSoakAssertions() {
     auto workspace = std::make_shared<Workspace>();
     workspace->Gravity = {};
     workspace->initPhysics();
-    auto root = std::make_shared<Cube>(Vector3(0, 3, 0), Vector3(2, 2, 2), TextureHandle{});
-    auto member = std::make_shared<Cube>(Vector3(2, 3, 0), Vector3(1, 1, 1), TextureHandle{});
+    auto root = std::make_shared<Cube>(Vector3(0, 3, 0), Vector3(2, 2, 2));
+    auto member = std::make_shared<Cube>(Vector3(2, 3, 0), Vector3(1, 1, 1));
     root->Anchored = true;
     workspace->addChild(root); workspace->addChild(member);
     auto weld = std::make_shared<Weld>(root, member);
@@ -14893,8 +14879,7 @@ int runMotor6DGyroRegression() {
     movementCharacter->Name = "MovementCharacter";
     auto movementRoot = std::make_shared<Cube>(
         Vector3(0.0f, 4.0f, 0.0f),
-        Vector3(2.0f, 2.0f, 1.0f),
-        Cube::defaultTextureID
+        Vector3(2.0f, 2.0f, 1.0f)
     );
     movementRoot->Name = "Root";
     movementRoot->Anchored = false;
@@ -14984,8 +14969,7 @@ int runMotor6DGyroRegression() {
         fixture.workspace->Gravity = {};
         fixture.part = std::make_shared<Cube>(
             Vector3(0.0f, 8.0f, 0.0f),
-            size,
-            Cube::defaultTextureID
+            size
         );
         fixture.part->Name = name + "Part";
         fixture.part->Anchored = false;
@@ -15282,13 +15266,11 @@ int runMotor6DGyroRegression() {
     compoundWorkspace->Gravity = {};
     auto compoundRoot = std::make_shared<Cube>(
         Vector3(0.0f, 8.0f, 0.0f),
-        Vector3(2.0f, 2.0f, 2.0f),
-        Cube::defaultTextureID
+        Vector3(2.0f, 2.0f, 2.0f)
     );
     auto compoundMember = std::make_shared<Cube>(
         Vector3(3.0f, 8.0f, 0.0f),
-        Vector3(1.0f, 2.0f, 1.0f),
-        Cube::defaultTextureID
+        Vector3(1.0f, 2.0f, 1.0f)
     );
     compoundRoot->Name = "CompoundRoot";
     compoundMember->Name = "CompoundMember";
@@ -15425,8 +15407,7 @@ int runMotor6DGyroRegression() {
     workspace->Name = "GyroWorkspace";
     auto scenePart = std::make_shared<Cube>(
         Vector3(),
-        Vector3(2.0f, 2.0f, 2.0f),
-        Cube::defaultTextureID
+        Vector3(2.0f, 2.0f, 2.0f)
     );
     scenePart->Name = "GyroPart";
     scenePart->Anchored = false;
@@ -15554,8 +15535,7 @@ int runFreeCameraStopRegression() {
 
     auto workspace = std::make_shared<Workspace>();
     workspace->Name = "FreeCameraStopWorkspace";
-    auto floor = std::make_shared<Cube>(Vector3(0.0f, -0.5f, 0.0f), Vector3(400.0f, 1.0f, 400.0f),
-                                        Cube::defaultTextureID);
+    auto floor = std::make_shared<Cube>(Vector3(0.0f, -0.5f, 0.0f), Vector3(400.0f, 1.0f, 400.0f));
     floor->Name = "Floor";
     floor->Anchored = true;
     auto character = std::make_shared<Model>();
@@ -15625,8 +15605,7 @@ int runCharacterHoverRegression() {
     workspace->Name = "HoverWorkspace";
     auto floor = std::make_shared<Cube>(
         Vector3(0.0f, -0.5f, 0.0f),
-        Vector3(40.0f, 1.0f, 40.0f),
-        Cube::defaultTextureID
+        Vector3(40.0f, 1.0f, 40.0f)
     );
     floor->Name = "HoverFloor";
     floor->Anchored = true;
@@ -16002,9 +15981,7 @@ int runCharacterHoverRegression() {
     edgeWorkspace->Name = "FootprintGroundWorkspace";
     auto edgePlatform = std::make_shared<Cube>(
         Vector3(1.4f, -0.5f, 0.0f),
-        Vector3(1.0f, 1.0f, 2.0f),
-        Cube::defaultTextureID
-    );
+        Vector3(1.0f, 1.0f, 2.0f));
     edgePlatform->Name = "EdgePlatform";
     edgePlatform->Anchored = true;
     auto edgeCharacter = std::make_shared<Model>();
@@ -16040,9 +16017,7 @@ int runCharacterHoverRegression() {
     lowHipWorkspace->Name = "LowHipHeightGroundWorkspace";
     auto lowHipFloor = std::make_shared<Cube>(
         Vector3(0.0f, -0.5f, 0.0f),
-        Vector3(40.0f, 1.0f, 40.0f),
-        Cube::defaultTextureID
-    );
+        Vector3(40.0f, 1.0f, 40.0f));
     lowHipFloor->Name = "LowHipHeightFloor";
     lowHipFloor->Anchored = true;
     auto lowHipCharacter = std::make_shared<Model>();
@@ -16114,15 +16089,13 @@ int runMovingPlatformRegression() {
 
         auto floor = std::make_shared<Cube>(
             Vector3(0.0f, -10.5f, 0.0f),
-            Vector3(100.0f, 1.0f, 100.0f),
-            Cube::defaultTextureID);
+            Vector3(100.0f, 1.0f, 100.0f));
         floor->Name = "MovingPlatformFallbackFloor";
         floor->Anchored = true;
 
         auto platform = std::make_shared<Cube>(
             Vector3(0.0f, 0.5f, 0.0f),
-            Vector3(12.0f, 1.0f, 12.0f),
-            Cube::defaultTextureID);
+            Vector3(12.0f, 1.0f, 12.0f));
         platform->Name = "MovingPlatform";
         platform->Anchored = !dynamicPlatform;
         if (lowFriction) {
@@ -16279,8 +16252,7 @@ int runMovingPlatformRegression() {
            "platform motion is invariant to render frame cadence");
 
     auto workspace = std::make_shared<Workspace>();
-    auto platform = std::make_shared<Cube>(Vector3(), Vector3(10.0f, 1.0f, 10.0f),
-                                           Cube::defaultTextureID);
+    auto platform = std::make_shared<Cube>(Vector3(), Vector3(10.0f, 1.0f, 10.0f));
     platform->Name = "ScriptPlatform";
     platform->Anchored = true;
     workspace->addChild(platform);
@@ -16522,7 +16494,7 @@ int runTouchEventRegression() {
     for (int i = 0; i < 180; ++i) physics->update(*workspace, 1.0f / 60.0f);
     expect(mover->getWorldPosition().x < 4.5f, "CanTouch=false preserves physical collision");
     auto cloneSource = std::make_shared<Cube>(
-        Vector3(), Vector3(1.0f, 1.0f, 1.0f), Cube::defaultTextureID);
+        Vector3(), Vector3(1.0f, 1.0f, 1.0f));
     cloneSource->CanTouch = false;
     auto clone = std::dynamic_pointer_cast<BaseCube>(cloneSource->clone());
     expect(clone && clone->CanTouch == cloneSource->CanTouch,
@@ -17079,26 +17051,26 @@ static int runMaterialServiceRegression() {
 
     // フェーズ②: Materialの子Decalは参照元の面へ投影され、直下のDecalが優先される。
     cube->setProperty("Material", YAML::Node(std::string("MaterialService\\Brick")));
-    expect(!cube->hasMaterialFaceVisuals() && cube->getDecalTexture(Face::Top, TextureHandle(1u)) == TextureHandle(1u),
+    expect(!cube->hasMaterialFaceVisuals() && cube->getDecalTexture(Face::Top, "fallback.png") == "fallback.png",
            "Material without Decal children projects nothing");
-    brick->addChild(std::make_shared<Decal>(TextureHandle(7u), Face::Top));
+    brick->addChild(std::make_shared<Decal>("material.png", Face::Top));
     expect(cube->hasMaterialFaceVisuals(),
            "Material with a Decal child opts out of plain instancing");
-    expect(cube->getDecalTexture(Face::Top, TextureHandle(1u)) == TextureHandle(7u) &&
-               cube->getDecalTexture(Face::Front, TextureHandle(1u)) == TextureHandle(1u),
+    expect(cube->getDecalTexture(Face::Top, "fallback.png") == "material.png" &&
+               cube->getDecalTexture(Face::Front, "fallback.png") == "fallback.png",
            "Material Decal projects only onto its own face");
-    auto directDecal = std::make_shared<Decal>(TextureHandle(9u), Face::Top);
+    auto directDecal = std::make_shared<Decal>("direct.png", Face::Top);
     cube->addChild(directDecal);
-    expect(cube->getDecalTexture(Face::Top, TextureHandle(1u)) == TextureHandle(9u),
+    expect(cube->getDecalTexture(Face::Top, "fallback.png") == "direct.png",
            "a Decal directly under the cube wins over the Material Decal");
     cube->removeChild(directDecal->Name);
-    expect(cube->getDecalTexture(Face::Top, TextureHandle(1u)) == TextureHandle(7u),
+    expect(cube->getDecalTexture(Face::Top, "fallback.png") == "material.png",
            "removing the direct Decal restores the Material Decal");
 
     cube->setProperty("Material", YAML::Node(std::string()));
     expect(!cube->getMaterialInstance() && cube->getMaterialPath().empty(),
            "empty path clears the Material reference");
-    expect(!cube->hasMaterialFaceVisuals() && cube->getDecalTexture(Face::Top, TextureHandle(1u)) == TextureHandle(1u),
+    expect(!cube->hasMaterialFaceVisuals() && cube->getDecalTexture(Face::Top, "fallback.png") == "fallback.png",
            "clearing the Material removes its projected faces");
 
     return failures == 0 ? 0 : 1;
@@ -17612,7 +17584,7 @@ static int runAssetRegression() {
         toolWorkspace->addChild(deepFolder);
         auto gun = std::make_shared<Tool>("Gun");
         deepFolder->addChild(gun);
-        auto gunHandle = std::make_shared<Cube>(Vector3(1, 2, 3), Vector3(1, 1, 1), TextureHandle{});
+        auto gunHandle = std::make_shared<Cube>(Vector3(1, 2, 3), Vector3(1, 1, 1));
         gunHandle->Name = "Handle";
         gun->addChild(gunHandle);
         gun->setHandleReference(gunHandle);
@@ -17704,9 +17676,9 @@ static int runAssetRegression() {
     auto robot = std::make_shared<Model>();
     robot->Name = "Robot";
     folder->addChild(robot);
-    auto body = std::make_shared<Cube>(Vector3(1, 5, 2), Vector3(2, 2, 2), TextureHandle{});
+    auto body = std::make_shared<Cube>(Vector3(1, 5, 2), Vector3(2, 2, 2));
     body->Name = "Body";
-    auto arm = std::make_shared<Cube>(Vector3(4, 5, 2), Vector3(1, 1, 3), TextureHandle{});
+    auto arm = std::make_shared<Cube>(Vector3(4, 5, 2), Vector3(1, 1, 3));
     arm->Name = "Arm";
     robot->addChild(body);
     robot->addChild(arm);
@@ -17715,7 +17687,7 @@ static int runAssetRegression() {
     joint->Name = "Joint";
     robot->addChild(joint);
     robot->setPrimaryCube(body);
-    auto outside = std::make_shared<Cube>(Vector3(20, 5, 2), Vector3(1, 1, 1), TextureHandle{});
+    auto outside = std::make_shared<Cube>(Vector3(20, 5, 2), Vector3(1, 1, 1));
     outside->Name = "Outside";
     workspace->addChild(outside);
     auto external = std::make_shared<Weld>(body, outside);
@@ -18125,7 +18097,7 @@ static int runCloneClassRegression() {
 
         auto model = std::make_shared<Model>();
         model->Name = "Rig";
-        auto part = std::make_shared<Cube>(Vector3(3, 4, 5), Vector3(2, 2, 2), TextureHandle{});
+        auto part = std::make_shared<Cube>(Vector3(3, 4, 5), Vector3(2, 2, 2));
         part->Name = "Part";
         model->addChild(part);
         model->setPrimaryCube(part);
@@ -18242,7 +18214,7 @@ static int runAudioDiagnosticsRegression() {
 
         auto workspace = std::make_shared<Workspace>();
         // 100 stud = 5 m の位置（距離減衰は 1 / (1 + 5 * 0.1) = 1 / 1.5）
-        auto holder = std::make_shared<Cube>(Vector3(100, 0, 0), Vector3(1, 1, 1), TextureHandle{});
+        auto holder = std::make_shared<Cube>(Vector3(100, 0, 0), Vector3(1, 1, 1));
         workspace->addChild(holder);
         auto sound = std::make_shared<Sound>(audio);
         sound->Name = "Gun";
@@ -18467,7 +18439,7 @@ int loadGlb(const fs::path& work, const char* label, std::uint64_t positionCount
     const bool loaded = mesh->loadFromGLB(AssetPath::toStored(path));
     say(std::string("returned loaded=") + std::to_string(loaded) +
         " fallback=" + std::to_string(mesh->isUsingFallback()) +
-        " indexCount=" + std::to_string(mesh->getIndexCount()));
+        " indexCount=" + std::to_string(mesh->cpuIndices().size()));
     return loaded;
 }
 
@@ -18628,11 +18600,11 @@ int networkNaN(const fs::path&) {
     say("ByteReader::readVector3 accepts NaN=" + std::to_string(r.readVector3(received)));
 
     auto workspace = std::make_shared<Workspace>();
-    auto root = std::make_shared<Cube>(Vector3(0, 10, 0), Vector3(2, 2, 2), TextureHandle{});
+    auto root = std::make_shared<Cube>(Vector3(0, 10, 0), Vector3(2, 2, 2));
     root->Name = "Root";
     root->Anchored = true;
     workspace->addChild(root);
-    auto other = std::make_shared<Cube>(Vector3(0, 13, 0), Vector3(2, 2, 2), TextureHandle{});
+    auto other = std::make_shared<Cube>(Vector3(0, 13, 0), Vector3(2, 2, 2));
     other->Name = "Other";
     workspace->addChild(other);
     workspace->initPhysics();
@@ -18657,7 +18629,7 @@ int networkNaN(const fs::path&) {
 
 int raycastNaN(const fs::path&) {
     auto workspace = std::make_shared<Workspace>();
-    auto floor = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(20, 1, 20), TextureHandle{});
+    auto floor = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(20, 1, 20));
     floor->Anchored = true;
     workspace->addChild(floor);
     workspace->initPhysics();
@@ -18969,7 +18941,7 @@ void testAtomicSceneSave(const fs::path& work) {
     auto system = std::make_shared<System>();
     auto workspace = std::make_shared<Workspace>();
     system->addChild(workspace);
-    workspace->addChild(std::make_shared<Cube>(Vector3(1, 2, 3), Vector3(2, 2, 2), TextureHandle{}));
+    workspace->addChild(std::make_shared<Cube>(Vector3(1, 2, 3), Vector3(2, 2, 2)));
     const fs::path scenePath = dir / "scene.rcbn";
     writeText(scenePath, "ORIGINAL");
     bool heldResult = true;
@@ -19062,7 +19034,7 @@ void testNaN(const fs::path&) {
         return p.x == start.x && p.y == start.y && p.z == start.z;
     };
     {
-        auto cube = std::make_shared<Cube>(start, Vector3(2, 2, 2), TextureHandle{});
+        auto cube = std::make_shared<Cube>(start, Vector3(2, 2, 2));
         cube->setWorldCFrame(CFrame(Vector3(nan, 0, 0), Quaternion()));
         expect(positionUnchanged(cube), "setWorldCFrame rejects NaN position");
         cube->setCFrame(CFrame(Vector3(0, nan, 0), Quaternion()));
@@ -19074,7 +19046,7 @@ void testNaN(const fs::path&) {
         auto luaSystem = std::make_shared<System>();
         auto luaWorkspace = std::make_shared<Workspace>();
         luaSystem->addChild(luaWorkspace);
-        auto cube = std::make_shared<Cube>(start, Vector3(2, 2, 2), TextureHandle{});
+        auto cube = std::make_shared<Cube>(start, Vector3(2, 2, 2));
         cube->Name = "NaNCube";
         luaWorkspace->addChild(cube);
         auto script = std::make_shared<Script>();
@@ -19098,7 +19070,7 @@ void testNaN(const fs::path&) {
         auto model = std::make_shared<Model>();
         model->Name = "NaNModel";
         luaWorkspace->addChild(model);
-        auto child = std::make_shared<Cube>(start, Vector3(2, 2, 2), TextureHandle{});
+        auto child = std::make_shared<Cube>(start, Vector3(2, 2, 2));
         child->Name = "Child";
         model->addChild(child);
         const Vector3 modelStart = model->getWorldPosition();
@@ -19136,12 +19108,12 @@ void testNaN(const fs::path&) {
     }
     {
         auto workspace = std::make_shared<Workspace>();
-        auto root = std::make_shared<Cube>(Vector3(0, 10, 0), Vector3(2, 2, 2), TextureHandle{});
+        auto root = std::make_shared<Cube>(Vector3(0, 10, 0), Vector3(2, 2, 2));
         root->Anchored = true;
         workspace->addChild(root);
-        auto other = std::make_shared<Cube>(Vector3(0, 13, 0), Vector3(2, 2, 2), TextureHandle{});
+        auto other = std::make_shared<Cube>(Vector3(0, 13, 0), Vector3(2, 2, 2));
         workspace->addChild(other);
-        auto victim = std::make_shared<Cube>(Vector3(0, 20, 0), Vector3(2, 2, 2), TextureHandle{});
+        auto victim = std::make_shared<Cube>(Vector3(0, 20, 0), Vector3(2, 2, 2));
         workspace->addChild(victim);
         workspace->initPhysics();
         auto* physics = workspace->getPhysicsEngine();
@@ -19180,7 +19152,7 @@ void testNaN(const fs::path&) {
     }
     {
         auto workspace = std::make_shared<Workspace>();
-        auto cube = std::make_shared<Cube>(Vector3(0, 5, 0), Vector3(2, 2, 2), TextureHandle{});
+        auto cube = std::make_shared<Cube>(Vector3(0, 5, 0), Vector3(2, 2, 2));
         workspace->addChild(cube);
         ReplicationManager replication(workspace, nullptr, nullptr);
         ReplicationTestAccess::addClientObject(replication, 7, cube);

@@ -59,24 +59,14 @@ void MeshCube::activateFallback(const std::string& requestedPath) {
     m_localBoundsMin = Vector3(-h, -h, -h);
     m_localBoundsMax = Vector3( h,  h,  h);
     ++m_cpuGeometryRevision;
-    uploadToGPU();
-}
-
-unsigned int MeshCube::getHighlightVAO() const {
-    return 0;
-}
-
-unsigned int MeshCube::getHighlightIndexCount() const {
-    return 0;
+    updateGeometryMetadata();
 }
 
 const std::vector<float>& MeshCube::getHighlightEdgeVerts() const {
     return m_highlightEdgeVerts;
 }
 
-void MeshCube::uploadToGPU() {
-    // Legacy name retained for callers. This only computes CPU-side bounds and
-    // highlight edges; SDL uploads the resulting arrays through its own path.
+void MeshCube::updateGeometryMetadata() {
     // Face貼りDecalの射影範囲用にローカル空間AABBを算出する(空なら(0,0,0)のまま)
     if (!m_cpuVertices.empty()) {
         Vector3 minP = m_cpuVertices[0].Position, maxP = m_cpuVertices[0].Position;
@@ -138,11 +128,6 @@ MeshHitResult MeshCube::raycastLocal(const Vector3& localOri, const Vector3& loc
     }
 
     return result;
-}
-
-void MeshCube::draw(MainShaderState&) {
-    // MeshCube rendering is owned by the SDL GPU scene renderer. Keep this
-    // legacy hook until the old Renderer is removed, but never touch GL here.
 }
 
 std::vector<Vector3> MeshCube::getConvexVertices() const {
@@ -567,7 +552,7 @@ bool MeshCube::loadFromGLB(const std::string& path) {
     }
 
     ++m_cpuGeometryRevision;
-    uploadToGPU();
+    updateGeometryMetadata();
 
     return true;
 }

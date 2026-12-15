@@ -1,5 +1,4 @@
 #pragma once
-#include <include/GL/glew.h>
 #include <include/Core/PhysicsTypes.hpp>
 #include <include/Math/Vector3.hpp>
 #include <cstdint>
@@ -51,10 +50,6 @@ struct TerrainVertex {
 };
 
 struct TerrainMesh {
-    GLuint   VAO        = 0;
-    GLuint   VBO        = 0;
-    GLuint   EBO        = 0;
-    uint32_t indexCount = 0;
     bool     dirty      = true;
 };
 
@@ -85,7 +80,7 @@ struct Chunk {
     PhysicsTerrainHandle physicsHandle;
 
     // CPU 側の物理メッシュキャッシュ
-    // buildChunkMesh() が描画頂点と同時に埋め、buildChunkPhysics() が参照する。
+    // チャンクのジオメトリ生成時に埋め、buildChunkPhysics() が参照する。
     std::vector<Vector3>       physVerts;
     std::vector<uint32_t>      physIndices;
     std::vector<ConvexBlock>   physConvexBlocks;
@@ -103,16 +98,11 @@ class TerrainStreamer;
 class Instance;
 class Workspace;
 
-// チャンクの描画メッシュを（再）生成して VAO/VBO/EBO をアップロードする。
-// 同時に physVerts / physIndices を埋める。
-// OpenGL コンテキストが有効なスレッドから呼ぶこと。
-void buildChunkMesh(Chunk& chunk, const TerrainStreamer* streamer = nullptr);
-
 TerrainChunkGeometry buildTerrainChunkGeometry(const Chunk& chunk,
                                                const TerrainStreamer* streamer = nullptr);
 
 // チャンクの物理形状を（再）生成する。
-// buildChunkMesh() の後に呼ぶこと（physVerts/physIndices を参照するため）。
+// ジオメトリ生成の後に呼ぶこと（physVerts/physIndices を参照するため）。
 void buildChunkPhysics(Chunk& chunk, Physics& physics, Instance* userData = nullptr);
 
 #include <Instances/Instance.hpp>
@@ -139,13 +129,12 @@ public:
     void setEnabled(bool enabled);
     void setDataPath(const std::string& path);
     void releaseStreamer();
-    void update(const Vector3& centerPos, bool cpuRenderGeometry = false);
+    void update(const Vector3& centerPos);
     std::uint64_t streamerRevision() const { return m_streamerRevision; }
 
 private:
     // 直近 streamer に適用した DataPath。変更検出に使う。
     std::string m_appliedDataPath;
-    bool m_cpuRenderGeometry = false;
     std::uint64_t m_streamerRevision = 0;
     Workspace* m_workspaceOwner = nullptr;
 };

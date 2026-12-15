@@ -16,21 +16,12 @@
 [submodule "external/Luar Programming Language"]
 	path = external/Luar Programming Language
 	url = https://github.com/RadiantBird/Luar.git
-[submodule "external/glfw"]
-	path = external/glfw
-	url = https://github.com/glfw/glfw.git
 [submodule "external/luau"]
 	path = external/luau
 	url = https://github.com/luau-lang/luau.git
 [submodule "external/yaml-cpp"]
 	path = external/yaml-cpp
 	url = https://github.com/jbeder/yaml-cpp.git
-[submodule "external/glew"]
-	path = external/glew
-	url = https://github.com/nigels-com/glew.git
-[submodule "external/sokol-tools"]
-	path = external/sokol-tools
-	url = https://github.com/floooh/sokol-tools.git
 [submodule "external/recastnavigation"]
 	path = external/recastnavigation
 	url = https://github.com/recastnavigation/recastnavigation.git
@@ -52,9 +43,6 @@
 [submodule "external/stb"]
 	path = external/stb
 	url = https://github.com/nothings/stb.git
-[submodule "external/sokol"]
-	path = external/sokol
-	url = https://github.com/floooh/sokol.git
 [submodule "external/miniaudio"]
 	path = external/miniaudio
 	url = https://github.com/mackron/miniaudio.git
@@ -67,9 +55,6 @@
 [submodule "external/xatlas"]
 	path = external/xatlas
 	url = https://github.com/jpcy/xatlas.git
-[submodule "external/glew-cmake"]
-	path = external/glew-cmake
-	url = https://github.com/Perlmint/glew-cmake.git
 [submodule "spirv-cross"]
 	path = external/spirv-cross
 	url = https://github.com/KhronosGroup/SPIRV-Cross.git

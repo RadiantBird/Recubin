@@ -14,8 +14,6 @@
 #include <Instances/ChatService.hpp>
 #include <Instances/MaterialService.hpp>
 #include <Core/Terrain.hpp>
-#include <include/GLFW/glfw3.h>
-#include "include/stb_image.h"
 #include <Util/AssetGuard.hpp>
 #include <Util/AssetPath.hpp>
 #include <Util/IPlatform.hpp>
@@ -195,13 +193,13 @@ std::vector<Terrain*> collectTerrains(Instance* root) {
     return result;
 }
 
-void updateTerrains(Workspace* workspace, const Vector3& centerPos, bool cpuRenderGeometry) {
+void updateTerrains(Workspace* workspace, const Vector3& centerPos) {
     if (!workspace) return;
     // Workspaceが登録時に集めたリストを使う（毎フレーム全ツリーをIsAで走査しない）。
     // update中のツリー変更に備えてコピーに対して回す。
     const std::vector<Terrain*> terrains = workspace->getRenderTerrains();
     for (Terrain* terrain : terrains) {
-        if (terrain) terrain->update(centerPos, cpuRenderGeometry);
+        if (terrain) terrain->update(centerPos);
     }
 }
 
@@ -214,7 +212,7 @@ void releaseTerrainStreamers(
     }
 }
 
-void applyAppIcon(GLFWwindow* window, Instance* root) {
+void applyAppIcon(Instance* root) {
     if (!root) return;
     std::string iconPath;
     for (auto& [name, child] : root->children) {
@@ -241,18 +239,6 @@ void applyAppIcon(GLFWwindow* window, Instance* root) {
         RCBN_WARN("Failed to load application icon: " << normalizedPath);
         return;
     }
-
-    // Windowsでは従来どおり、GLFWのウィンドウアイコンとして設定する。
-    if (!window) return;
-    int w, h, ch;
-    stbi_set_flip_vertically_on_load(0);
-    unsigned char* px = stbi_load(normalizedPath.c_str(), &w, &h, &ch, 4);
-    stbi_set_flip_vertically_on_load(1);
-    if (px) {
-        GLFWimage img{ w, h, px };
-        glfwSetWindowIcon(window, 1, &img);
-        stbi_image_free(px);
-    }
 }
 
 void bindStandardGlobals(LuauEngine& engine,
@@ -276,8 +262,7 @@ void bindStandardGlobals(LuauEngine& engine,
 Bound loadAndBind(const std::string& scenePath,
                   const std::shared_ptr<System>& system,
                   const std::shared_ptr<User>& user,
-                  LuauEngine& engine,
-                  GLFWwindow* window) {
+                  LuauEngine& engine) {
     auto staged = stageSceneLoad(scenePath, system, user);
     if (!staged) {
         Bound failed;
@@ -287,7 +272,7 @@ Bound loadAndBind(const std::string& scenePath,
         failed.loadMessage = staged.message;
         return failed;
     }
-    return commitAndBind(std::move(staged), system, user, engine, window);
+    return commitAndBind(std::move(staged), system, user, engine);
 }
 
 StagedSceneLoad stageSceneLoad(const std::string& scenePath,
@@ -322,8 +307,7 @@ StagedSceneLoad stageSceneLoad(const std::string& scenePath,
 Bound commitAndBind(StagedSceneLoad&& staged,
                     const std::shared_ptr<System>& system,
                     const std::shared_ptr<User>& user,
-                    LuauEngine& engine,
-                    GLFWwindow* window) {
+                    LuauEngine& engine) {
     if (!staged || !system || !user) {
         Bound failed;
         failed.metadata.version = staged.metadata.version;
@@ -408,7 +392,7 @@ Bound commitAndBind(StagedSceneLoad&& staged,
     // staged Userをlive Userへ置換し、既定サービスも揃った最終ツリーで参照を張り直す。
     SceneLoader::resolveConstraintRefs(system.get());
 
-    applyAppIcon(window, system.get());
+    applyAppIcon(system.get());
     bindStandardGlobals(engine, workspace, system, user);
     if (auto it = system->children.find("ChatService"); it != system->children.end())
         engine.setGlobalInstance("ChatService", it->second);

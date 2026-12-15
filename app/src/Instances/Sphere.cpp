@@ -7,10 +7,6 @@ static const bool s_sphereRegistered = [] {
     return true;
 }();
 
-TextureHandle Sphere::defaultTextureID;
-unsigned int Sphere::s_VAO = 0;
-int Sphere::s_IndexCount = 0;
-int Sphere::s_FaceIndexCount = 0;
 std::vector<float> Sphere::s_HighlightEdgeVerts;
 
 static const int SPH_RES = 16;
@@ -95,8 +91,6 @@ PrimitiveMeshData Sphere::buildGeometry() {
 Sphere::Sphere(Vector3 Pos, Vector3 Sz)
     : Named<Sphere, BaseCube>(Pos, Sz)
 {}
-
-void Sphere::draw(MainShaderState&) {}
 
 std::shared_ptr<Instance> Sphere::clone() const {
     auto copy = std::make_shared<Sphere>(this->getPosition(), this->Size);

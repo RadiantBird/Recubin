@@ -42,7 +42,6 @@ bool SurfaceMark::IsA(std::string className) {
 
 void SurfaceMark::setTexturePath(const std::string& path) {
     texturePath = path;
-    TextureID = TextureHandle{};
 }
 
 void SurfaceMark::setProperty(const std::string& name, const YAML::Node& value) {
@@ -61,7 +60,6 @@ std::shared_ptr<Instance> SurfaceMark::clone() const {
     auto copy = std::make_shared<SurfaceMark>();
     copy->Name = Name;
     PropertyRegistry::cloneFields(this, copy.get(), "SurfaceMark");
-    copy->TextureID = TextureID;
     std::vector<std::shared_ptr<Instance>> refs;
     for (const auto& weak : m_filterInstances) refs.push_back(weak.lock());
     copy->setFilterState(refs, m_filterPaths);

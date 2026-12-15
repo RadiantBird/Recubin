@@ -20,9 +20,6 @@ void applyAppIcon(SDL_Window* window, Instance* root) {
         }
     }
     if (iconPath.empty()) {
-        if (!SDL_SetWindowIcon(window, nullptr)) {
-            RCBN_WARN("Failed to clear SDL application icon: " << SDL_GetError());
-        }
         return;
     }
     if (!AssetGuard::allow(iconPath)) return;

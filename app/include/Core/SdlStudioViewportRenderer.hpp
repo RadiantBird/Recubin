@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Editor/ViewportSceneRenderer.hpp>
+#include <Core/RuntimeChatOverlay.hpp>
 
 #include <SDL3/SDL.h>
 
@@ -16,6 +17,7 @@ class SdlGameGuiResources;
 class SdlImGuiBackend;
 class SdlSurfaceGuiRenderer;
 class GuiButton;
+class ChatService;
 class ViewportPanel;
 class ImagePreviewProvider;
 class SdlImagePreviewCache;
@@ -33,6 +35,7 @@ public:
 
     void beginFrame(SDL_GPUCommandBuffer& commandBuffer, float elapsed);
     void endFrame();
+    void setChatService(ChatService* service);
     ImagePreviewProvider& imagePreviewProvider();
     bool loadWelcomeLogo(ImTextureRef& image, int& width, int& height, std::string& error);
 
@@ -62,6 +65,9 @@ private:
     std::unique_ptr<SdlSurfaceGuiRenderer> m_surfaceGui;
     std::unique_ptr<SdlImagePreviewCache> m_imagePreviews;
     std::function<void(GuiButton*)> m_onButtonActivated;
+    ChatService* m_chatService = nullptr;
+    RuntimeChatOverlay m_chatOverlay;
+    bool m_chatRenderedThisFrame = false;
 
     void reportError(const std::string& message);
     SdlLiveScene* findOverlayScene(const ViewportPanel& panel);

@@ -1,6 +1,3 @@
-#include <GL/glew.h>
-#include <GLFW/glfw3.h>
-
 #ifdef _WIN32
     #include <windows26.h>
 #endif
@@ -17,15 +14,14 @@
 #include <Instances/ParticleEmitter.hpp>
 #include <Instances/Weather.hpp>
 #include <Instances/Humanoid.hpp>
+#include <Core/User.hpp>
 #include <Instances/ChatService.hpp>
 #include <Instances/PathfindingService.hpp>
 
 #include <Core/Physics.hpp>
-#include <Core/Renderer.hpp>
 #include <Core/LuauEngine.hpp>
 #include <Core/SceneLoader.hpp>
 #include <Core/SceneRuntime.hpp>
-#ifdef RECUBIN_SDL_GPU
 #include <Core/SdlScenePreview.hpp>
 #include <Core/SdlInputBackend.hpp>
 #include <Core/SdlImGuiBackend.hpp>
@@ -34,12 +30,10 @@
 #include <Core/SdlSurfaceGuiRenderer.hpp>
 #include <Core/ScreenGuiLayout.hpp>
 #include <Core/TerrainStreamer.hpp>
-#endif
 #include <Core/RuntimeFrame.hpp>
+#include <Core/RuntimeChatOverlay.hpp>
 #include <Core/AudioService.hpp>
-#include <Core/GLFWInputBackend.hpp>
 #include <Core/SystemState.hpp>
-#include <Editor/NullEditorManager.hpp>
 #include <Network/NetworkManager.hpp>
 #include <Network/NetworkIdentity.hpp>
 #include <Network/Replication.hpp>
@@ -58,8 +52,6 @@
 #include <Util/RuntimeFileSystem.hpp>
 #include <Util/SystemExtensionPermissions.hpp>
 #include <Util/YamlLoadResult.hpp>
-#include <include/imgui/imgui_impl_glfw.h>
-#include <include/imgui/imgui_impl_opengl3.h>
 #include <yaml-cpp/yaml.h>
 #include "include/stb_image.h"
 
@@ -262,7 +254,6 @@ static bool parseServerAddress(const std::string& value,
     return true;
 }
 
-#ifdef RECUBIN_SDL_GPU
 static bool clearSdlSwapchain(SDL_GPUCommandBuffer& command,
                               SDL_GPUTexture& swapchain,
                               std::string& error) {
@@ -294,7 +285,6 @@ static void blitSdlSceneFrameToArea(SDL_GPUCommandBuffer& command,
     blit.filter = SDL_GPU_FILTER_LINEAR;
     SDL_BlitGPUTexture(&command, &blit);
 }
-#endif
 
 // ===================================================
 //  --self-check: パッケージ前後の比較用に、画面とインスタンスツリーを書き出す
@@ -318,35 +308,6 @@ static bool writeSelfCheckTree(const std::string& outputDir, Instance& root) {
     }
     file << SelfCheck::describeTree(root);
     return static_cast<bool>(file);
-}
-
-// 画面を入れ替える前のバックバッファを読み出し、PNG（目視用）と生RGBA（比較用）で保存する
-static bool writeSelfCheckImage(const std::string& outputDir, GLFWwindow* window) {
-    SelfCheck::Image image;
-    glfwGetFramebufferSize(window, &image.width, &image.height);
-    if (image.width <= 0 || image.height <= 0) {
-        RCBN_ERROR("Self-check: framebuffer has no size");
-        return false;
-    }
-    image.rgba.resize(static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height) * 4);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-    glReadBuffer(GL_BACK);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, image.width, image.height, GL_RGBA, GL_UNSIGNED_BYTE, image.rgba.data());
-    // 半透明の描画でバックバッファのアルファも書き換わるが、画面表示では使われないので不透明にする
-    for (std::size_t i = 3; i < image.rgba.size(); i += 4) image.rgba[i] = 255;
-
-    // PngWriter は glReadPixels と同じ下から上の並びを受け取る
-    std::string pngError;
-    const bool pngOk = PngWriter::writeRgba8(outputDir + "/render.png", image.width, image.height,
-                                             image.rgba, &pngError);
-    const bool rawOk = SelfCheck::writeRawImage(outputDir + "/render.rgba", image);
-    if (!pngOk || !rawOk) {
-        RCBN_ERROR("Self-check: cannot write render output: " << pngError);
-        return false;
-    }
-    std::cout << "[SelfCheck] captured " << image.width << "x" << image.height << std::endl;
-    return true;
 }
 
 static GameConfig loadStartup() {
@@ -435,13 +396,6 @@ int main(int argc, char* argv[]) {
         RCBN_ERROR("Invalid runtime arguments: " << runtimeArgs.error);
         return -1;
     }
-#ifndef RECUBIN_SDL_GPU
-    if (runtimeArgs.gpuDriver) {
-        RCBN_ERROR("--gpu-driver requires a Windows SDL GPU Engine build");
-        return -1;
-    }
-#endif
-
     if (!runtimeArgs.scenePath.has_value()) {
 #ifdef _WIN32
         prepareWindowsPackageResources();
@@ -471,13 +425,8 @@ int main(int argc, char* argv[]) {
         return -1;
     }
     const bool networkRequested = networkModeCount == 1;
-#ifdef RECUBIN_SDL_GPU
-    const bool sdlRuntime = true;
     const SdlGpuDriver sdlDriver = runtimeArgs.gpuDriver.value_or(SdlGpuDriver::Auto);
-#else
-    const bool sdlRuntime = false;
-#endif
-    if (sdlRuntime && (runtimeArgs.uiAutomationScene || runtimeArgs.uiAutomationSettings)) {
+    if (runtimeArgs.uiAutomationScene || runtimeArgs.uiAutomationSettings) {
         RCBN_ERROR("--gpu-driver does not support runtime UI automation");
         return -1;
     }
@@ -519,17 +468,14 @@ int main(int argc, char* argv[]) {
     }
 #endif
     const bool selfCheck = runtimeArgs.selfCheckDir.has_value();
-    GLFWwindow* window = nullptr;
     std::unique_ptr<IInputBackend> input;
-#ifdef RECUBIN_SDL_GPU
     std::unique_ptr<SdlGpuWindow> sdlWindow;
     std::unique_ptr<SdlLiveScene> sdlScene;
     std::unique_ptr<ImGuiContext, void(*)(ImGuiContext*)> sdlImGuiContext(nullptr, ImGui::DestroyContext);
     std::unique_ptr<SdlImGuiBackend> sdlImGui;
     std::unique_ptr<SdlGameGuiResources> sdlGuiResources;
     std::unique_ptr<SdlSurfaceGuiRenderer> sdlSurfaceGui;
-    if (sdlRuntime) {
-        sdlWindow = std::make_unique<SdlGpuWindow>();
+    sdlWindow = std::make_unique<SdlGpuWindow>();
         SdlGpuWindowConfig config;
         config.title = cfg.gameName.c_str();
         config.width = selfCheck ? SELF_CHECK_WIDTH : 1280;
@@ -570,43 +516,13 @@ int main(int argc, char* argv[]) {
         sdlGuiResources->initializeFonts();
         sdlSurfaceGui = std::make_unique<SdlSurfaceGuiRenderer>(*sdlWindow->device());
         RCBN_LOG("SDL GPU runtime: " << sdlWindow->driverName());
-    }
-#endif
-    if (!sdlRuntime) {
-        if (!glfwInit()) return -1;
-        // Mac対応: OpenGL 4.1 Core Profileを明示指定（macOSは未指定だとレガシー2.1しか得られない）
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
-        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
-        // --self-check: 非表示ウィンドウ・固定サイズで描画し、結果を書き出して終了する
-        if (selfCheck) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-        window = selfCheck
-            ? glfwCreateWindow(SELF_CHECK_WIDTH, SELF_CHECK_HEIGHT, cfg.gameName.c_str(), nullptr, nullptr)
-            : glfwCreateWindow(1280, 720, cfg.gameName.c_str(), nullptr, nullptr);
-        if (!window) { glfwTerminate(); return -1; }
-        glfwMakeContextCurrent(window);
-        glfwSwapInterval(selfCheck ? 0 : 1);
-        glewExperimental = GL_TRUE; // Core Profileで必要
-        if (glewInit() != GLEW_OK) return -1;
-        input = std::make_unique<GLFWInputBackend>(window);
-    }
 
     // ---- コアシステム初期化 ----
-    std::unique_ptr<Renderer> renderer;
     auto audioService = std::make_unique<AudioService>();
     auto system       = std::make_shared<System>();
     auto luauEngine   = std::make_unique<LuauEngine>();
     auto user         = std::make_shared<User>(std::move(input));
 
-    NullEditorManager* runtimeEditorPtr = nullptr;
-    if (window) {
-        renderer = std::make_unique<Renderer>();
-        renderer->init(window);
-        auto runtimeEditor = std::make_unique<NullEditorManager>();
-        runtimeEditorPtr = runtimeEditor.get();
-        renderer->editor = std::move(runtimeEditor);
-    }
 
     if (!audioService->initialize()) {
         RCBN_LOG("[ERROR] Failed to initialize AudioService.");
@@ -614,7 +530,7 @@ int main(int argc, char* argv[]) {
     }
 
     // ---- シーンのロード（共通初期化） ----
-    auto bound     = SceneRuntime::loadAndBind(cfg.startScene, system, user, *luauEngine, window);
+    auto bound     = SceneRuntime::loadAndBind(cfg.startScene, system, user, *luauEngine);
     if (bound.loadStatus != SceneLoader::LoadStatus::Success &&
         !(cfg.startScene.empty() && bound.loadStatus == SceneLoader::LoadStatus::NotFound)) {
         std::cerr << "[Runtime] Scene load failed: " << bound.loadMessage << std::endl;
@@ -622,9 +538,7 @@ int main(int argc, char* argv[]) {
     }
     auto workspaces = bound.workspaces;
     auto workspace  = bound.workspace;
-#ifdef RECUBIN_SDL_GPU
-    if (sdlWindow) SceneRuntime::applyAppIcon(sdlWindow->window(), system.get());
-#endif
+    SceneRuntime::applyAppIcon(sdlWindow->window(), system.get());
     // ロード直後（スクリプト実行・物理更新の前）のツリーを書き出す
     if (selfCheck && !writeSelfCheckTree(*runtimeArgs.selfCheckDir, *system)) return -1;
 
@@ -655,8 +569,6 @@ int main(int argc, char* argv[]) {
                 return -1;
             }
             bool continueRuntime = false;
-            bool quitRuntime = false;
-#ifdef RECUBIN_SDL_GPU
             if (sdlWindow) {
                 std::string message = "This game requests the following system extensions:";
                 if (permissions.io) message += "\nI/O API: read and write game data files.";
@@ -679,17 +591,8 @@ int main(int argc, char* argv[]) {
                     return -1;
                 }
                 continueRuntime = selected == 1;
-                quitRuntime = !continueRuntime;
             }
-#endif
-            while (!continueRuntime && !quitRuntime && window && !glfwWindowShouldClose(window)) {
-                glfwPollEvents();
-                ImGui_ImplOpenGL3_NewFrame();
-                ImGui_ImplGlfw_NewFrame();
-                ImGui::NewFrame();
-                const ImGuiViewport* viewport = ImGui::GetMainViewport();
-                ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2(.5f, .5f));
-                ImGui::SetNextWindowSize(ImVec2(520.f, 0.f), ImGuiCond_Always);
+            /*
                 ImGui::Begin("System extensions###SystemExtensionConsent", nullptr,
                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
@@ -701,17 +604,9 @@ int main(int argc, char* argv[]) {
                 ImGui::TextWrapped("These permissions may read, modify, or communicate outside the game sandbox.");
                 if (ImGui::Button("Continue", ImVec2(120, 0))) continueRuntime = true;
                 ImGui::SameLine();
-                if (ImGui::Button("Quit", ImVec2(120, 0))) quitRuntime = true;
-                ImGui::End();
-                ImGui::Render();
-                ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-                glfwSwapBuffers(window);
-            }
+                if (ImGui::Button("Quit", ImVec2(120, 0))) continueRuntime = false;
+                ImGui::End(); */
             if (!continueRuntime) {
-                if (window) {
-                    glfwDestroyWindow(window);
-                    glfwTerminate();
-                }
                 return 0;
             }
             if (!SystemExtensionConsent::write(applicationRoot, permissions))
@@ -753,7 +648,6 @@ int main(int argc, char* argv[]) {
             const ConnectionError error = configOk
                 ? NetworkManager::get().getConnectionError()
                 : ConnectionError::MissingConfig;
-            if (window) glfwTerminate();
             return -(10 + static_cast<int>(error));
         }
 
@@ -764,21 +658,13 @@ int main(int argc, char* argv[]) {
             const float delta = std::chrono::duration<float>(now - lastTick).count();
             NetworkManager::get().update(delta);
             lastTick = now;
-#ifdef RECUBIN_SDL_GPU
-            if (sdlWindow) {
-                SDL_Event event;
-                while (SDL_PollEvent(&event)) {
-                    if (event.type == SDL_EVENT_QUIT ||
-                        event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-                        networkWindowClosed = true;
-                    }
-                    SDLInputBackend::processEvent(event);
+            SDL_Event event;
+            while (SDL_PollEvent(&event)) {
+                if (event.type == SDL_EVENT_QUIT ||
+                    event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+                    networkWindowClosed = true;
                 }
-            } else
-#endif
-            {
-                if (glfwWindowShouldClose(window)) networkWindowClosed = true;
-                glfwPollEvents();
+                SDLInputBackend::processEvent(event);
             }
             const ConnectionState state = NetworkManager::get().getConnectionState();
             if (networkWindowClosed || state == ConnectionState::Connected ||
@@ -790,12 +676,10 @@ int main(int argc, char* argv[]) {
             RCBN_ERROR("Network startup failed: "
                        << NetworkManager::connectionErrorToString(error));
             NetworkManager::get().shutdown();
-            if (window) glfwTerminate();
             return -(10 + static_cast<int>(error));
         }
         if (networkWindowClosed) {
             NetworkManager::get().shutdown();
-            if (window) glfwTerminate();
             return 0;
         }
         if (netArgs.asHost) {
@@ -809,18 +693,17 @@ int main(int argc, char* argv[]) {
         if (id == 0 || !user->applyNetworkIdentity(id)) {
             RCBN_ERROR("Failed to apply canonical local network identity");
             NetworkManager::get().shutdown();
-            if (window) glfwTerminate();
             return -1;
         }
         const std::string characterName = NetworkIdentity::characterName(id);
         if (workspace->children.contains(characterName)) {
             RCBN_ERROR("Canonical local character collision for " << characterName);
             NetworkManager::get().shutdown();
-            if (window) glfwTerminate();
             return -1;
         }
     }
     std::shared_ptr<ChatService> chatService;
+    RuntimeChatOverlay chatOverlay;
     if (auto it = system->children.find("ChatService"); it != system->children.end()) {
         chatService = std::dynamic_pointer_cast<ChatService>(it->second);
     }
@@ -831,7 +714,6 @@ int main(int argc, char* argv[]) {
         chatService->onSendRequested = [](const std::string& text) {
             NetworkManager::get().sendChatMessage(text);
         };
-        if (renderer) renderer->setChatService(chatService);
     }
 
     SceneRuntime::applyDefaultCameraMode(*system, *user);
@@ -891,11 +773,6 @@ int main(int argc, char* argv[]) {
         luauEngine->fireNetworkRoleChanged(oldRole, newRole);
         replication.onNetworkRoleChanged(oldRole, newRole);
     };
-    if (renderer) {
-        renderer->m_onButtonActivated = [&](GuiButton* btn) {
-            luauEngine->onGuiButtonActivated(btn);
-        };
-    }
 
     auto syncCharacterWorkspace = [&] {
         Workspace* characterWorkspace = user->getCharacterWorkspace();
@@ -934,17 +811,10 @@ int main(int argc, char* argv[]) {
     int selfCheckFrame = 0;
     bool selfCheckCaptured = false;
     bool selfCheckCaptureOk = false;
-    if (selfCheck) {
-        user->setControlMode(User::ControlMode::Program);
-        if (renderer) renderer->m_beforeSwap = [&](GLFWwindow* target) {
-            if (selfCheckFrame + 1 < SELF_CHECK_FRAMES || selfCheckCaptured) return;
-            selfCheckCaptured = true;
-            selfCheckCaptureOk = writeSelfCheckImage(*runtimeArgs.selfCheckDir, target);
-        };
-    }
+    if (selfCheck) user->setControlMode(User::ControlMode::Program);
 
     // ---- メインループ（常にプレイ状態） ----
-    while (!window || !glfwWindowShouldClose(window)) {
+    while (true) {
         auto now = FrameClock::now();
         float deltaTime = std::chrono::duration<float>(now - lastFrame).count();
         lastFrame       = now;
@@ -953,7 +823,6 @@ int main(int argc, char* argv[]) {
         SystemState::get().deltaTime = deltaTime;
         bool focused = true;
         bool hovered = true;
-#ifdef RECUBIN_SDL_GPU
         if (sdlWindow) {
             SDL_Window* nativeWindow = sdlWindow->window();
             const auto windowId = SDL_GetWindowID(nativeWindow);
@@ -982,7 +851,6 @@ int main(int argc, char* argv[]) {
                     width * 0.5, height * 0.5, focused);
             }
         }
-#endif
         syncCharacterWorkspace();
 
         // ---- ネットワークポーリング（物理更新より前＝受信内容を反映してからシミュレートする） ----
@@ -1025,9 +893,8 @@ int main(int argc, char* argv[]) {
             replication.update(deltaTime, workspace->getPhysicsEngine());
         if (replication.hasFatalIdentityError()) break;
 
-        const bool debugInput = runtimeEditorPtr && runtimeEditorPtr->isDebugCapturingKeyboard();
-        const bool chatInput = renderer &&
-            (renderer->isChatCapturingKeyboard() || ImGui::GetIO().WantTextInput);
+        const bool debugInput = false;
+        const bool chatInput = chatOverlay.isCapturingKeyboard() || ImGui::GetIO().WantTextInput;
         const bool uiInput = chatInput || debugInput;
         SystemState::get().viewportFocused = focused && !uiInput;
 
@@ -1075,10 +942,9 @@ int main(int argc, char* argv[]) {
         // workspace内の全Humanoid(NPC含む)が対象
         if (!navMeshBusy)
             RuntimeFrame::simulateAfterInput(*user, *workspace, deltaTime,
-                                             workspace->getPhysicsEngine(), sdlRuntime);
+                                             workspace->getPhysicsEngine());
 
         if (selfCheck) user->setCameraCFrame(selfCheckCamera());
-#ifdef RECUBIN_SDL_GPU
         if (sdlWindow) {
             std::string error;
             if (selfCheck && selfCheckFrame + 1 >= SELF_CHECK_FRAMES) {
@@ -1089,7 +955,7 @@ int main(int argc, char* argv[]) {
                 };
                 // Finish async geometry without advancing the fixed simulation frames.
                 while (!std::ranges::all_of(workspace->getRenderTerrains(), terrainSettled)) {
-                    RuntimeFrame::updateTerrainForUser(*user, *workspace, true);
+                    RuntimeFrame::updateTerrainForUser(*user, *workspace);
                     if (FrameClock::now() >= terrainDeadline) {
                         RCBN_ERROR("SDL GPU runtime capture timed out waiting for Terrain");
                         networkExitCode = -1;
@@ -1150,7 +1016,7 @@ int main(int argc, char* argv[]) {
             const Matrix4 projection = sdlSceneViewProjection(
                 *user, static_cast<float>(drawWidth) / drawHeight);
             if (!sdlScene->draw(*workspace, projection, user->cpos, user->forward, user->up,
-                                60.0f, effectTime, *frame.command, drawWidth, drawHeight,
+                                SDL_SCENE_FOV_Y_DEGREES, effectTime, *frame.command, drawWidth, drawHeight,
                                 error, {}, &sdlSurfaceGui->layers())) {
                 RCBN_ERROR("SDL GPU scene draw failed: " << error);
                 if (sdlImGui) ImGui::EndFrame();
@@ -1201,6 +1067,10 @@ int main(int argc, char* argv[]) {
                         luauEngine->onGuiButtonActivated(button);
                     }
                 }
+                if (chatService && system->UseNetwork) {
+                    chatOverlay.render(*chatService, logicalAreaX, logicalAreaY,
+                                       logicalAreaWidth, logicalAreaHeight);
+                }
                 ImGui::End();
                 ImGui::PopStyleVar();
                 ImGui::Render();
@@ -1239,11 +1109,6 @@ int main(int argc, char* argv[]) {
                 networkExitCode = -1;
                 break;
             }
-        } else
-#endif
-        {
-            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            renderer->render(*user, window, *workspace);
         }
         if (selfCheck && selfCheckCaptured) {
             if (!selfCheckCaptureOk) networkExitCode = -1;
@@ -1273,6 +1138,5 @@ int main(int argc, char* argv[]) {
     workspaces.clear();
     system.reset();
 
-    if (window) glfwTerminate();
     return networkExitCode;
 }

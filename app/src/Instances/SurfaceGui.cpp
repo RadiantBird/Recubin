@@ -1,7 +1,6 @@
 #include <Instances/SurfaceGui.hpp>
 #include <Instances/ScreenGuiObject.hpp>
 #include <include/Core/PropertyRegistry.hpp>
-#include <GL/glew.h>
 
 #include <bit>
 #include <cstdint>
@@ -58,12 +57,12 @@ static const bool s_surfaceGuiRegistered = []{
 
 SurfaceGui::SurfaceGui() : Named<SurfaceGui, WorldGuiObject>("SurfaceGui") {}
 
-bool SurfaceGui::isRenderableDirectChild(Instance* child, bool useImagePath) {
+bool SurfaceGui::isRenderableDirectChild(Instance* child) {
     if (!child || !child->IsA("ScreenGuiObject")) return false;
     auto* element = static_cast<ScreenGuiObject*>(child);
     if (element->hasRenderableOwnContent()) return true;
     const auto* image = element->imageContent();
-    return useImagePath && element->Visible && image && !image->path.empty();
+    return element->Visible && image && !image->path.empty();
 }
 
 bool SurfaceGui::hasRenderableDirectChild() {
@@ -76,11 +75,10 @@ bool SurfaceGui::hasRenderableDirectChild() {
 
 bool SurfaceGui::contributesBakedVisualOverride() {
     if (!Visible) return false;
-    if (!m_texID) return false;
     return hasRenderableOwnContent() || hasRenderableDirectChild();
 }
 
-std::uint64_t SurfaceGui::computeRenderContentSignature(float defaultFontSize, bool useImagePath) {
+std::uint64_t SurfaceGui::computeRenderContentSignature(float defaultFontSize) {
     std::uint64_t hash = FNV_OFFSET_BASIS;
     hashString(hash, "SurfaceGuiRenderContentV1");
     hashVector2(hash, Size);
@@ -94,7 +92,7 @@ std::uint64_t SurfaceGui::computeRenderContentSignature(float defaultFontSize, b
     std::uint64_t renderableChildCount = 0;
     for (auto const& [name, child] : getChildren()) {
         (void)name;
-        if (isRenderableDirectChild(child.get(), useImagePath)) ++renderableChildCount;
+        if (isRenderableDirectChild(child.get())) ++renderableChildCount;
     }
     hashUint64(hash, renderableChildCount);
 
@@ -102,7 +100,7 @@ std::uint64_t SurfaceGui::computeRenderContentSignature(float defaultFontSize, b
     // 走査順が変わった場合も、実際の重なり順の変化として再ベイクされる。
     for (auto const& [name, instance] : getChildren()) {
         (void)name;
-        if (!isRenderableDirectChild(instance.get(), useImagePath)) continue;
+        if (!isRenderableDirectChild(instance.get())) continue;
         auto* child = static_cast<ScreenGuiObject*>(instance.get());
         hashString(hash, child->getClassName());
         hashString(hash, child->Name);
@@ -139,20 +137,16 @@ std::uint64_t SurfaceGui::computeRenderContentSignature(float defaultFontSize, b
         }
 
         ImageContent* image = child->imageContent();
-        const bool drawsImage = image && (useImagePath ? !image->path.empty()
-                                                       : static_cast<bool>(image->textureID));
+        const bool drawsImage = image && !image->path.empty();
         hashByte(hash, drawsImage ? 1 : 0);
         if (drawsImage) {
             hashString(hash, image->path);
-            hashUint64(hash, image->textureID.id());
         }
     }
     return hash;
 }
 
 SurfaceGui::~SurfaceGui() {
-    if (m_fboID) glDeleteFramebuffers(1, &m_fboID);
-    GfxTextures::destroy(m_texID);
 }
 
 bool SurfaceGui::IsA(std::string name) {

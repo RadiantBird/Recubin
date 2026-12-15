@@ -6,11 +6,13 @@
 #include <Core/Physics.hpp>
 #include <Core/SceneRuntime.hpp>
 #include <Core/RuntimeFrame.hpp>
+#include <Core/User.hpp>
 #include <Instances/PathfindingService.hpp>
+#include <Instances/ChatService.hpp>
 #include <Core/SystemState.hpp>
 #include <Instances/System.hpp>
+#include <Network/NetworkManager.hpp>
 #include <Util/Logger.hpp>
-#ifdef RECUBIN_SDL_GPU
 #include <Core/SdlGpuWindow.hpp>
 #include <Core/SdlScenePreview.hpp>
 #include <Core/SDLInputBackend.hpp>
@@ -18,10 +20,10 @@
 #include <Core/SdlGameGuiResources.hpp>
 #include <Core/SdlSurfaceGuiRenderer.hpp>
 #include <Core/GameGuiDrawing.hpp>
+#include <Core/RuntimeChatOverlay.hpp>
 #include <Core/ScreenGuiLayout.hpp>
 #include <include/imgui/imgui.h>
 #include <SDL3/SDL.h>
-#endif
 
 #include <algorithm>
 #include <atomic>
@@ -34,7 +36,6 @@ namespace recubin {
 namespace {
 std::atomic<Engine*> g_activeEngine = nullptr;
 
-#ifdef RECUBIN_SDL_GPU
 bool clearSdlTarget(SDL_GPUCommandBuffer& command, SDL_GPUTexture& target,
                     std::string& error) {
     SDL_GPUColorTargetInfo color{};
@@ -56,13 +57,24 @@ void blitSdlTarget(SDL_GPUCommandBuffer& command, SDL_GPUTexture& source,
                    unsigned sourceHeight, unsigned x, unsigned y,
                    unsigned width, unsigned height) {
     SDL_GPUBlitInfo blit{};
-    blit.source = {&source, 0, 0, 0, 0, sourceWidth, sourceHeight};
-    blit.destination = {&destination, 0, 0, 0, x, y, width, height};
+    blit.source.texture = &source;
+    blit.source.mip_level = 0;
+    blit.source.layer_or_depth_plane = 0;
+    blit.source.x = 0;
+    blit.source.y = 0;
+    blit.source.w = sourceWidth;
+    blit.source.h = sourceHeight;
+    blit.destination.texture = &destination;
+    blit.destination.mip_level = 0;
+    blit.destination.layer_or_depth_plane = 0;
+    blit.destination.x = x;
+    blit.destination.y = y;
+    blit.destination.w = width;
+    blit.destination.h = height;
     blit.load_op = SDL_GPU_LOADOP_LOAD;
     blit.filter = SDL_GPU_FILTER_LINEAR;
     SDL_BlitGPUTexture(&command, &blit);
 }
-#endif
 }
 
 struct Engine::Impl {
@@ -72,11 +84,12 @@ struct Engine::Impl {
     std::shared_ptr<User> user;
     std::unique_ptr<LuauEngine> luau;
     std::shared_ptr<Workspace> workspace;
+    std::shared_ptr<ChatService> chatService;
+    RuntimeChatOverlay chatOverlay;
     std::string error;
     bool initialized = false;
     std::atomic_bool stopRequested = false;
     float effectTime = 0.0f;
-#ifdef RECUBIN_SDL_GPU
     std::unique_ptr<SdlGpuWindow> sdlWindow;
     std::unique_ptr<SdlLiveScene> sdlScene;
     std::unique_ptr<SdlImGuiBackend> sdlImGui;
@@ -86,7 +99,6 @@ struct Engine::Impl {
     ImGuiContext* previousImGuiContext = nullptr;
     unsigned sdlWidth = 0;
     unsigned sdlHeight = 0;
-#endif
 };
 
 Engine::Engine() : m_impl(std::make_unique<Impl>()) {}
@@ -105,11 +117,6 @@ bool Engine::initialize(const EngineConfig& config) {
     m_impl->error.clear();
     m_impl->stopRequested = false;
 
-#ifndef RECUBIN_SDL_GPU
-    m_impl->error = "RecubinRuntime requires the SDL GPU backend on this platform";
-    g_activeEngine.store(nullptr);
-    return false;
-#else
     m_impl->sdlWindow = std::make_unique<SdlGpuWindow>();
     SdlGpuWindowConfig sdlConfig;
     sdlConfig.title = config.windowTitle.c_str();
@@ -162,7 +169,6 @@ bool Engine::initialize(const EngineConfig& config) {
     m_impl->sdlGuiResources->initializeFonts();
     m_impl->sdlSurfaceGui = std::make_unique<SdlSurfaceGuiRenderer>(
         *m_impl->sdlWindow->device());
-#endif
 
     m_impl->audio = std::make_unique<AudioService>();
     m_impl->system = std::make_shared<System>();
@@ -178,9 +184,7 @@ bool Engine::initialize(const EngineConfig& config) {
         shutdown();
         return false;
     }
-#ifdef RECUBIN_SDL_GPU
     SceneRuntime::applyAppIcon(m_impl->sdlWindow->window(), m_impl->system.get());
-#endif
     SystemState::get().isPlaying = true;
     SystemState::get().viewportFocused = true;
     SystemState::get().inputState = InputState::Gameplay;
@@ -214,6 +218,18 @@ bool Engine::loadScene(const std::string& scenePath) {
         return false;
     }
     m_impl->workspace = bound.workspace;
+    if (m_impl->chatService) m_impl->chatService->onSendRequested = nullptr;
+    m_impl->chatService.reset();
+    m_impl->chatOverlay = RuntimeChatOverlay{};
+    if (const auto it = m_impl->system->children.find("ChatService");
+        it != m_impl->system->children.end()) {
+        m_impl->chatService = std::dynamic_pointer_cast<ChatService>(it->second);
+    }
+    if (m_impl->chatService && m_impl->system->UseNetwork) {
+        m_impl->chatService->onSendRequested = [](const std::string& text) {
+            NetworkManager::get().sendChatMessage(text);
+        };
+    }
     m_impl->error.clear();
     for (const auto& workspace : bound.workspaces) {
         if (workspace && !workspace->getPhysicsEngine()) workspace->initPhysics();
@@ -232,7 +248,6 @@ bool Engine::step(float deltaSeconds) {
         m_impl->error = "Invalid frame delta";
         return false;
     }
-#ifdef RECUBIN_SDL_GPU
     SDL_Event event;
     ImGui::SetCurrentContext(m_impl->sdlImGuiContext);
     while (SDL_PollEvent(&event)) {
@@ -262,7 +277,7 @@ bool Engine::step(float deltaSeconds) {
         m_impl->stopRequested = true;
     }
     navMeshBusy = PathfindingService::IsBuildActive();
-    const bool uiInput = false;
+    const bool uiInput = m_impl->chatOverlay.isCapturingKeyboard();
     const bool sdlUiInput = m_impl->sdlImGuiContext &&
                             ImGui::GetIO().WantTextInput;
     const bool inputOk = RuntimeFrame::processInput(
@@ -274,10 +289,8 @@ bool Engine::step(float deltaSeconds) {
     if (!navMeshBusy) {
         RuntimeFrame::simulateAfterInput(*m_impl->user, *m_impl->workspace,
                                          deltaSeconds,
-                                         m_impl->workspace->getPhysicsEngine(),
-                                         true);
+                                         m_impl->workspace->getPhysicsEngine());
     }
-#ifdef RECUBIN_SDL_GPU
     std::string renderError;
     if (!m_impl->sdlScene->sync(*m_impl->workspace, renderError)) {
         m_impl->error = "SDL scene update failed: " + renderError;
@@ -306,7 +319,7 @@ bool Engine::step(float deltaSeconds) {
                 *m_impl->user, static_cast<float>(drawWidth) / drawHeight);
             if (!m_impl->sdlScene->draw(*m_impl->workspace, projection,
                                         m_impl->user->cpos, m_impl->user->forward,
-                                        m_impl->user->up, 60.0f, m_impl->effectTime, *frame.command,
+                                        m_impl->user->up, SDL_SCENE_FOV_Y_DEGREES, m_impl->effectTime, *frame.command,
                                         drawWidth, drawHeight, renderError, {},
                                         &m_impl->sdlSurfaceGui->layers())) {
                 m_impl->error = "SDL scene draw failed: " + renderError;
@@ -369,6 +382,11 @@ bool Engine::step(float deltaSeconds) {
                             if (m_impl->luau) m_impl->luau->onGuiButtonActivated(button);
                         }
                     }
+                    if (m_impl->chatService && m_impl->system->UseNetwork) {
+                        m_impl->chatOverlay.render(*m_impl->chatService,
+                            lockedArea.x / pixelScaleX, lockedArea.y / pixelScaleY,
+                            lockedArea.w / pixelScaleX, lockedArea.h / pixelScaleY);
+                    }
                     ImGui::End();
                     ImGui::PopStyleVar();
                     ImGui::Render();
@@ -397,10 +415,6 @@ bool Engine::step(float deltaSeconds) {
             }
         }
     }
-#else
-    m_impl->error = "RecubinRuntime requires the SDL GPU backend on this platform";
-    return false;
-#endif
     m_impl->audio->updateSounds(m_impl->user->cpos, m_impl->user->right);
     return !m_impl->stopRequested;
 }
@@ -445,10 +459,12 @@ void Engine::shutdown() {
         }
     }
     m_impl->workspace.reset();
+    if (m_impl->chatService) m_impl->chatService->onSendRequested = nullptr;
+    m_impl->chatService.reset();
+    m_impl->chatOverlay = RuntimeChatOverlay{};
     m_impl->system.reset();
     m_impl->user.reset();
     m_impl->luau.reset();
-#ifdef RECUBIN_SDL_GPU
     m_impl->sdlSurfaceGui.reset();
     m_impl->sdlGuiResources.reset();
     m_impl->sdlScene.reset();
@@ -463,7 +479,6 @@ void Engine::shutdown() {
     }
     if (m_impl->sdlWindow) m_impl->sdlWindow->shutdown();
     m_impl->sdlWindow.reset();
-#endif
     m_impl->audio.reset();
     m_impl->initialized = false;
     Engine* expected = this;

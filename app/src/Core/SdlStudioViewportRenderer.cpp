@@ -5,7 +5,8 @@
 #include <Core/SdlGameGuiResources.hpp>
 #include <Core/SdlSurfaceGuiRenderer.hpp>
 #include <Core/SdlImagePreviewCache.hpp>
-#include <Core/Renderer.hpp>
+#include <Instances/ChatService.hpp>
+#include <Editor/ViewportSceneRenderer.hpp>
 #include <Editor/ViewportSceneQueries.hpp>
 #include <Instances/BaseCube.hpp>
 #include <Math/Matrix4.hpp>
@@ -48,7 +49,7 @@ Matrix4 studioViewProjection(const ViewportRenderDesc& request) {
     Matrix4 depthRange;
     depthRange.m[10] = 0.5f;
     depthRange.m[14] = 0.5f;
-    const Matrix4 projection = depthRange * Matrix4::Perspective(45.0f, aspect, 0.1f, 10000.0f);
+    const Matrix4 projection = depthRange * Matrix4::Perspective(SDL_SCENE_FOV_Y_DEGREES, aspect, 0.1f, 10000.0f);
     return projection * Matrix4::LookAt(request.cameraPosition,
                                         request.cameraPosition + request.cameraForward,
                                         request.cameraUp);
@@ -70,16 +71,32 @@ SdlStudioViewportRenderer::SdlStudioViewportRenderer(
 void SdlStudioViewportRenderer::renderGameGui(
     Workspace& workspace, User* user, const GameGuiRenderContext& context, bool inputEnabled) {
     bool activated = false;
+    const bool chatActive = m_chatOverlay.isCapturingKeyboard();
+    const bool gameInputEnabled = inputEnabled && !chatActive;
     GameGuiDrawing::draw(workspace, user, context, m_gameGuiResources->drawing(),
                         [&](GuiButton* button) {
                             activated = true;
                             m_onButtonActivated(button);
-                        }, inputEnabled);
-    if (inputEnabled && !activated) {
+                        }, gameInputEnabled);
+    if (gameInputEnabled && !activated) {
         if (auto* button = m_surfaceGui->clickedButton(workspace, context)) {
             m_onButtonActivated(button);
         }
     }
+    if (m_chatService && context.recordUserViewport && (inputEnabled || chatActive) &&
+        !m_chatRenderedThisFrame) {
+        const float width = context.viewportWidth;
+        const float height = context.viewportHeight;
+        m_chatOverlay.render(*m_chatService, context.viewportX, context.viewportY, width, height);
+        m_chatRenderedThisFrame = true;
+    }
+}
+
+void SdlStudioViewportRenderer::setChatService(ChatService* service) {
+    if (m_chatService != service) {
+        m_chatOverlay = RuntimeChatOverlay{};
+    }
+    m_chatService = service;
 }
 
 SdlStudioViewportRenderer::~SdlStudioViewportRenderer() {
@@ -100,6 +117,7 @@ void SdlStudioViewportRenderer::beginFrame(SDL_GPUCommandBuffer& commandBuffer, 
     m_elapsed = elapsed;
     m_error.clear();
     m_renderedPanes.clear();
+    m_chatRenderedThisFrame = false;
     m_imagePreviews->beginFrame();
     m_frameActive = true;
 }
@@ -194,9 +212,10 @@ ImTextureRef SdlStudioViewportRenderer::renderViewport(const ViewportPanel& pane
     const Matrix4 viewProjection = studioViewProjection(request);
     const std::vector<BaseCube*> selected = collectViewportSelection(request);
     if (!scene.draw(*request.workspace, viewProjection, request.cameraPosition,
-                    request.cameraForward, request.cameraUp, 45.0f, m_elapsed, *m_commandBuffer,
+                    request.cameraForward, request.cameraUp, SDL_SCENE_FOV_Y_DEGREES, m_elapsed, *m_commandBuffer,
                     static_cast<unsigned>(request.width), static_cast<unsigned>(request.height),
-                    sceneError, selected, &m_surfaceGui->layers())) {
+                    sceneError, selected, &m_surfaceGui->layers(), request.renderRenderingDebug,
+                    request.renderPhysicsDebug)) {
         reportError("SDL Studio viewport renderer: " + sceneError);
         return ImTextureRef{};
     }

@@ -28,8 +28,8 @@ bool Seat::isTouchSitEnabled() {
     return g_touchSitEnabled;
 }
 
-Seat::Seat(Vector3 Pos, Vector3 Sz, TextureHandle textureID)
-    : Named<Seat, Cube>(Pos, Sz, textureID) {
+Seat::Seat(Vector3 Pos, Vector3 Sz)
+    : Named<Seat, Cube>(Pos, Sz) {
     setNativeTouchObserved(true);
 }
 
@@ -72,7 +72,7 @@ void Seat::onNativeTouched(BaseCube& other) {
 }
 
 std::shared_ptr<Instance> Seat::clone() const {
-    auto copy = std::make_shared<Seat>(this->getPosition(), this->Size, Cube::defaultTextureID);
+    auto copy = std::make_shared<Seat>(this->getPosition(), this->Size);
     // m_occupantは複製しない(新規シートは空席から始まる)
     PropertyRegistry::cloneFields(this, copy.get(), "Seat");
     cloneBaseCubeStateAndChildrenTo(copy);

@@ -2821,7 +2821,7 @@ bool SdlBasicRenderer::drawHighlightRibbons(
     SDL_GPUCommandBuffer& commandBuffer, SDL_GPUTexture& destination,
     std::span<const SdlParticleVertex> vertices,
     const std::array<float, 16>& view, const std::array<float, 16>& projection,
-    std::string& error) {
+    std::string& error, bool depthTest) {
     error.clear();
     if (!m_device || !m_highlightRibbonPipeline) {
         error = "SdlBasicRenderer: highlight ribbon resources are not initialized";
@@ -2871,13 +2871,27 @@ bool SdlBasicRenderer::drawHighlightRibbons(
     colorTarget.texture = &destination;
     colorTarget.load_op = SDL_GPU_LOADOP_LOAD;
     colorTarget.store_op = SDL_GPU_STOREOP_STORE;
-    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(&commandBuffer, &colorTarget, 1, nullptr);
+    SDL_GPUDepthStencilTargetInfo depthTarget{};
+    if (depthTest) {
+        if (!m_depthTarget || !m_particlePipeline || &destination != m_colorTarget) {
+            SDL_ReleaseGPUTransferBuffer(m_device, transfer);
+            error = "SdlBasicRenderer: ribbon depth target is unavailable";
+            return false;
+        }
+        depthTarget.texture = m_depthTarget;
+        depthTarget.load_op = SDL_GPU_LOADOP_LOAD;
+        depthTarget.store_op = SDL_GPU_STOREOP_STORE;
+        depthTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+        depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    }
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(
+        &commandBuffer, &colorTarget, 1, depthTest ? &depthTarget : nullptr);
     if (!pass) {
         SDL_ReleaseGPUTransferBuffer(m_device, transfer);
         error = sdlError("SDL_BeginGPURenderPass(highlight ribbon)");
         return false;
     }
-    SDL_BindGPUGraphicsPipeline(pass, m_highlightRibbonPipeline);
+    SDL_BindGPUGraphicsPipeline(pass, depthTest ? m_particlePipeline : m_highlightRibbonPipeline);
     SDL_GPUBufferBinding binding{m_highlightRibbonVertexBuffer, 0};
     SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
     std::array<float, 32> uniforms{};

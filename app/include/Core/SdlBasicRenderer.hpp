@@ -131,7 +131,7 @@ public:
                               std::span<const SdlParticleVertex> vertices,
                               const std::array<float, 16>& view,
                               const std::array<float, 16>& projection,
-                              std::string& error);
+                              std::string& error, bool depthTest = false);
     bool drawTerrainGuide(SDL_GPUCommandBuffer& commandBuffer, SDL_GPUTexture& destination,
                           const std::array<float, 16>& viewProjectionFromGuide, float radius,
                           std::string& error);

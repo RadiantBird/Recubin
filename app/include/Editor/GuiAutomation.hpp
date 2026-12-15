@@ -3,7 +3,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-struct GLFWwindow;
 namespace GuiAutomation {
 struct RenderRequest {
     std::optional<std::string> capturePath;
@@ -16,7 +15,6 @@ void start();
 void beforeNewFrame();
 void afterNewFrame();
 void registerLastItem(std::string_view id);
-void afterRender(GLFWwindow* window);
 RenderRequest finishRender();
 void completeCapture(std::string_view path, bool success, std::string_view error);
 bool enabled();

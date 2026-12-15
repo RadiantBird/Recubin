@@ -3,7 +3,6 @@
 #include <Editor/GuiAutomation.hpp>
 #include <Editor/UiHelpers.hpp>
 #include <Editor/WelcomePanel.hpp>
-#include <Core/Renderer.hpp>
 #include <Util/FrameProfiler.hpp>
 #include <Core/Packager.hpp>
 #include <Editor/SpawnUtil.hpp>
@@ -47,9 +46,7 @@
 #include <Core/RbxlxConverter.hpp>
 #include <Instances/System.hpp>
 #include <include/imgui/imgui.h>
-#include <include/imgui/imgui_impl_glfw.h>
 #include <cmath>
-#include <include/imgui/imgui_impl_opengl3.h>
 #include <include/imgui/ImGuizmo.h>
 #include <string>
 #include <cstdio>
@@ -358,24 +355,8 @@ void EditorManager::setNetworkClientCount(int count) {
     m_networkClientCount = std::clamp(count, 1, 8);
 }
 
-void EditorManager::setVSyncEnabled(bool enabled, GLFWwindow* window) {
+void EditorManager::setVSyncEnabled(bool enabled) {
     m_vsyncEnabled = enabled;
-    if (!window) {
-        if (viewportPanel && viewportPanel->sceneRenderer()) {
-            return;
-        }
-        RCBN_ERROR("Cannot apply VSync: target GLFW window is null");
-        return;
-    }
-
-    GLFWwindow* previousContext = glfwGetCurrentContext();
-    if (previousContext != window) {
-        glfwMakeContextCurrent(window);
-    }
-    glfwSwapInterval(m_vsyncEnabled ? 1 : 0);
-    if (previousContext != window) {
-        glfwMakeContextCurrent(previousContext);
-    }
 }
 
 void EditorManager::setNetworkClientStatus(int connected, int expected) {
@@ -403,7 +384,7 @@ void EditorManager::showLocalServerNetworkRequiredError() {
     m_showPlayStartError = true;
 }
 
-void EditorManager::render(GLFWwindow* window) {
+void EditorManager::render() {
     updateResponsiveScale();
 
     // Edit中と専用サーバー観察中は L キーによるモード切替をブロック
@@ -468,9 +449,9 @@ void EditorManager::render(GLFWwindow* window) {
             }
             ImGui::Separator();
             if (ImGui::MenuItem(Loc::t(Loc::LocKey::MenuQuit), "Alt+F4")) {
-                if (m_isDirty) requestSaveDialog(window);
-                else if (hasDirtyCodeEditors()) requestCodeEditorSaveDialog(window);
-                else confirmClose(window);
+                if (m_isDirty) requestSaveDialog();
+                else if (hasDirtyCodeEditors()) requestCodeEditorSaveDialog();
+                else confirmClose();
             }
             ImGui::EndMenu();
         }
@@ -510,7 +491,7 @@ void EditorManager::render(GLFWwindow* window) {
             bool vsync = vsyncEnabled();
             if (ImGui::MenuItem(
                     Loc::t(Loc::LocKey::SettingsVSync), nullptr, &vsync)) {
-                setVSyncEnabled(vsync, window);
+                setVSyncEnabled(vsync);
             }
             ImGui::EndMenu();
         }
@@ -601,7 +582,7 @@ void EditorManager::render(GLFWwindow* window) {
     }
 
     renderPackageDialog();
-    renderNavMeshBuildOverlay();
+    IEditorManager::renderNavMeshBuildOverlay();
 }
 
 void EditorManager::openSecondaryViewport(Workspace* ws) {
@@ -1175,17 +1156,12 @@ void EditorManager::renderPlayStartErrorDialog() {
     }
 }
 
-void EditorManager::requestSaveDialog(GLFWwindow* window) {
+void EditorManager::requestSaveDialog() {
     m_showSaveDialog = true;
-    m_dialogWindow   = window;
     m_saveDialogOpenedAt = ImGui::GetTime();
 }
 
-void EditorManager::confirmClose(GLFWwindow* window) {
-    if (window) {
-        glfwSetWindowShouldClose(window, GLFW_TRUE);
-        return;
-    }
+void EditorManager::confirmClose() {
     m_confirmedClose = true;
 }
 
@@ -1202,9 +1178,8 @@ bool EditorManager::hasDirtyCodeEditors() const {
     return false;
 }
 
-void EditorManager::requestCodeEditorSaveDialog(GLFWwindow* window) {
+void EditorManager::requestCodeEditorSaveDialog() {
     m_showCodeEditorSaveDialog = true;
-    m_codeEditorDialogWindow = window;
     m_codeEditorSaveDialogOpenedAt = ImGui::GetTime();
 }
 
@@ -1236,14 +1211,14 @@ void EditorManager::renderCodeEditorSaveDialog() {
     if (EditorUi::dangerButton(Loc::t(Loc::LocKey::SaveAndQuit),
                                m_codeEditorSaveDialogOpenedAt, quitCooldown)) {
         if (saveDirtyCodeEditors()) {
-            confirmClose(m_codeEditorDialogWindow);
+            confirmClose();
             ImGui::CloseCurrentPopup();
         }
     }
     ImGui::SameLine();
     if (EditorUi::dangerButton(Loc::t(Loc::LocKey::QuitWithoutSaving),
                                m_codeEditorSaveDialogOpenedAt, quitCooldown)) {
-        confirmClose(m_codeEditorDialogWindow);
+        confirmClose();
         ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
@@ -1278,7 +1253,7 @@ void EditorManager::renderSaveDialog() {
             hierarchyPanel->selectedInstances.clear();
             m_history.clear();
             m_clipboard.clear();
-            confirmClose(m_dialogWindow);
+            confirmClose();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
@@ -1289,7 +1264,7 @@ void EditorManager::renderSaveDialog() {
             hierarchyPanel->selectedInstances.clear();
             m_history.clear();
             m_clipboard.clear();
-            confirmClose(m_dialogWindow);
+        confirmClose();
             ImGui::CloseCurrentPopup();
         }
         if (quitWithoutSavingReady)
@@ -1750,7 +1725,7 @@ void EditorManager::renderToolbarBasic() {
         auto ws = m_workspace->shared_from_this();
         const LazySpawnPos spawnPos{m_user, m_workspace};
         tryAddObjectButton<Cube>(ICON_CUBE, "New Cube", "Cube", ws, iconBtnSz,
-            spawnPos, Vector3(4, 1, 2), Cube::defaultTextureID);
+            spawnPos, Vector3(4, 1, 2));
     }
     ImGui::SameLine();
     if (drawIconButton(ICON_SCRIPT, Loc::t(Loc::LocKey::NewScriptButton), iconBtnSz) && m_workspace && hierarchyPanel) {
@@ -1783,7 +1758,7 @@ void EditorManager::renderToolbarCubes() {
     const ImVec2 btnSz(78.0f * m_uiLayoutScale, 58.0f * m_uiLayoutScale);
 
     tryAddObjectButton<Cube>(ICON_CUBE, "Cube", "Cube", ws, btnSz,
-        spawnPos, Vector3(4, 1, 2), Cube::defaultTextureID);
+        spawnPos, Vector3(4, 1, 2));
     ImGui::SameLine();
     tryAddObjectButton<Cylinder>(ICON_CYLINDER, "Cylinder", "Cylinder", ws, btnSz,
         spawnPos, Vector3(1, 1, 1));
@@ -1795,10 +1770,10 @@ void EditorManager::renderToolbarCubes() {
         spawnPos, Vector3(1, 1, 1));
     ImGui::SameLine();
     tryAddObjectButton<Truss>(ICON_TRUSS, "Truss", "Truss", ws, btnSz,
-        spawnPos, Vector3(1, 1, 1), Cube::defaultTextureID);
+        spawnPos, Vector3(1, 1, 1));
     ImGui::SameLine();
     tryAddObjectButton<Seat>(ICON_SEAT, "Seat", "Seat", ws, btnSz,
-        spawnPos, Vector3(1, 1, 1), Cube::defaultTextureID);
+        spawnPos, Vector3(1, 1, 1));
     ImGui::SameLine();
     tryAddObjectButton<Sphere>(ICON_SPHERE, "Sphere", "Sphere", ws, btnSz,
         spawnPos, Vector3(1, 1, 1));
@@ -2092,6 +2067,11 @@ void EditorManager::setWorkspace(Workspace* ws) {
     m_isDirty = false;
 }
 
+Instance* EditorManager::getSelectedInstance() {
+    cleanupOrphanedSelection();
+    return hierarchyPanel ? hierarchyPanel->selectedInstance : nullptr;
+}
+
 void EditorManager::setViewportSceneRenderer(ViewportSceneRenderer* renderer) {
     if (viewportPanel) {
         viewportPanel->setSceneRenderer(renderer);
@@ -2106,45 +2086,6 @@ void EditorManager::setImagePreviewProvider(ImagePreviewProvider* provider) {
     if (contentBrowserPanel) contentBrowserPanel->m_imagePreviewProvider = provider;
 }
 
-void EditorManager::beginViewportRender() {
-    viewportPanel->beginRender();
-}
-
-void EditorManager::endViewportRender() {
-    viewportPanel->endRenderAndDisplay();
-}
-
-void EditorManager::getViewportSize(GLFWwindow*, int& w, int& h) {
-    w = viewportPanel->fbWidth;
-    h = viewportPanel->fbHeight;
-}
-
-unsigned int EditorManager::getViewportFBO() {
-    if (viewportPanel && viewportPanel->sceneRenderer()) return 0;
-    return viewportPanel->framebuffer;
-}
-
-bool EditorManager::isViewportFocused() {
-    return GetFocusedViewport() != nullptr;
-}
-
-Instance* EditorManager::getSelectedInstance() {
-    cleanupOrphanedSelection();
-    return hierarchyPanel->selectedInstance;
-}
-
-bool EditorManager::ownsSceneRender() {
-    return true;
-}
-
-void EditorManager::clearForImGui(GLFWwindow* window) {
-    int winW, winH;
-    glfwGetFramebufferSize(window, &winW, &winH);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, winW, winH);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-}
-
 void EditorManager::beginImGuiFrame() {
     GuiAutomation::beforeNewFrame();
     ImGui::NewFrame();
@@ -2152,58 +2093,14 @@ void EditorManager::beginImGuiFrame() {
     ImGuizmo::BeginFrame();
 }
 
-void EditorManager::renderImGuiPanels(GLFWwindow* dialogParent) {
+void EditorManager::renderImGuiPanels() {
     FrameProfiler::Scope panels("ui.renderPanels");
-    render(dialogParent);
+    render();
 }
 
 ImDrawData* EditorManager::finishImGuiFrame() {
     ImGui::Render();
     return ImGui::GetDrawData();
-}
-
-void EditorManager::renderUI(User& user, GLFWwindow* window, Workspace& workspace) {
-    {
-        FrameProfiler::Scope newFrame("ui.newFrame");
-        if (Renderer::instance) Renderer::instance->prepareGuiFonts(workspace);
-        ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplGlfw_NewFrame();
-        beginImGuiFrame();
-    }
-
-    renderImGuiPanels(window);
-
-    // ImGui restores its own cursor during NewFrame; apply the game's cursor
-    // at the end of the frame only while the primary gameplay viewport is hot.
-    {
-        const bool gameplayHovered = viewportPanel && viewportPanel->isHoveringViewport;
-        float contentScale = 1.0f;
-        if (window) {
-            float scaleX = 1.0f, scaleY = 1.0f;
-            glfwGetWindowContentScale(window, &scaleX, &scaleY);
-            const float candidate = std::max(scaleX, scaleY);
-            if (std::isfinite(candidate) && candidate > 0.0f) contentScale = candidate;
-        }
-        if (user.applyCursor(gameplayHovered, contentScale))
-            ImGui_ImplGlfw_InvalidateMouseCursor();
-    }
-
-    if (Renderer::instance) Renderer::instance->drawCameraRotationCursor(user, window);
-
-    {
-        FrameProfiler::Scope drawData("ui.imguiRenderDrawData");
-        ImDrawData* imguiDrawData = finishImGuiFrame();
-        ImGui_ImplOpenGL3_RenderDrawData(imguiDrawData);
-    }
-    GuiAutomation::afterRender(window);
-
-    ImGuiIO& io = ImGui::GetIO();
-    if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
-        GLFWwindow* backup = glfwGetCurrentContext();
-        ImGui::UpdatePlatformWindows();
-        ImGui::RenderPlatformWindowsDefault();
-        glfwMakeContextCurrent(backup);
-    }
 }
 
 void IEditorManager::renderNavMeshBuildOverlay() {

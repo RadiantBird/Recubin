@@ -31,8 +31,6 @@ void LiquidCube::setProperty(const std::string& name, const YAML::Node& value) {
 }
 
 // SDL GPU draws the liquid surface from CPU scene data.
-void LiquidCube::draw(MainShaderState&) {}
-
 std::shared_ptr<Instance> LiquidCube::clone() const {
     auto copy = std::make_shared<LiquidCube>(this->getPosition(), this->Size);
     PropertyRegistry::cloneFields(this, copy.get(), "LiquidCube");  // Density

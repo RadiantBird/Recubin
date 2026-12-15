@@ -104,7 +104,6 @@ local per_target = {
     [path.normalize("app/src/test_main.cpp")] = true,
     [path.normalize("app/src/watcher.cpp")] = true,
     [path.normalize("app/src/Core/User.cpp")] = true,
-    [path.normalize("app/src/Core/Renderer.cpp")] = true,
     [path.normalize("app/src/Core/RecubinRuntime.cpp")] = true,
 }
 local core_sources = {}
@@ -121,7 +120,6 @@ for _, source in ipairs(all_sources) do
        vendor ~= "app/src/Core/SdlPostEffectDxil.cpp" and
        vendor ~= "app/src/Core/SdlPostEffectMsl.cpp" and
        vendor ~= "app/src/Core/SdlScenePreview.cpp" and
-       vendor ~= "app/src/Core/SdlPreviewImGui.cpp" and
        vendor ~= "app/src/Core/SdlImGuiBackend.cpp" and
        vendor ~= "app/src/Core/SdlGameGuiResources.cpp" and
        vendor ~= "app/src/Core/SdlSurfaceGuiRenderer.cpp" and
@@ -142,8 +140,6 @@ local vendor_sources = {
     "external/imgui/imgui_draw.cpp",
     "external/imgui/imgui_tables.cpp",
     "external/imgui/imgui_widgets.cpp",
-    "external/imgui/backends/imgui_impl_opengl3.cpp",
-    "external/modded/ImGui/imgui_impl_glfw.cpp",
     "external/modded/ImGuizmo/ImGuizmo.cpp",
     "external/enet/*.c",
     "external/pugixml/src/pugixml.cpp",
@@ -155,8 +151,6 @@ local include_dirs = {
     "external/modded/ImGui",
     "external/imgui",
     "external/imgui/backends",
-    "external/glew-cmake/include",
-    "external/glfw/include",
     "external/enet/include",
     "external/pugixml/src",
     "external/xatlas/source/xatlas",
@@ -180,7 +174,7 @@ local include_dirs = {
 }
 local function configure_compilation(editor_disabled)
     add_includedirs(include_dirs, {public = false})
-    add_defines("YAML_CPP_STATIC_DEFINE", "YAML_CPP_STATIC_LIBRARIES", "GLEW_STATIC", "NOMINMAX", "SOKOL_GLCORE")
+    add_defines("YAML_CPP_STATIC_DEFINE", "YAML_CPP_STATIC_LIBRARIES", "NOMINMAX")
     if is_plat("windows") then
         add_defines("RECUBIN_NO_LUAU_PRAGMA")
     end
@@ -194,12 +188,12 @@ local function configure_binary(editor_disabled)
     set_rundir(os.projectdir())
     add_deps("RecubinCore")
     add_linkdirs(prepared_dir)
-    add_links("glfw3", "glew32s", "Luau.Ast", "Luau.Bytecode", "Luau.Compiler",
+    add_links("Luau.Ast", "Luau.Bytecode", "Luau.Compiler",
               "Luau.VM", "Luau.Common", "yaml-cpp", "Recast", "Detour", "box3d")
     if is_plat("windows") then
-        add_syslinks("opengl32", "user32", "gdi32", "shell32", "ole32", "ws2_32", "winmm")
+        add_syslinks("user32", "gdi32", "shell32", "ole32", "ws2_32", "winmm")
     elseif is_plat("macosx") then
-        add_frameworks("Cocoa", "UniformTypeIdentifiers", "IOKit", "CoreFoundation", "CoreVideo", "OpenGL")
+        add_frameworks("Cocoa", "UniformTypeIdentifiers", "IOKit", "CoreFoundation", "CoreVideo")
     end
     on_load(function(target)
         local linkdeps = {}
@@ -373,7 +367,6 @@ target_end()
 
 local function configure_sdl_gpu(target_name)
     local shader_output_dir = path.join(generated_dir, target_name)
-    add_defines("RECUBIN_SDL_GPU")
     add_files("app/src/Core/SdlGpuWindow.cpp", "app/src/Core/SdlAppIcon.cpp", "app/src/Core/SdlBasicRenderer.cpp",
               "app/src/Core/SdlScenePreview.cpp", "app/src/Core/SDLInputBackend.cpp",
               "app/src/Core/SdlPostEffects.cpp", "app/src/Core/SdlPostEffectDxil.cpp",
@@ -398,11 +391,10 @@ end
 target("Recubin")
     set_kind("binary")
     add_files("app/src/main.cpp", "app/src/Studio/StudioLaunch.cpp", "app/src/Studio/StudioApplication.cpp",
-              "app/src/Core/User.cpp", "app/src/Core/Renderer.cpp")
+              "app/src/Core/User.cpp")
     if is_plat("windows") then
         configure_sdl_gpu("studio")
-        add_defines("RECUBIN_SDL_GPU_STUDIO")
-        add_files("app/src/Core/SdlPreviewImGui.cpp", "app/src/Core/SdlStudioViewportRenderer.cpp",
+        add_files("app/src/Core/SdlStudioViewportRenderer.cpp",
                   "app/src/Core/SdlImagePreviewCache.cpp")
     end
     configure_binary(false)
@@ -413,7 +405,7 @@ target_end()
 
 target("RecubinEngine")
     set_kind("binary")
-    add_files("app/src/game_main.cpp", "app/src/Core/User.cpp", "app/src/Core/Renderer.cpp")
+    add_files("app/src/game_main.cpp", "app/src/Core/User.cpp")
     if is_plat("windows") then
         configure_sdl_gpu("engine")
     end
@@ -422,13 +414,13 @@ target_end()
 
 target("RecubinTest")
     set_kind("binary")
-    add_files("app/src/test_main.cpp", "app/src/Core/User.cpp", "app/src/Core/Renderer.cpp")
+    add_files("app/src/test_main.cpp", "app/src/Core/User.cpp")
     configure_binary(true)
 target_end()
 
 target("RecubinRuntime")
     set_kind("static")
-    add_files("app/src/Core/User.cpp", "app/src/Core/Renderer.cpp", "app/src/Core/RecubinRuntime.cpp")
+    add_files("app/src/Core/User.cpp", "app/src/Core/RecubinRuntime.cpp")
     if is_plat("windows") then
         configure_sdl_gpu("runtime")
     end

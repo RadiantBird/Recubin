@@ -1117,3 +1117,13 @@
 - 検証: 差分チェック `git diff --check --ignore-submodules=all` は通過。先行コミットまでの Windows Release、Vulkan/D3D12 capture、配布と PostEffect の結果は上記記録を参照。今回の SDL 既定化と撤去後のビルド・実機確認は未了。
 - 再開手順: SceneRuntime の GLFW window 引数と呼び出し元を揃える。旧 Renderer 参照を取り除き、SDL のみの経路に統合する。xmake の GLFW/GLEW/Sokol 依存と対応サブモジュールを整理し、正規 setup 後に Windows xmake Release の Recubin、RecubinEngine、RecubinTest、RecubinRuntime と RuntimeCheck をビルド・確認する。その後 Vulkan/D3D12 の代表 capture、配布物の GLSL 再読み込みを再確認する。
 - 残る実機事項: 異なる DPI のモニター間移動、IME、相対マウス、ゲーム GUI と ProximityPrompt の実入力、Skybox allocation failure。Metal 実機と macOS 起動は後続工程。SDK の仕様変更は対象外。
+
+## 2026-12-15 SDL GPU シーン・ポスト処理・既定化の検証
+
+- Studio と Engine の Windows 描画を SDL GPU に統一し、プレビュー用フラグ、旧 Renderer、GLFW、GLEW、Sokol と関連ビルド依存を撤去した。元の master と `.xmake` の生成差分は保持する。SDK は対象外。
+- 太陽・月の深度付き描画、月相と光学効果、雲、Skybox 環境反射と既定空、照明、影、SurfaceMark、粒子、LiquidCube、Highlight を SDL 経路へ接続した。制約と物理デバッグ表示も共通描画へ移し、遮蔽にシーン深度を使用する。
+- CRT、Posterization、Pixelize、Saturation、VHS、ChromaticAberration と Custom を ZIndex 順で合成する。GLSL の座標補正、同一タイムスタンプでの再読み込み、失敗時の成功版保持と初回素通しを維持する。組み込み MSL と実行時 SPIR-V からの MSL 変換を追加した。
+- Windows xmake Release の Recubin、RecubinEngine、RecubinTest、RecubinRuntime、RecubinRuntimeCheck をビルド。Vulkan/D3D12 の Studio・Engine の代表シーン、天体、影、環境反射、SurfaceMark、Highlight、Liquid と制約のアプリ内 capture を確認した。静的な代表画像は GPU 間で一致し、時間依存の Liquid は画像全体が変化する。制約 fixture の両 GPU 出力も一致した。
+- ポスト処理の全種類、混合順序と座標、同一時刻の再読み込み、エラー処理を両 GPU で検証した。クリーンな配布ゲームでも同梱 GLSL の更新と初回エラーを確認した。関連する targeted regression と RuntimeCheck は成功。検証ログと画像は `build/sdl-gpu-validation` および `build/sdl-gpu-build-final*.log` にある。
+- 未検証事項は異なる DPI の実モニター間移動、IME、相対マウス、ゲーム GUI と ProximityPrompt の実入力、Skybox GPU allocation failure、Metal 実機と macOS 起動。入力の一部は自動化で確認済み。Metal の生成と binding は Windows 上で確認した。旧 Python ビルドは対象外。
+- 次の作業は Studio の実入力と複数 DPI の確認、Skybox 失敗経路の安全な検証方法の検討、macOS/Metal 工程での実機確認。失敗時は対象 scene と GPU driver を記録する。

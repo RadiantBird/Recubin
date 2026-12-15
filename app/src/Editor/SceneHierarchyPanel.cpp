@@ -1310,12 +1310,12 @@ void SceneHierarchyPanel::renderInsertMenu(Instance* inst) {
 
         ImGui::TextDisabled("%s", Loc::t(Loc::LocKey::CategoryCubesDesc));
         ImGui::Separator();
-        tryInsertInstance<Cube>(m_history, "Cube", parentSp, spawnPos, Vector3(1, 1, 1), Cube::defaultTextureID);
+        tryInsertInstance<Cube>(m_history, "Cube", parentSp, spawnPos, Vector3(1, 1, 1));
         tryInsertInstance<Cylinder>(m_history, "Cylinder", parentSp, spawnPos, Vector3(1, 1, 1));
         tryInsertInstance<TriangularPrism>(m_history, "TriangularPrism", parentSp, spawnPos, Vector3(1, 1, 1));
         tryInsertInstance<Wedge>(m_history, "Wedge", parentSp, spawnPos, Vector3(1, 1, 1));
-        tryInsertInstance<Truss>(m_history, "Truss", parentSp, spawnPos, Vector3(1, 1, 1), Cube::defaultTextureID);
-        tryInsertInstance<Seat>(m_history, "Seat", parentSp, spawnPos, Vector3(1, 1, 1), Cube::defaultTextureID);
+        tryInsertInstance<Truss>(m_history, "Truss", parentSp, spawnPos, Vector3(1, 1, 1));
+        tryInsertInstance<Seat>(m_history, "Seat", parentSp, spawnPos, Vector3(1, 1, 1));
         tryInsertInstance<Sphere>(m_history, "Sphere", parentSp, spawnPos, Vector3(1, 1, 1));
         tryInsertInstance<MeshCube>(m_history, "MeshCube", parentSp, spawnPos, Vector3(1, 1, 1));
         tryInsertInstance<LiquidCube>(m_history, "LiquidCube", parentSp, spawnPos, Vector3(4, 2, 4));
@@ -1649,12 +1649,12 @@ void SceneHierarchyPanel::renderContextMenu(Instance* inst) {
         makeGroup("Tool", [&] { return std::make_shared<Tool>(std::string("Tool")); });
         if (ImGui::BeginMenu(Loc::t(Loc::LocKey::CategoryOther))) {
         if (ImGui::BeginMenu(Loc::t(Loc::LocKey::CategoryCubes))) {
-            makeGroup("Cube", [&] { return std::make_shared<Cube>(Vector3(), Vector3(1,1,1), Cube::defaultTextureID); });
+            makeGroup("Cube", [&] { return std::make_shared<Cube>(Vector3(), Vector3(1,1,1)); });
             makeGroup("Cylinder", [&] { return std::make_shared<Cylinder>(Vector3(), Vector3(1,1,1)); });
             makeGroup("TriangularPrism", [&] { return std::make_shared<TriangularPrism>(Vector3(), Vector3(1,1,1)); });
             makeGroup("Wedge", [&] { return std::make_shared<Wedge>(Vector3(), Vector3(1,1,1)); });
-            makeGroup("Truss", [&] { return std::make_shared<Truss>(Vector3(), Vector3(1,1,1), Cube::defaultTextureID); });
-            makeGroup("Seat", [&] { return std::make_shared<Seat>(Vector3(), Vector3(1,1,1), Cube::defaultTextureID); });
+            makeGroup("Truss", [&] { return std::make_shared<Truss>(Vector3(), Vector3(1,1,1)); });
+            makeGroup("Seat", [&] { return std::make_shared<Seat>(Vector3(), Vector3(1,1,1)); });
             makeGroup("Sphere", [&] { return std::make_shared<Sphere>(Vector3(), Vector3(1,1,1)); });
             makeGroup("MeshCube", [&] { return std::make_shared<MeshCube>(Vector3(), Vector3(1,1,1)); });
             makeGroup("LiquidCube", [&] { return std::make_shared<LiquidCube>(Vector3(), Vector3(4,2,4)); });
@@ -1663,8 +1663,8 @@ void SceneHierarchyPanel::renderContextMenu(Instance* inst) {
         }
         if (ImGui::BeginMenu(Loc::t(Loc::LocKey::CategoryEffects))) {
             if (AudioService::instance) makeGroup("Sound", [&] { return std::make_shared<Sound>(*AudioService::instance); });
-            makeGroup("Decal", [&] { return std::make_shared<Decal>(TextureHandle{}, Face::Front); });
-            makeGroup("Texture", [&] { return std::make_shared<Texture>(TextureHandle{}, Face::Front); });
+            makeGroup("Decal", [&] { return std::make_shared<Decal>(std::string{}, Face::Front); });
+            makeGroup("Texture", [&] { return std::make_shared<Texture>(std::string{}, Face::Front); });
             makeGroup("SurfaceMark", [&] { return std::make_shared<SurfaceMark>(Vector3(), Vector3(4, 4, 4)); });
             makeGroup("PostEffect", [&] { return std::make_shared<PostEffect>(); });
             makeGroup("ParticleEmitter", [&] { return std::make_shared<ParticleEmitter>(); });

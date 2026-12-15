@@ -52,20 +52,20 @@ bool processInput(User& user, Workspace& workspace, System& system,
     return !user.consumeExitRequest();
 }
 
-void updateTerrainForUser(User& user, Workspace& workspace, bool cpuTerrainGeometry) {
+void updateTerrainForUser(User& user, Workspace& workspace) {
     Vector3 terrainCenter = user.cpos;
     if (user.humanoid) {
         if (auto root = user.humanoid->getRootPart())
             terrainCenter = root->getWorldCFrame().Position;
     }
-    SceneRuntime::updateTerrains(&workspace, terrainCenter, cpuTerrainGeometry);
+    SceneRuntime::updateTerrains(&workspace, terrainCenter);
 }
 
 void simulateAfterInput(User& user, Workspace& workspace, float deltaSeconds,
-                        Physics* physics, bool cpuTerrainGeometry) {
+                        Physics* physics) {
     if (PathfindingService::IsBuildActive()) return;
     Humanoid::updateAll(workspace.getRenderHumanoids(), deltaSeconds, physics);
-    updateTerrainForUser(user, workspace, cpuTerrainGeometry);
+    updateTerrainForUser(user, workspace);
     Weather::updateAll(&workspace, workspace.getRenderWeathers(), deltaSeconds,
                        user.cpos);
     ParticleEmitter::updateAll(workspace.getRenderParticleEmitters(), deltaSeconds);

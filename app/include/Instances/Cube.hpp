@@ -6,9 +6,6 @@
 #include <include/Instances/Named.hpp>
 #include <include/Instances/Texture.hpp>
 #include <vector>
-#include <include/Core/GfxTexture.hpp>
-
-class MainShaderState;
 
 // 頂点構造体
 struct Vertex {
@@ -26,19 +23,13 @@ class Cube : public Named<Cube, BaseCube> {
     public:
         static constexpr const char* ClassName = "Cube";
 
-        static TextureHandle defaultTextureID;
-        static unsigned int s_VAO;
         static std::vector<float> s_HighlightEdgeVerts;
 
         // コンストラクタ
-        Cube(Vector3 Pos, Vector3 Sz, TextureHandle defaultTex);
+        Cube(Vector3 Pos, Vector3 Sz);
 
         // メソッドの宣言
-        void draw(MainShaderState& shader);
-
         std::shared_ptr<Instance> clone() const override;
 
-        unsigned int getHighlightVAO() const override { return 0; }
-        unsigned int getHighlightIndexCount() const override { return 36; }
         const std::vector<float>& getHighlightEdgeVerts() const override { return s_HighlightEdgeVerts; }
 };

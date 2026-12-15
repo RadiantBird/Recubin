@@ -1,5 +1,6 @@
 #include <include/Instances/Decal.hpp>
 #include <include/Core/PropertyRegistry.hpp>
+#include <utility>
 
 static const char* faceNames[] = { "Front", "Back", "Top", "Bottom", "Right", "Left" };
 
@@ -53,8 +54,9 @@ static const bool s_decalRegistered = []{
     return true;
 }();
 
-Decal::Decal(TextureHandle textureID, Face targetFace) 
-    : Instance("Decal_" + std::string(faceNames[(int)targetFace])), TextureID(textureID), face(targetFace) {}
+Decal::Decal(std::string texturePathValue, Face targetFace)
+    : Instance("Decal_" + std::string(faceNames[(int)targetFace])), face(targetFace),
+      texturePath(std::move(texturePathValue)) {}
 
 Decal::~Decal() {}
 
@@ -68,10 +70,9 @@ bool Decal::IsA(std::string className) {
 }
 
 std::shared_ptr<Instance> Decal::clone() const {
-    auto copy = std::make_shared<Decal>(this->TextureID, this->face);
+    auto copy = std::make_shared<Decal>(this->texturePath, this->face);
     copy->Name = this->Name;
     PropertyRegistry::cloneFields(this, copy.get(), "Decal");
-    copy->TextureID = this->TextureID;
     return copy;
 }
 
@@ -99,7 +100,6 @@ void Decal::setUVRadius(float radius) {
 
 void Decal::setTexturePath(const std::string& path) {
     this->texturePath = path;
-    TextureID = TextureHandle{};
 }
 
 void Decal::setProperty(const std::string& name, const YAML::Node& value) {

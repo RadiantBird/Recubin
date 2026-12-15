@@ -18,7 +18,6 @@
 #include <Core/User.hpp>
 #include <Core/SceneLoader.hpp>
 #include <Editor/AutosaveManager.hpp>
-#include <include/GLFW/glfw3.h>
 #include <memory>
 #include <cstdint>
 #include <string>
@@ -65,9 +64,8 @@ enum class ToolbarCategory {
 
 // ===================================================
 //  EditorManager  — 全パネルを所有・管理するクラス
-//  Renderer が保持して renderImGui() から駆動する
 // ===================================================
-class EditorManager : public IEditorManager {
+class EditorManager {
 public:
     EditorMode mode = EditorMode::Edit;
 
@@ -90,6 +88,7 @@ public:
     void openSecondaryViewport(Workspace* ws);
 
     bool isAnyViewportHovered() const;
+    Instance* getSelectedInstance();
 
     // 起動時にmain.cppが決定したシーンパスが入る(前回開いていたシーン、または
     // ユーザーがダイアログで選択したシーン)。construct直後にmain.cppが設定する
@@ -110,9 +109,7 @@ public:
                   RuntimeFileSystem* runtimeFileSystem = nullptr);
 
     // DockSpace + 全パネルを描画する（ImGui フレーム内で呼ぶ）
-    void render(GLFWwindow* window) override;
-    // 旧互換オーバーロード（window なし）
-    void render() { render(nullptr); }
+    void render();
 
     // Stop 後の workspace リロード時に全パネルのポインタを一括更新する
     void setWorkspace(Workspace* ws);
@@ -127,23 +124,9 @@ public:
     }
 
     // ViewportPanel の FBO へ 3D シーン描画を開始する前に呼ぶ
-    void beginViewportRender() override;
-
-    // 3D シーン描画後に呼ぶ（FBO を解放し Image として表示する）
-    void endViewportRender() override;
-
-    // IEditorManager 追加メソッド
-    void getViewportSize(GLFWwindow* window, int& w, int& h) override;
-    unsigned int getViewportFBO() override;
-    bool isViewportFocused() override;
-    Instance* getSelectedInstance() override;
-    void clearForImGui(GLFWwindow* window) override;
-    bool ownsSceneRender() override;
-    void renderUI(User& user, GLFWwindow* window, Workspace& workspace) override;
-
-    // ImGui frame phases shared by the legacy OpenGL host and future SDL hosts.
+    // ImGui frame phases used by the SDL host.
     void beginImGuiFrame();
-    void renderImGuiPanels(GLFWwindow* dialogParent);
+    void renderImGuiPanels();
     ImDrawData* finishImGuiFrame();
 
     // 現在のモード取得
@@ -159,8 +142,8 @@ public:
     void setNetworkClientCount(int count);
 
     bool vsyncEnabled() const { return m_vsyncEnabled; }
-    // VSyncはOpenGL context単位のため、対象windowのcontextへ明示適用する。
-    void setVSyncEnabled(bool enabled, GLFWwindow* window);
+    // SDL GPU ホストが次のフレームで表示モードへ反映する。
+    void setVSyncEnabled(bool enabled);
 
     EditorTheme theme() const { return m_theme; }
     void setTheme(EditorTheme theme);
@@ -183,9 +166,9 @@ public:
     void initializeAutosaveRecovery();
 
     // 未保存確認ダイアログを ImGui モーダルで表示する（毎フレーム render() 内で処理する）
-    void requestSaveDialog(GLFWwindow* window);
+    void requestSaveDialog();
     bool hasDirtyCodeEditors() const;
-    void requestCodeEditorSaveDialog(GLFWwindow* window);
+    void requestCodeEditorSaveDialog();
 
     // シーンファイルの読み込み要求（Open Scene / Load ボタン共通の入口）
     // Edit モード中は即座に pendingLoadPath へ反映。Play/Pause 中は終了確認ポップアップを挟む
@@ -242,13 +225,11 @@ public:
 private:
 
     // 未保存ダイアログ関連
-    void confirmClose(GLFWwindow* window);
+    void confirmClose();
     bool m_confirmedClose = false;
     bool        m_showSaveDialog   = false;
-    GLFWwindow* m_dialogWindow     = nullptr;
     double      m_saveDialogOpenedAt = 0.0;
     bool        m_showCodeEditorSaveDialog = false;
-    GLFWwindow* m_codeEditorDialogWindow = nullptr;
     double      m_codeEditorSaveDialogOpenedAt = 0.0;
 
     // テストプレイ中のシーン読み込み確認ダイアログ関連

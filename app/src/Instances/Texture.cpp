@@ -1,5 +1,6 @@
 #include <Instances/Texture.hpp>
 #include <Core/PropertyRegistry.hpp>
+#include <utility>
 
 static const char* faceNames[] = { "Front", "Back", "Top", "Bottom", "Right", "Left" };
 
@@ -30,8 +31,9 @@ static const bool s_textureRegistered = []{
     return true;
 }();
 
-Texture::Texture(TextureHandle textureID, Face targetFace)
-    : Instance("Texture_" + std::string(faceNames[(int)targetFace])), TextureID(textureID), face(targetFace) {}
+Texture::Texture(std::string texturePathValue, Face targetFace)
+    : Instance("Texture_" + std::string(faceNames[(int)targetFace])), face(targetFace),
+      texturePath(std::move(texturePathValue)) {}
 
 Texture::~Texture() {}
 
@@ -43,10 +45,9 @@ bool Texture::IsA(std::string className) {
 }
 
 std::shared_ptr<Instance> Texture::clone() const {
-    auto copy = std::make_shared<Texture>(this->TextureID, this->face);
+    auto copy = std::make_shared<Texture>(this->texturePath, this->face);
     copy->Name = this->Name;
     PropertyRegistry::cloneFields(this, copy.get(), "Texture");
-    copy->TextureID = this->TextureID;
     return copy;
 }
 
@@ -62,7 +63,6 @@ void Texture::setFace(Face f) {
 
 void Texture::setTexturePath(const std::string& path) {
     this->texturePath = path;
-    TextureID = TextureHandle{};
 }
 
 void Texture::setProperty(const std::string& name, const YAML::Node& value) {

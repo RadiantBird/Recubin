@@ -1,7 +1,6 @@
 #pragma once
 #include <string>
 #include <Util/Color4.hpp>
-#include <include/Core/GfxTexture.hpp>
 
 // GUI コンテンツのコンポーネント（HasA）。
 // TextLabel/TextButton が TextContent を、ImageLabel/ImageButton が ImageContent を保持し、
@@ -20,7 +19,6 @@ struct TextContent {
 
 struct ImageContent {
     std::string  path;          // 画像アセットパス（YAML キーは "Image"）
-    TextureHandle textureID;
 
     void        setImage(const std::string& p);
     std::string getImage() const { return path; }

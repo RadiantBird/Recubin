@@ -3,7 +3,6 @@
 #include <Util/Color4.hpp>
 #include <Math/Vector2.hpp>
 #include <string>
-#include <include/Core/GfxTexture.hpp>
 
 enum class Face {
     Front = 0,
@@ -23,7 +22,6 @@ enum class DecalMode {
 
 class Decal : public Instance {
 public:
-    TextureHandle TextureID;
     Face         face      = Face::Front;
     std::string  texturePath;
     Color4       Color;
@@ -33,7 +31,7 @@ public:
     // MeshCube配下でのみ意味を持つ貼り付けモード(Face配置のプリミティブでは無視される)
     DecalMode    Mode = DecalMode::UV;
 
-    Decal(TextureHandle textureID = {}, Face targetFace = Face::Front);
+    Decal(std::string texturePath = {}, Face targetFace = Face::Front);
     virtual ~Decal();
 
     virtual std::string getClassName() override;
@@ -45,6 +43,6 @@ public:
     void setMode(DecalMode mode);
     void setUVCenter(const Vector2& center);
     void setUVRadius(float radius);
-    // パスからテクスチャを読み込み texturePath/TextureID を更新する（FileRef.Source 経由でも使用）
+    // パスからテクスチャを読み込み texturePath を更新する（FileRef.Source 経由でも使用）
     void setTexturePath(const std::string& path);
 };

@@ -13,11 +13,9 @@
 #include <Core/SdlMeshDecalData.hpp>
 #include <Core/SdlMaterialLighting.hpp>
 #include <Core/SdlSurfaceMarkDraw.hpp>
+#include <Core/SdlConstraintDraw.hpp>
 #include <Core/SdlPostEffects.hpp>
 #include <Core/TerrainStreamer.hpp>
-#ifdef RECUBIN_SDL_GPU_STUDIO
-#include <Core/SdlPreviewImGui.hpp>
-#endif
 #include <Instances/BaseCube.hpp>
 #include <Instances/Canvas.hpp>
 #include <Instances/Cube.hpp>
@@ -69,9 +67,6 @@
 #include <vector>
 
 namespace {
-constexpr unsigned PREVIEW_WIDTH = 1280;
-constexpr unsigned PREVIEW_HEIGHT = 720;
-
 constexpr int WEDGE_SHAPE = 4;
 constexpr int SPHERE_SHAPE = 2;
 
@@ -122,11 +117,6 @@ std::uint32_t uploadPrimitive(SdlBasicRenderer& renderer, PrimitiveMeshData mesh
     return renderer.uploadMesh(vertices, mesh.indices, error);
 }
 
-struct PreviewGeometry {
-    Matrix4 model;
-    const MeshCube* mesh;
-};
-
 Vector3 meshSectionCenter(const MeshCube& mesh, const MeshMaterialSection& section) {
     const auto indices = mesh.cpuIndices().subspan(section.firstIndex, section.indexCount);
     const auto vertices = mesh.cpuVertices();
@@ -151,6 +141,42 @@ Vector3 transformScenePoint(const Matrix4& model, const Vector3& point) {
         model.m[1] * point.x + model.m[5] * point.y + model.m[9] * point.z + model.m[13],
         model.m[2] * point.x + model.m[6] * point.y + model.m[10] * point.z + model.m[14],
     };
+}
+
+bool drawConstraintRibbons(SdlBasicRenderer& renderer, SDL_GPUCommandBuffer& commandBuffer,
+                           SDL_GPUTexture& destination,
+                           const std::vector<SdlConstraintDraw>& draws,
+                           const Vector3& cameraPosition, const Matrix4& view, const Matrix4& projection,
+                           std::string& error) {
+    for (const auto& constraint : draws) {
+        if (constraint.points.size() < 6) continue;
+        std::vector<float> ribbonVertices;
+        if (constraint.independentSegments) {
+            for (std::size_t index = 0; index + 5 < constraint.points.size(); index += 6) {
+                const std::vector<float> segment(constraint.points.begin() + index,
+                                                 constraint.points.begin() + index + 6);
+                buildRibbonStrip(segment, constraint.width, cameraPosition, ribbonVertices);
+            }
+        } else {
+            buildRibbonStrip(constraint.points, constraint.width, cameraPosition, ribbonVertices);
+        }
+        std::vector<SdlParticleVertex> vertices;
+        vertices.reserve(ribbonVertices.size() / 3);
+        for (std::size_t index = 0; index + 2 < ribbonVertices.size(); index += 3) {
+            vertices.push_back({{ribbonVertices[index], ribbonVertices[index + 1], ribbonVertices[index + 2]},
+                                {constraint.color.r, constraint.color.g,
+                                 constraint.color.b, constraint.color.a}});
+        }
+        std::array<float, 16> viewValues{};
+        std::array<float, 16> projectionValues{};
+        std::copy_n(view.m, 16, viewValues.begin());
+        std::copy_n(projection.m, 16, projectionValues.begin());
+        if (!renderer.drawHighlightRibbons(commandBuffer, destination, vertices,
+                                           viewValues, projectionValues, error, true)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 class TerrainGpuMeshes {
@@ -233,33 +259,6 @@ private:
         }
     };
     std::map<TerrainStreamer::ChunkKey, Mesh, ChunkOrder> m_meshes;
-};
-
-class PreviewTerrain {
-public:
-    explicit PreviewTerrain(Terrain& terrain)
-        : m_terrain(terrain),
-          m_streamer(nullptr, &terrain, terrain.DataPath, static_cast<uint32_t>(terrain.Seed),
-                     terrain.Flat, true) {}
-
-    float surfaceAtOrigin() const {
-        return m_streamer.findSurfaceY(0, 0) * TerrainStreamer::BLOCK_STUD_SIZE;
-    }
-    bool update(const Vector3& center, SdlBasicRenderer& renderer, std::string& error) {
-        m_streamer.update(center);
-        return m_meshes.sync(m_streamer, renderer, error);
-    }
-    bool isSettled() const { return m_streamer.isSettled(); }
-    const std::string& name() const { return m_terrain.Name; }
-    void appendDraws(const Matrix4& viewProjection, const std::array<Matrix4, 3>* shadowProjections,
-                     std::vector<SdlBasicCube>& draws) const {
-        m_meshes.appendDraws(viewProjection, shadowProjections, draws);
-    }
-
-private:
-    Terrain& m_terrain;
-    TerrainStreamer m_streamer;
-    TerrainGpuMeshes m_meshes;
 };
 
 std::uint32_t uploadEmbeddedTexture(SdlBasicRenderer& renderer,
@@ -578,29 +577,6 @@ bool finishReadback(SDL_GPUDevice* device, SDL_GPUTransferBuffer* transfer,
     return PngWriter::writeRgba8(path, static_cast<int>(width), static_cast<int>(height), pixels, &error);
 }
 
-#ifdef RECUBIN_SDL_GPU_STUDIO
-SDL_GPUTexture* createStudioCaptureTarget(SDL_GPUDevice* device, unsigned width,
-                                          unsigned height, std::string& error) {
-    SDL_GPUTextureCreateInfo info{};
-    info.type = SDL_GPU_TEXTURETYPE_2D;
-    info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    info.width = width;
-    info.height = height;
-    info.layer_count_or_depth = 1;
-    info.num_levels = 1;
-    info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    SDL_GPUTexture* target = SDL_CreateGPUTexture(device, &info);
-    if (!target) error = SDL_GetError();
-    return target;
-}
-
-struct StudioTextureDeleter {
-    SDL_GPUDevice* device = nullptr;
-    void operator()(SDL_GPUTexture* texture) const {
-        if (device && texture) SDL_ReleaseGPUTexture(device, texture);
-    }
-};
-#endif
 }
 
 struct SdlLiveScene::State {
@@ -1254,7 +1230,8 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
                         float effectTime,
                         SDL_GPUCommandBuffer& commandBuffer, unsigned width, unsigned height,
                         std::string& error, std::span<BaseCube* const> selected,
-                        SdlSurfaceGuiLayers* surfaceLayers) {
+                        SdlSurfaceGuiLayers* surfaceLayers, bool renderRenderingDebug,
+                        bool renderPhysicsDebug) {
     m_state->viewProjection = viewProjection;
     m_state->effectTime = effectTime;
     m_state->frameSucceeded = false;
@@ -1546,6 +1523,98 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
     if (!drawn) {
         return false;
     }
+    std::vector<SdlConstraintDraw> constraints;
+    collectSdlConstraintDraws(workspace, constraints);
+    if (renderPhysicsDebug) {
+        collectSdlPhysicsDebugDraws(workspace, constraints);
+    }
+    if (!constraints.empty()) {
+        const Matrix4 view = Matrix4::LookAt(cameraPosition,
+                                             cameraPosition + cameraForward, cameraUp);
+        const Matrix4 depthRange = [] {
+            Matrix4 result;
+            result.m[10] = 0.5f;
+            result.m[14] = 0.5f;
+            return result;
+        }();
+        const Matrix4 projection = depthRange * Matrix4::Perspective(
+            fovYDegrees, static_cast<float>(width) / static_cast<float>(height), 0.1f, 10000.0f);
+        if (!drawConstraintRibbons(m_state->renderer, commandBuffer,
+                                   *m_state->renderer.colorTarget(), constraints,
+                                   cameraPosition, view, projection, error)) {
+            return false;
+        }
+    }
+    if (renderRenderingDebug) {
+        std::vector<float> segments;
+        constexpr int edges[][2] = {
+            {0, 1}, {1, 3}, {3, 2}, {2, 0}, {4, 5}, {5, 7},
+            {7, 6}, {6, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        for (SurfaceMark* mark : workspace.getRenderSurfaceMarks()) {
+            if (!mark) {
+                continue;
+            }
+            const CFrame frame = mark->getWorldCFrame();
+            const float halfWidth = mark->Size.x * 0.5f;
+            const float halfHeight = mark->Size.y * 0.5f;
+            const float depth = mark->Size.z;
+            Vector3 corners[8];
+            for (int index = 0; index < 8; ++index) {
+                const float x = (index & 1) ? halfWidth : -halfWidth;
+                const float y = (index & 2) ? halfHeight : -halfHeight;
+                const float z = (index & 4) ? -depth : 0.0f;
+                corners[index] = frame.pointToWorld({x, y, z});
+            }
+            for (const auto& edge : edges) {
+                const Vector3& start = corners[edge[0]];
+                const Vector3& end = corners[edge[1]];
+                segments.insert(segments.end(), {start.x, start.y, start.z, end.x, end.y, end.z});
+            }
+            const Vector3 center = frame.Position;
+            const Vector3 tip = frame.pointToWorld({0.0f, 0.0f, -depth * 1.25f});
+            segments.insert(segments.end(), {center.x, center.y, center.z, tip.x, tip.y, tip.z});
+            Vector3 forward = (tip - center).normalize();
+            Vector3 side = Vector3::Cross(forward, frame.Rotation.rotate({0.0f, 1.0f, 0.0f})).normalize();
+            if (side.length() < 1.0e-4f) {
+                side = {1.0f, 0.0f, 0.0f};
+            }
+            const Vector3 arrowBase = tip - forward * (depth * 0.18f);
+            const Vector3 arrowLeft = arrowBase + side * (depth * 0.08f);
+            const Vector3 arrowRight = arrowBase - side * (depth * 0.08f);
+            segments.insert(segments.end(), {tip.x, tip.y, tip.z, arrowLeft.x, arrowLeft.y, arrowLeft.z,
+                                             tip.x, tip.y, tip.z, arrowRight.x, arrowRight.y, arrowRight.z});
+        }
+        std::vector<float> ribbonVertices;
+        buildSegmentRibbons(segments, cameraPosition, fovYDegrees, static_cast<int>(height), 2.0f,
+                            ribbonVertices);
+        std::vector<SdlParticleVertex> ribbonDraw;
+        ribbonDraw.reserve(ribbonVertices.size() / 3);
+        for (std::size_t index = 0; index + 2 < ribbonVertices.size(); index += 3) {
+            ribbonDraw.push_back({{ribbonVertices[index], ribbonVertices[index + 1], ribbonVertices[index + 2]},
+                                  {1.0f, 0.35f, 0.1f, 0.95f}});
+        }
+        const Matrix4 depthRange = [] {
+            Matrix4 result;
+            result.m[10] = 0.5f;
+            result.m[14] = 0.5f;
+            return result;
+        }();
+        const Matrix4 view = Matrix4::LookAt(cameraPosition, cameraPosition + cameraForward, cameraUp);
+        const Matrix4 projection = depthRange * Matrix4::Perspective(
+            fovYDegrees, static_cast<float>(width) / static_cast<float>(height), 0.1f, 10000.0f);
+        const std::array<float, 16> ribbonView = {
+            view.m[0], view.m[1], view.m[2], view.m[3], view.m[4], view.m[5], view.m[6], view.m[7],
+            view.m[8], view.m[9], view.m[10], view.m[11], view.m[12], view.m[13], view.m[14], view.m[15]};
+        const std::array<float, 16> ribbonProjection = {
+            projection.m[0], projection.m[1], projection.m[2], projection.m[3],
+            projection.m[4], projection.m[5], projection.m[6], projection.m[7],
+            projection.m[8], projection.m[9], projection.m[10], projection.m[11],
+            projection.m[12], projection.m[13], projection.m[14], projection.m[15]};
+        if (!m_state->renderer.drawHighlightRibbons(commandBuffer, *m_state->renderer.colorTarget(),
+                                                     ribbonDraw, ribbonView, ribbonProjection, error)) {
+            return false;
+        }
+    }
     std::vector<SdlHighlightDraw> highlightDraws;
     collectSdlHighlightDraws(workspace, highlightDraws);
     for (const auto& highlight : highlightDraws) {
@@ -1689,7 +1758,7 @@ SDL_GPUTexture* SdlLiveScene::colorTarget() const {
 }
 
 Matrix4 sdlSceneViewProjection(const User& user, float aspect) {
-    return sdlPerspective(45.0f, aspect, 0.1f, 10000.0f) *
+    return sdlPerspective(SDL_SCENE_FOV_Y_DEGREES, aspect, 0.1f, 10000.0f) *
            Matrix4::LookAt(user.cpos, user.cpos + user.forward, user.up);
 }
 
@@ -1742,407 +1811,4 @@ bool captureSdlTargetToPng(SDL_GPUDevice& device, SDL_GPUCommandBuffer& command,
     }
     auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(&command);
     return finishReadback(&device, transfer, fence, width, height, outputPath, error);
-}
-
-int runSdlScenePreview(const std::string& scenePath,
-                       const std::string& title,
-                       SdlGpuDriver driver,
-                       const std::optional<std::string>& captureDir,
-                       bool studio) {
-    const auto staged = SceneRuntime::stageSceneLoad(scenePath, {}, {});
-    if (!staged) {
-        std::cerr << "SDL scene preview: failed to load " << scenePath << ": " << staged.message << '\n';
-        return 1;
-    }
-    const auto workspaces = SceneRuntime::collectWorkspaces(staged.system);
-    if (workspaces.empty() || !workspaces.front()) {
-        std::cerr << "SDL scene preview: scene has no Workspace: " << scenePath << '\n';
-        return 1;
-    }
-
-    std::vector<SdlBasicCube> cubes;
-    std::vector<PreviewGeometry> geometrySources;
-    Vector3 minBounds(std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
-    Vector3 maxBounds(std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest());
-    std::size_t skipped = 0;
-    for (BaseCube* cube : workspaces.front()->getRenderBaseCubes()) {
-        if (!cube) {
-            std::cerr << "SDL scene preview: Workspace contains an empty render entry\n";
-            return 1;
-        }
-        const auto* mesh = dynamic_cast<const MeshCube*>(cube);
-        if ((!mesh && cube->renderShapeIndex() != 0) || cube->Color.a < 1.0f) {
-            ++skipped;
-            continue;
-        }
-        if (mesh && !mesh->isUsingFallback() &&
-            (mesh->cpuVertices().empty() || mesh->cpuIndices().empty())) {
-            std::cerr << "SDL scene preview: MeshCube '" << mesh->Name << "' has no loaded geometry\n";
-            ++skipped;
-            continue;
-        }
-        const CFrame world = cube->getWorldCFrame();
-        const Matrix4 model = world.toMatrix4() * Matrix4::Scale(cube->Size.x, cube->Size.y, cube->Size.z);
-        const float halfExtent = cube->Size.length() * 0.5f;
-        const Color4 color = cube->Color;
-        if (!std::isfinite(halfExtent) || !std::ranges::all_of(model.m, [](float value) {
-                return std::isfinite(value);
-            })) {
-            std::cerr << "SDL scene preview: invalid transform for Cube '" << cube->Name << "'\n";
-            return 1;
-        }
-        if (!std::isfinite(color.r) || !std::isfinite(color.g) ||
-            !std::isfinite(color.b) || !std::isfinite(color.a)) {
-            std::cerr << "SDL scene preview: non-finite color for Cube '" << cube->Name << "'\n";
-            return 1;
-        }
-        const Vector3 half(halfExtent, halfExtent, halfExtent);
-        minBounds.x = std::min(minBounds.x, world.Position.x - half.x);
-        minBounds.y = std::min(minBounds.y, world.Position.y - half.y);
-        minBounds.z = std::min(minBounds.z, world.Position.z - half.z);
-        maxBounds.x = std::max(maxBounds.x, world.Position.x + half.x);
-        maxBounds.y = std::max(maxBounds.y, world.Position.y + half.y);
-        maxBounds.z = std::max(maxBounds.z, world.Position.z + half.z);
-        geometrySources.push_back({model, mesh});
-        cubes.push_back({{}, {color.r, color.g, color.b, color.a}});
-        cubes.back().castShadow = cube->shouldCastShadow(mesh && mesh->isUsingFallback());
-        cubes.back().receiveShadow = !cube->Unlit;
-    }
-    if (skipped != 0) {
-        std::cerr << "SDL scene preview: skipped " << skipped << " unsupported or transparent shapes\n";
-    }
-
-    std::vector<std::unique_ptr<PreviewTerrain>> terrains;
-    for (Terrain* terrain : SceneRuntime::collectTerrains(workspaces.front().get())) {
-        if (terrain->Enabled && !terrain->DataPath.empty()) {
-            terrains.push_back(std::make_unique<PreviewTerrain>(*terrain));
-        }
-    }
-    Vector3 center = cubes.empty() ? Vector3(0, 0, 0) : minBounds * 0.5f + maxBounds * 0.5f;
-    constexpr float chunkWidth = CHUNK_SIZE * TerrainStreamer::BLOCK_STUD_SIZE;
-    const float radius = cubes.empty() ? (terrains.empty() ? 1.0f : chunkWidth * 0.5f)
-                                       : std::max(1.0f, (maxBounds - minBounds).length() * 0.5f);
-    bool terrainCameraPending = cubes.empty() && !terrains.empty();
-    if (terrainCameraPending) {
-        center.y = terrains.front()->surfaceAtOrigin();
-    }
-    if (!std::isfinite(radius)) {
-        std::cerr << "SDL scene preview: bounds exceed the supported camera range\n";
-        return 1;
-    }
-
-    SdlGpuWindow window;
-    SdlGpuWindowConfig config;
-    config.title = title.c_str();
-    config.width = PREVIEW_WIDTH;
-    config.height = PREVIEW_HEIGHT;
-    config.driver = driver;
-    config.shaderFormats = SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL |
-                           SDL_GPU_SHADERFORMAT_MSL;
-    config.present = !captureDir.has_value();
-    config.createWindowOffscreen = studio && captureDir.has_value();
-    config.visible = !captureDir.has_value();
-    std::string error;
-    if (!window.initialize(config, &error)) {
-        std::cerr << "SDL scene preview: GPU initialization failed: " << error << '\n';
-        return 1;
-    }
-    SdlBasicRenderer renderer;
-    if (!renderer.initialize(*window.device(), error)) {
-        std::cerr << "SDL scene preview: renderer initialization failed: " << error << '\n';
-        return 1;
-    }
-    SdlPostEffects postEffects;
-    if (!postEffects.initialize(*window.device(), error)) {
-        std::cerr << "SDL scene preview: post processing initialization failed: " << error << '\n';
-        return 1;
-    }
-    std::vector<SdlBasicCube> drawItems;
-    std::vector<Matrix4> drawModels;
-    for (std::size_t index = 0; index < geometrySources.size(); ++index) {
-        const MeshCube* mesh = geometrySources[index].mesh;
-        auto item = cubes[index];
-        const Matrix4& model = geometrySources[index].model;
-        if (!mesh || mesh->isUsingFallback()) {
-            drawItems.push_back(item);
-            drawModels.push_back(model);
-            continue;
-        }
-        std::vector<SdlBasicVertex> vertices;
-        vertices.reserve(mesh->cpuVertices().size());
-        for (const MeshVertex& vertex : mesh->cpuVertices()) {
-            // MeshCube keeps GL-oriented UVs. The decoded SDL texture starts at its top row.
-            vertices.push_back({{vertex.Position.x, vertex.Position.y, vertex.Position.z},
-                                {vertex.U, 1.0f - vertex.V}});
-        }
-        const auto geometry = renderer.uploadMesh(vertices, mesh->cpuIndices(), error);
-        if (geometry == 0) {
-            std::cerr << "SDL scene preview: could not upload MeshCube '" << mesh->Name
-                      << "': " << error << '\n';
-            return 1;
-        }
-        item.geometry = geometry;
-        const auto sections = mesh->cpuMaterialSections();
-        const auto images = mesh->cpuEmbeddedTextures();
-        std::vector<std::uint32_t> uploadedTextures(images.size());
-        if (sections.empty()) {
-            drawItems.push_back(item);
-            drawModels.push_back(model);
-        }
-        std::size_t translucentSections = 0;
-        for (const MeshMaterialSection& section : sections) {
-            if (section.alphaMode != MeshAlphaMode::Opaque) {
-                ++translucentSections;
-                continue;
-            }
-            auto draw = item;
-            draw.firstIndex = section.firstIndex;
-            draw.indexCount = section.indexCount;
-            draw.color[0] *= section.baseColor.r;
-            draw.color[1] *= section.baseColor.g;
-            draw.color[2] *= section.baseColor.b;
-            if (section.textureIndex != 0) {
-                if (section.textureIndex > uploadedTextures.size()) {
-                    std::cerr << "SDL scene preview: invalid material texture index on '" << mesh->Name << "'\n";
-                    return 1;
-                }
-                auto& handle = uploadedTextures[section.textureIndex - 1];
-                if (handle == 0) {
-                    handle = uploadEmbeddedTexture(renderer, images[section.textureIndex - 1], error);
-                    if (handle == 0) {
-                        std::cerr << "SDL scene preview: texture upload failed on '" << mesh->Name
-                                  << "': " << error << '\n';
-                        return 1;
-                    }
-                }
-                draw.texture = handle;
-            }
-            drawItems.push_back(draw);
-            drawModels.push_back(model);
-        }
-        if (translucentSections != 0) {
-            std::cerr << "SDL scene preview: skipped " << translucentSections
-                      << " mask/blend material sections on '" << mesh->Name << "'\n";
-        }
-    }
-
-#ifdef RECUBIN_SDL_GPU_STUDIO
-    std::unique_ptr<SdlPreviewImGui> studioUi;
-    if (studio) {
-        studioUi = std::make_unique<SdlPreviewImGui>();
-        SDL_GPUTextureFormat uiFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        if (!captureDir) {
-            uiFormat = SDL_GetGPUSwapchainTextureFormat(window.device(), window.window());
-            if (uiFormat == SDL_GPU_TEXTUREFORMAT_INVALID) {
-                error = SDL_GetError();
-                std::cerr << "SDL scene preview: could not query Studio swapchain format: "
-                          << error << '\n';
-                return 1;
-            }
-        }
-        if (!studioUi->initialize(*window.window(), *window.device(), uiFormat, error)) {
-            std::cerr << "SDL scene preview: ImGui initialization failed: " << error << '\n';
-            return 1;
-        }
-    }
-#endif
-
-#ifdef RECUBIN_SDL_GPU_STUDIO
-    std::unique_ptr<SDL_GPUTexture, StudioTextureDeleter> studioCaptureTarget(nullptr,
-                                                                                {window.device()});
-#endif
-    if (studio && captureDir) {
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        studioCaptureTarget.reset(createStudioCaptureTarget(window.device(), PREVIEW_WIDTH,
-                                                            PREVIEW_HEIGHT, error));
-        if (!studioCaptureTarget.get()) {
-            std::cerr << "SDL scene preview: cannot create Studio capture target: "
-                      << error << '\n';
-            return 1;
-        }
-#else
-        std::cerr << "SDL scene preview: Studio support is not compiled in\n";
-        return 1;
-#endif
-    }
-
-    bool running = true;
-    unsigned layoutAttempts = 0;
-    unsigned previousWidth = 0;
-    unsigned previousHeight = 0;
-    float orbitAngle = 0.0f;
-    bool cameraDirty = true;
-    Matrix4 viewProjection;
-    std::optional<Matrix4> lightProjection;
-    const std::size_t staticDrawCount = drawItems.size();
-    const Uint64 streamStart = SDL_GetTicks();
-    std::cout << "SDL scene preview (" << window.driverName() << "): " << cubes.size()
-              << " opaque Cube/MeshCube instances\n";
-    while (running) {
-        SDL_Event event;
-        while (SDL_PollEvent(&event)) {
-            bool acceptCameraInput = !captureDir.has_value();
-#ifdef RECUBIN_SDL_GPU_STUDIO
-            if (studioUi) {
-                studioUi->processEvent(event);
-                acceptCameraInput = acceptCameraInput && !studioUi->wantsKeyboard();
-            }
-#endif
-            if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
-                (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE)) {
-                running = false;
-            }
-            if (acceptCameraInput && event.type == SDL_EVENT_KEY_DOWN) {
-                if (event.key.key == SDLK_LEFT || event.key.key == SDLK_RIGHT) {
-                    const float step = event.key.key == SDLK_LEFT ? -0.1f : 0.1f;
-                    orbitAngle = std::remainder(orbitAngle + step, 2.0f * std::numbers::pi_v<float>);
-                    cameraDirty = true;
-                } else if (event.key.key == SDLK_HOME) {
-                    orbitAngle = 0.0f;
-                    cameraDirty = true;
-                } else if (!terrains.empty()) {
-                    switch (event.key.key) {
-                    case SDLK_A: center.x -= chunkWidth; break;
-                    case SDLK_D: center.x += chunkWidth; break;
-                    case SDLK_W: center.z -= chunkWidth; break;
-                    case SDLK_S: center.z += chunkWidth; break;
-                    default: continue;
-                    }
-                    terrainCameraPending = false;
-                    cameraDirty = true;
-                }
-            }
-        }
-        if (!running) {
-            break;
-        }
-        drawItems.resize(staticDrawCount);
-        bool terrainSettled = true;
-        for (const auto& terrain : terrains) {
-            if (!terrain->update(center, renderer, error)) {
-                std::cerr << "SDL scene preview: Terrain '" << terrain->name() << "': " << error << '\n';
-                return 1;
-            }
-            terrainSettled = terrain->isSettled() && terrainSettled;
-        }
-        if (captureDir && !terrainSettled) {
-            constexpr Uint64 terrainTimeoutMs = 30000;
-            if (SDL_GetTicks() - streamStart >= terrainTimeoutMs) {
-                std::cerr << "SDL scene preview: timed out waiting for Terrain in " << scenePath << '\n';
-                return 1;
-            }
-            SDL_Delay(1);
-            continue;
-        }
-        if (terrainCameraPending && terrainSettled) {
-            center.y = terrains.front()->surfaceAtOrigin();
-            terrainCameraPending = false;
-            cameraDirty = true;
-        }
-        auto frame = window.beginFrame(&error);
-        if (!frame) {
-            std::cerr << "SDL scene preview: frame acquisition failed: " << error << '\n';
-            return 1;
-        }
-        const unsigned width = frame.width != 0 ? frame.width : PREVIEW_WIDTH;
-        const unsigned height = frame.height != 0 ? frame.height : PREVIEW_HEIGHT;
-        if (config.present && !frame.swapchain) {
-            if (!window.cancel(frame, &error)) {
-                std::cerr << "SDL scene preview: cannot cancel unavailable swapchain frame: " << error << '\n';
-                return 1;
-            }
-            SDL_Delay(16);
-            continue;
-        }
-        if (cameraDirty || width != previousWidth || height != previousHeight) {
-            const float aspect = static_cast<float>(width) / static_cast<float>(height);
-            const float distance = radius * std::max(1.0f, 1.0f / aspect);
-            const float sine = std::sin(orbitAngle);
-            const float cosine = std::cos(orbitAngle);
-            const Vector3 eye = center +
-                Vector3(1.35f * cosine + 1.65f * sine, 0.9f, 1.65f * cosine - 1.35f * sine) * distance;
-            const Matrix4 view = Matrix4::LookAt(eye, center, Vector3(0, 1, 0));
-            // The orbit preview frames the loaded scene, so center its shadow coverage there.
-            lightProjection = shadowProjection(*workspaces.front(), center, (center - eye).normalize());
-            const Matrix4 projection = sdlPerspective(60.0f, aspect, std::max(0.01f, distance * 0.01f),
-                                                          distance * 8.0f);
-            viewProjection = projection * view;
-            for (std::size_t index = 0; index < drawItems.size(); ++index) {
-                const Matrix4 mvp = viewProjection * drawModels[index];
-                std::copy_n(mvp.m, 16, drawItems[index].modelViewProjection.begin());
-                if (lightProjection) {
-                    const Matrix4 shadowMvp = *lightProjection * drawModels[index];
-                    std::copy_n(shadowMvp.m, 16, drawItems[index].shadowModelViewProjections[0].begin());
-                }
-            }
-            previousWidth = width;
-            previousHeight = height;
-            cameraDirty = false;
-        }
-        std::array<Matrix4, 3> orbitShadowProjections{};
-        const std::array<Matrix4, 3>* orbitShadowProjectionPtr = nullptr;
-        if (lightProjection) {
-            orbitShadowProjections.fill(*lightProjection);
-            orbitShadowProjectionPtr = &orbitShadowProjections;
-        }
-        for (const auto& terrain : terrains) {
-            terrain->appendDraws(viewProjection, orbitShadowProjectionPtr, drawItems);
-        }
-        SDL_GPUTexture* resultTexture = nullptr;
-        const float effectTime = captureDir ? 0.0f : static_cast<float>(SDL_GetTicks() - streamStart) / 1000.0f;
-        if (!renderer.draw(*frame.command, width, height, drawItems, error, lightProjection.has_value(),
-                           {}, {}, nullptr, {}, {}, {}, nullptr, nullptr, effectTime) ||
-            !postEffects.apply(*workspaces.front(), *frame.command, *renderer.colorTarget(),
-                               width, height, effectTime, resultTexture, error)) {
-            std::cerr << "SDL scene preview: draw failed: " << error << '\n';
-            if (!window.submit(frame, nullptr, &error)) {
-                std::cerr << "SDL scene preview: cannot retire failed frame: " << error << '\n';
-            }
-            return 1;
-        }
-        bool captureReady = true;
-#ifdef RECUBIN_SDL_GPU_STUDIO
-        if (studioUi) {
-            SDL_GPUTexture* destination = captureDir ? studioCaptureTarget.get() : frame.swapchain;
-            if (!studioUi->draw(*frame.command, *destination, *resultTexture, error)) {
-                std::cerr << "SDL scene preview: Studio UI draw failed: " << error << '\n';
-                const bool retired = frame.swapchain ? window.submit(frame, nullptr, &error)
-                                                    : window.cancel(frame, &error);
-                if (!retired) {
-                    std::cerr << "SDL scene preview: cannot retire failed UI frame: " << error << '\n';
-                }
-                return 1;
-            }
-            resultTexture = destination;
-            captureReady = studioUi->hasSceneImage();
-        } else
-#endif
-        if (frame.swapchain) {
-            blitSdlSceneFrame(*frame.command, *resultTexture, *frame.swapchain, width, height);
-        }
-
-        if (!captureDir || !captureReady) {
-            if (!window.submit(frame, nullptr, &error)) {
-                std::cerr << "SDL scene preview: submit failed: " << error << '\n';
-                return 1;
-            }
-            if (captureDir && ++layoutAttempts == 8) {
-                std::cerr << "SDL scene preview: ImGui did not emit the Scene image for capture\n";
-                return 1;
-            }
-            continue;
-        }
-        if (!captureSdlSceneFrame(window, frame, resultTexture, width, height, *captureDir, error)) {
-            std::cerr << "SDL scene preview: capture failed: " << error << '\n';
-            return 1;
-        }
-        running = false;
-    }
-#ifdef RECUBIN_SDL_GPU_STUDIO
-    // Destroy the UI resources while the GPU device is still alive. The
-    // capture texture has a device-bound RAII deleter and is released first.
-    studioCaptureTarget.reset();
-    studioUi.reset();
-#endif
-    return 0;
 }

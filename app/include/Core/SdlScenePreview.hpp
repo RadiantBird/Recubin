@@ -17,6 +17,8 @@ class SdlBasicRenderer;
 class BaseCube;
 struct Color4;
 
+inline constexpr float SDL_SCENE_FOV_Y_DEGREES = 45.0f;
+
 class SdlLiveScene final {
 public:
     SdlLiveScene();
@@ -34,7 +36,9 @@ public:
               float effectTime,
               SDL_GPUCommandBuffer& commandBuffer, unsigned width, unsigned height,
               std::string& error, std::span<BaseCube* const> selected = {},
-              SdlSurfaceGuiLayers* surfaceLayers = nullptr);
+              SdlSurfaceGuiLayers* surfaceLayers = nullptr,
+              bool renderRenderingDebug = false,
+              bool renderPhysicsDebug = false);
     bool drawOutline(SDL_GPUCommandBuffer& commandBuffer,
                      std::span<BaseCube* const> targets,
                      const Color4& color, float thickness, std::string& error);
@@ -64,9 +68,3 @@ bool captureSdlFrameToPng(SdlGpuWindow& window, SdlGpuWindow::Frame& frame,
 bool captureSdlTargetToPng(SDL_GPUDevice& device, SDL_GPUCommandBuffer& command,
                            SDL_GPUTexture& source, unsigned width, unsigned height,
                            const std::filesystem::path& outputPath, std::string& error);
-
-int runSdlScenePreview(const std::string& scenePath,
-                       const std::string& title,
-                       SdlGpuDriver driver,
-                       const std::optional<std::string>& captureDir,
-                       bool studio = false);

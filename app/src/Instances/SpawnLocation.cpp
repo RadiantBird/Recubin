@@ -11,7 +11,7 @@ static const bool s_spawnLocationRegistered = [] {
 
 SpawnLocation::SpawnLocation(Vector3 position)
     : Named<SpawnLocation, Cube>(
-          position, Vector3(8, 1, 8), Cube::defaultTextureID) {
+          position, Vector3(8, 1, 8)) {
     Name = "SpawnLocation";
     Color = Color4(1, 1, 1, 1);
     Anchored = true;

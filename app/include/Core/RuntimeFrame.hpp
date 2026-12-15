@@ -17,9 +17,9 @@ bool processInput(User& user, Workspace& workspace, System& system,
                   bool viewportHovered, bool gameplayInput,
                   bool wantsTextInput);
 
-void updateTerrainForUser(User& user, Workspace& workspace, bool cpuTerrainGeometry);
+void updateTerrainForUser(User& user, Workspace& workspace);
 
 void simulateAfterInput(User& user, Workspace& workspace, float deltaSeconds,
-                        Physics* physics, bool cpuTerrainGeometry = false);
+                        Physics* physics);
 
 } // namespace RuntimeFrame

@@ -2,13 +2,10 @@
 #include <Editor/GuiAutomationCommand.hpp>
 #include <Util/Platform.hpp>
 #include <Util/IPlatform.hpp>
-#include <Util/PngWriter.hpp>
 #include <Util/ApiProfiler.hpp>
 #include <Util/FrameProfiler.hpp>
 #include <include/imgui/imgui.h>
 #include <include/imgui/imgui_internal.h>
-#include <include/GL/glew.h>
-#include <include/GLFW/glfw3.h>
 #include <atomic>
 #include <charconv>
 #include <cctype>
@@ -371,42 +368,5 @@ void completeCapture(std::string_view path, bool success, std::string_view error
     }
 }
 
-void afterRender(GLFWwindow* window) {
-    const auto request = finishRender();
-    if (request.capturePath) {
-        if (request.captureWindowTitle) {
-            completeCapture(*request.capturePath, false,
-                            "capture_window is unsupported by the legacy GLFW backend");
-            if (request.quit && window) glfwSetWindowShouldClose(window, GLFW_TRUE);
-            return;
-        }
-        if (window) {
-            int width = 0;
-            int height = 0;
-            glfwGetFramebufferSize(window, &width, &height);
-            std::vector<std::uint8_t> pixels(
-                static_cast<std::size_t>(std::max(width, 0)) * std::max(height, 0) * 4);
-            GLint framebuffer = 0;
-            GLint readBuffer = 0;
-            GLint packAlignment = 0;
-            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &framebuffer);
-            glGetIntegerv(GL_READ_BUFFER, &readBuffer);
-            glGetIntegerv(GL_PACK_ALIGNMENT, &packAlignment);
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-            glReadBuffer(GL_BACK);
-            glPixelStorei(GL_PACK_ALIGNMENT, 1);
-            glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
-            glReadBuffer(readBuffer);
-            glPixelStorei(GL_PACK_ALIGNMENT, packAlignment);
-            std::string error;
-            const bool captured = PngWriter::writeRgba8(*request.capturePath, width, height, pixels, &error);
-            completeCapture(*request.capturePath, captured, error);
-        } else {
-            completeCapture(*request.capturePath, false, "capture requires a window");
-        }
-    }
-    if (request.quit && window) glfwSetWindowShouldClose(window, GLFW_TRUE);
-}
 bool enabled(){return enabledFlag.load();}
 }

@@ -2,8 +2,6 @@
 #include <include/Instances/BaseCube.hpp>
 #include <include/Instances/Named.hpp>
 
-class MainShaderState;
-
 // 水などの液体ボリューム。コリジョンを持たず、侵入した BaseCube に浮力を与える。
 class LiquidCube : public Named<LiquidCube, BaseCube> {
 public:
@@ -18,8 +16,6 @@ public:
                              // (Physics::createActor)。Density<1で沈み、>1で浮く目安。
 
     LiquidCube(Vector3 Pos, Vector3 Sz);
-
-    void draw(MainShaderState& shader);
 
     void setProperty(const std::string& name, const YAML::Node& value) override;
     std::shared_ptr<Instance> clone() const override;
