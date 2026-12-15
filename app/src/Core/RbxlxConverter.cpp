@@ -1,6 +1,8 @@
 #include <Core/RbxlxConverter.hpp>
 #include <Core/RbxlxDocument.hpp>
+#include <Core/RobloxScriptTranspiler.hpp>
 #include <Util/AtomicFile.hpp>
+#include <Util/InstanceOrdering.hpp>
 #include <Util/Logger.hpp>
 #include <yaml-cpp/yaml.h>
 #include <algorithm>
@@ -34,27 +36,31 @@ struct PendingRef {
 struct OutNode {
     std::string className;
     std::string name;
+    std::string sourceReferent;
     YAML::Node properties = YAML::Node(YAML::NodeType::Map);
     std::vector<std::unique_ptr<OutNode>> children;
     OutNode* parent = nullptr;
 
     bool spatial = false;   // Position/Rotation を座標親からのローカル値で書き出す
     bool isCube = false;    // ジョイントの参照先として有効か
+    bool isValueBase = false;
+    bool assetRepairRequired = false;
+    std::vector<std::string> assetRepairWarnings;
     CFrame world;           // spatial のときのワールド CFrame
     CFrame local;           // resolveTransforms で求める
 
     std::vector<PendingRef> refs;
     bool requireRefs = false;   // 参照が解決できなければ自身を捨てる（ジョイント）
     bool removed = false;
+    bool embedded = false;
+    std::string embeddedSource;
 };
 
 struct Context {
-    fs::path scriptDir;
     std::unordered_map<std::string, OutNode*> byReferent;
     std::map<std::string, int> skippedClasses;   // 捨てたクラス → 件数
     std::map<std::string, int> notes;            // その他の警告 → 件数
     int skippedCount = 0;
-    int scriptIndex = 0;
     const RbxNode* lighting = nullptr;
 };
 
@@ -81,6 +87,7 @@ std::unique_ptr<OutNode> makeNode(const char* className, const RbxNode& rbx) {
     auto node = std::make_unique<OutNode>();
     node->className = className;
     node->name = rbx.name();
+    node->sourceReferent = rbx.referent;
     return node;
 }
 
@@ -142,11 +149,22 @@ bool isRobloxAsset(const std::string& url) {
     return url.rfind("rbxasset", 0) == 0 || url.rfind("http", 0) == 0;
 }
 
-std::string contentPath(const RbxNode& rbx, const char* key, Context& ctx) {
+void markAssetRepair(OutNode& node, std::string warning) {
+    node.assetRepairRequired = true;
+    if (!warning.empty() && std::find(node.assetRepairWarnings.begin(), node.assetRepairWarnings.end(), warning)
+        == node.assetRepairWarnings.end()) {
+        node.assetRepairWarnings.push_back(std::move(warning));
+    }
+}
+
+std::string contentPath(const RbxNode& rbx, const char* key, Context& ctx,
+                        OutNode& outputNode) {
     const std::string url = rbx.getContent(key);
     if (url.empty()) return {};
     if (isRobloxAsset(url)) {
         addNote(ctx, rbx.className + "." + key + ": Roblox asset not imported");
+        markAssetRepair(outputNode, rbx.className + " \"" + rbx.name()
+                        + "\": Roblox asset " + key + " was not imported.");
         return {};
     }
     return url;
@@ -239,7 +257,11 @@ std::unique_ptr<OutNode> mapPart(const RbxNode& rbx, Context& ctx) {
     case 3: return mapPartAs(rbx, ctx, "Wedge");
     case 4:
         addNote(ctx, "Part(CornerWedge) converted to Cube");
-        return mapPartAs(rbx, ctx, "Cube");
+        {
+            auto out = mapPartAs(rbx, ctx, "Cube");
+            markAssetRepair(*out, rbx.className + " converted to Cube; CornerWedge shape was not preserved.");
+            return out;
+        }
     default: return mapPartAs(rbx, ctx, "Cube");
     }
 }
@@ -250,7 +272,9 @@ std::unique_ptr<OutNode> mapSeat(const RbxNode& rbx, Context& ctx) { return mapP
 
 std::unique_ptr<OutNode> mapAsPlainCube(const RbxNode& rbx, Context& ctx) {
     addNote(ctx, rbx.className + " converted to Cube (shape not imported)");
-    return mapPartAs(rbx, ctx, "Cube");
+    auto out = mapPartAs(rbx, ctx, "Cube");
+    markAssetRepair(*out, rbx.className + " converted to Cube; original shape was not imported.");
+    return out;
 }
 
 std::unique_ptr<OutNode> mapSpawnLocation(const RbxNode& rbx, Context& ctx) {
@@ -308,7 +332,13 @@ std::unique_ptr<OutNode> mapAttachment(const RbxNode& rbx, Context&) {
 std::unique_ptr<OutNode> mapSurfaceImage(const RbxNode& rbx, Context& ctx, const char* className) {
     auto out = makeNode(className, rbx);
     YAML::Node& props = out->properties;
-    const std::string texture = contentPath(rbx, "Texture", ctx);
+    const std::string texture = contentPath(rbx, "Texture", ctx, *out);
+    if (texture.empty()) {
+        const std::string warning = std::string(className) + " \"" + rbx.name()
+            + "\": Texture content is empty after Roblox import.";
+        addNote(ctx, warning);
+        markAssetRepair(*out, warning);
+    }
     if (!texture.empty()) props["Texture"] = texture;
     props["Face"] = faceFromRoblox(static_cast<int>(rbx.getNumber("Face", 5)));
     props["Color"] = colorYaml(rbx.getColor("Color3").value_or(RbxlxDocument::Color3{ 1, 1, 1 }),
@@ -339,63 +369,55 @@ std::unique_ptr<OutNode> mapHumanoid(const RbxNode& rbx, Context&) {
 
 std::unique_ptr<OutNode> mapIntValue(const RbxNode& rbx, Context&) {
     auto out = makeNode("IntValue", rbx);
+    out->isValueBase = true;
     out->properties["Value"] = static_cast<long long>(rbx.getNumber("Value", 0.0));
     return out;
 }
 
 std::unique_ptr<OutNode> mapNumberValue(const RbxNode& rbx, Context&) {
     auto out = makeNode("NumberValue", rbx);
+    out->isValueBase = true;
     out->properties["Value"] = rbx.getNumber("Value", 0.0);
     return out;
 }
 
 std::unique_ptr<OutNode> mapBoolValue(const RbxNode& rbx, Context&) {
     auto out = makeNode("BoolValue", rbx);
+    out->isValueBase = true;
     out->properties["Value"] = rbx.getBool("Value", false);
     return out;
 }
 
 std::unique_ptr<OutNode> mapVector3Value(const RbxNode& rbx, Context&) {
     auto out = makeNode("Vector3Value", rbx);
+    out->isValueBase = true;
     out->properties["Value"] = toYaml(rbx.getVector3("Value").value_or(Vector3(0, 0, 0)));
     return out;
 }
 
 std::unique_ptr<OutNode> mapObjectValue(const RbxNode& rbx, Context&) {
     auto out = makeNode("ObjectValue", rbx);
+    out->isValueBase = true;
     const std::string referent = rbx.getRef("Value");
     if (!referent.empty()) out->refs.push_back(PendingRef{ "Value", referent });
     return out;
 }
 
-std::string sanitizeFileName(const std::string& name) {
-    std::string result;
-    for (char c : name) {
-        const bool safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
-        result += safe ? c : '_';
-    }
-    return result.empty() ? std::string("Script") : result;
-}
-
-// Source を .luau に書き出して ContentPath に入れる（Recubin のシーンは Source を直接持たない）。
+// Source を RobloxScriptTranspiler で変換し、埋め込みスクリプトとして保持する。
 std::unique_ptr<OutNode> mapScriptAs(const RbxNode& rbx, Context& ctx, const char* className) {
     auto out = makeNode(className, rbx);
     if (std::string_view(className) != "ModuleScript") {
         out->properties["Enabled"] = !rbx.getBool("Disabled", false);
     }
 
-    const fs::path file = ctx.scriptDir /
-        (sanitizeFileName(out->name) + "_" + std::to_string(++ctx.scriptIndex) + ".luau");
-    std::error_code ec;
-    fs::create_directories(ctx.scriptDir, ec);
-    std::string error;
-    if (ec || !AtomicFile::writeReplacing(file, rbx.getString("Source"), error)) {
-        RCBN_ERROR("[RbxlxConverter] Failed to write script " << file.string() << ": "
-                   << (ec ? ec.message() : error));
-        addNote(ctx, std::string(className) + ": failed to write source file");
-        return out;
+    const RobloxScriptTranspiler::Result transpiled =
+        RobloxScriptTranspiler::transpile(rbx.getString("Source"));
+    for (const std::string& warning : transpiled.warnings) {
+        addNote(ctx, std::string(className) + ": " + warning);
+        markAssetRepair(*out, std::string(className) + " \"" + rbx.name() + "\": " + warning);
     }
-    out->properties["ContentPath"] = fs::absolute(file, ec).string();
+    out->embedded = true;
+    out->embeddedSource = transpiled.source;
     return out;
 }
 
@@ -469,7 +491,11 @@ std::unique_ptr<OutNode> convertNode(const RbxNode& rbx, Context& ctx);
 void convertChildren(const RbxNode& rbx, OutNode& out, Context& ctx) {
     for (const auto& child : rbx.children) {
         auto converted = convertNode(*child, ctx);
-        if (!converted) continue;
+        if (!converted) {
+            markAssetRepair(out, "Skipped Roblox child " + child->className + " \""
+                            + child->name() + "\"; no Recubin Instance was created.");
+            continue;
+        }
         converted->parent = &out;
         out.children.push_back(std::move(converted));
     }
@@ -485,6 +511,7 @@ std::unique_ptr<OutNode> convertUnmapped(const RbxNode& rbx, Context& ctx) {
         else ++ctx.skippedCount;
         return nullptr;
     }
+    markAssetRepair(*folder, rbx.className + " converted to Folder; original class is unsupported.");
     if (rbx.parent) addNote(ctx, rbx.className + " converted to Folder");
     ctx.byReferent[rbx.referent] = folder.get();
     return folder;
@@ -511,6 +538,12 @@ void appendLighting(OutNode& workspace, Context& ctx) {
     lighting->className = "Lighting";
     lighting->name = "Lighting";
     lighting->parent = &workspace;
+    if (ctx.lighting && !ctx.lighting->children.empty()) {
+        for (const auto& child : ctx.lighting->children) {
+            markAssetRepair(*lighting, "Skipped Roblox child " + child->className + " \""
+                            + child->name() + "\" from Lighting; no Recubin Instance was created.");
+        }
+    }
     workspace.children.insert(workspace.children.begin(), std::move(lighting));
 
     if (!ctx.lighting) return;
@@ -565,27 +598,43 @@ std::unique_ptr<OutNode> buildScene(const RbxlxDocument::Document& document, Con
     }
 
     bool hasWorkspace = false;
+    std::vector<std::string> unrepresentedTopLevelInstances;
+    OutNode* workspaceOutput = nullptr;
     for (const auto& service : document.roots) {
         if (service->className == "Workspace") {
             if (hasWorkspace) {
                 addNote(ctx, "Extra Workspace ignored");
                 skipSubtree(*service, ctx);
+                if (workspaceOutput)
+                    markAssetRepair(*workspaceOutput, "Skipped extra Workspace; only the first Workspace was imported.");
                 continue;
             }
             auto workspace = convertWorkspace(*service, ctx);
+            workspaceOutput = workspace.get();
             appendLighting(*workspace, ctx);
             attachChild(*root, std::move(workspace));
             hasWorkspace = true;
         } else if (service->className != "Lighting") {
-            if (auto converted = convertNode(*service, ctx)) attachChild(*root, std::move(converted));
+            if (auto converted = convertNode(*service, ctx)) {
+                attachChild(*root, std::move(converted));
+            } else {
+                unrepresentedTopLevelInstances.push_back(
+                    "Skipped top-level Roblox " + service->className + " \""
+                    + service->name() + "\"; no Recubin Instance was created.");
+            }
         }
     }
     if (!hasWorkspace) {
         auto workspace = std::make_unique<OutNode>();
         workspace->className = "Workspace";
         workspace->name = "Workspace";
+        workspaceOutput = workspace.get();
         appendLighting(*workspace, ctx);
         attachChild(*root, std::move(workspace));
+    }
+    if (workspaceOutput) {
+        for (const std::string& warning : unrepresentedTopLevelInstances)
+            markAssetRepair(*workspaceOutput, warning);
     }
     return root;
 }
@@ -600,10 +649,127 @@ std::string sanitizeInstanceName(const std::string& name, const std::string& fal
     return result.empty() ? fallback : result;
 }
 
+std::string canonicalNodeKey(const OutNode& node) {
+    YAML::Emitter out;
+    out << YAML::BeginMap;
+    out << YAML::Key << "ClassName" << YAML::Value << node.className;
+    out << YAML::Key << "Name" << YAML::Value << node.name;
+    out << YAML::Key << "SourceReferent" << YAML::Value << node.sourceReferent;
+    out << YAML::Key << "Spatial" << YAML::Value << node.spatial;
+    if (node.spatial)
+        out << YAML::Key << "World" << YAML::Value << toYaml(node.world);
+    out << YAML::Key << "IsCube" << YAML::Value << node.isCube;
+    out << YAML::Key << "IsValueBase" << YAML::Value << node.isValueBase;
+    out << YAML::Key << "AssetRepairRequired" << YAML::Value << node.assetRepairRequired;
+    if (!node.assetRepairWarnings.empty()) {
+        out << YAML::Key << "AssetRepairWarnings" << YAML::Value << YAML::BeginSeq;
+        for (const auto& warning : node.assetRepairWarnings) out << warning;
+        out << YAML::EndSeq;
+    }
+    out << YAML::Key << "RequireRefs" << YAML::Value << node.requireRefs;
+
+    std::vector<std::string> propertyKeys;
+    propertyKeys.reserve(node.properties.size());
+    for (const auto& entry : node.properties)
+        propertyKeys.push_back(entry.first.as<std::string>());
+    std::sort(propertyKeys.begin(), propertyKeys.end());
+    out << YAML::Key << "Properties" << YAML::Value << YAML::BeginMap;
+    for (const std::string& key : propertyKeys)
+        out << YAML::Key << key << YAML::Value << node.properties[key];
+    out << YAML::EndMap;
+
+    std::vector<std::pair<std::string, std::string>> refs;
+    refs.reserve(node.refs.size());
+    for (const PendingRef& ref : node.refs)
+        refs.emplace_back(ref.key, ref.referent);
+    std::sort(refs.begin(), refs.end());
+    out << YAML::Key << "References" << YAML::Value << YAML::BeginSeq;
+    for (const auto& [key, referent] : refs)
+        out << YAML::BeginMap
+            << YAML::Key << "Key" << YAML::Value << key
+            << YAML::Key << "Referent" << YAML::Value << referent
+            << YAML::EndMap;
+    out << YAML::EndSeq;
+
+    std::vector<std::string> childKeys;
+    childKeys.reserve(node.children.size());
+    for (const auto& child : node.children) {
+        if (child && !child->removed)
+            childKeys.push_back(canonicalNodeKey(*child));
+    }
+    std::sort(childKeys.begin(), childKeys.end());
+    out << YAML::Key << "Children" << YAML::Value << YAML::BeginSeq;
+    for (const std::string& childKey : childKeys)
+        out << childKey;
+    out << YAML::EndSeq;
+    out << YAML::EndMap;
+    return out.c_str();
+}
+
+InstanceOrdering::Key orderingKey(const OutNode& node) {
+    return InstanceOrdering::makeKey(
+        node.className, node.name, false, node.isValueBase, node.isCube);
+}
+
+std::vector<std::size_t> orderedChildIndices(const OutNode& node, bool includeRemoved) {
+    struct Entry {
+        std::size_t index;
+        InstanceOrdering::Key key;
+    };
+
+    std::vector<Entry> entries;
+    entries.reserve(node.children.size());
+    for (std::size_t i = 0; i < node.children.size(); ++i) {
+        const auto& child = node.children[i];
+        if (!child || (!includeRemoved && child->removed)) continue;
+        entries.push_back({i, orderingKey(*child)});
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry& lhs, const Entry& rhs) {
+        return InstanceOrdering::less(lhs.key, rhs.key);
+    });
+
+    std::size_t groupStart = 0;
+    while (groupStart < entries.size()) {
+        std::size_t groupEnd = groupStart + 1;
+        while (groupEnd < entries.size() &&
+               !InstanceOrdering::less(entries[groupStart].key, entries[groupEnd].key) &&
+               !InstanceOrdering::less(entries[groupEnd].key, entries[groupStart].key)) {
+            ++groupEnd;
+        }
+
+        if (groupEnd - groupStart > 1) {
+            struct TieBreakEntry {
+                Entry entry;
+                std::string contentKey;
+            };
+            std::vector<TieBreakEntry> tiedEntries;
+            tiedEntries.reserve(groupEnd - groupStart);
+            for (std::size_t i = groupStart; i < groupEnd; ++i) {
+                const OutNode& child = *node.children[entries[i].index];
+                tiedEntries.push_back({entries[i], canonicalNodeKey(child)});
+            }
+            std::sort(tiedEntries.begin(), tiedEntries.end(),
+                [](const TieBreakEntry& lhs, const TieBreakEntry& rhs) {
+                    return lhs.contentKey < rhs.contentKey;
+                });
+            for (std::size_t i = 0; i < tiedEntries.size(); ++i)
+                entries[groupStart + i] = tiedEntries[i].entry;
+        }
+        groupStart = groupEnd;
+    }
+
+    std::vector<std::size_t> result;
+    result.reserve(entries.size());
+    for (const Entry& entry : entries)
+        result.push_back(entry.index);
+    return result;
+}
+
 // Recubin は兄弟の名前が重なると自動でリネームし、パス参照が壊れるので先に一意にする。
 void uniquifyNames(OutNode& node) {
     std::set<std::string> used;
-    for (auto& child : node.children) {
+    for (std::size_t index : orderedChildIndices(node, true)) {
+        auto& child = node.children[index];
         const std::string base = sanitizeInstanceName(child->name, child->className);
         std::string candidate = base;
         for (int index = 2; used.count(candidate); ++index) {
@@ -649,6 +815,8 @@ void resolveReferences(OutNode& node, Context& ctx) {
         } else if (node.requireRefs) {
             node.removed = true;
             addNote(ctx, node.className + " removed: connected part not converted");
+            if (node.parent)
+                markAssetRepair(*node.parent, node.className + " removed: connected part not converted.");
         }
     }
     for (auto& child : node.children) resolveReferences(*child, ctx);
@@ -663,6 +831,13 @@ void emitNode(YAML::Emitter& out, const OutNode& node, int& count) {
     out << YAML::BeginMap;
     out << YAML::Key << "ClassName" << YAML::Value << node.className;
     out << YAML::Key << "Name" << YAML::Value << node.name;
+    if (node.assetRepairRequired)
+        out << YAML::Key << "AssetRepairRequired" << YAML::Value << true;
+    if (!node.assetRepairWarnings.empty()) {
+        out << YAML::Key << "AssetRepairWarnings" << YAML::Value << YAML::BeginSeq;
+        for (const auto& warning : node.assetRepairWarnings) out << warning;
+        out << YAML::EndSeq;
+    }
     if (node.spatial || node.properties.size() > 0) {
         out << YAML::Key << "Properties" << YAML::Value << YAML::BeginMap;
         if (node.spatial) {
@@ -674,13 +849,15 @@ void emitNode(YAML::Emitter& out, const OutNode& node, int& count) {
         }
         out << YAML::EndMap;
     }
-    const bool hasChildren = std::any_of(node.children.begin(), node.children.end(),
-        [](const auto& child) { return !child->removed; });
-    if (hasChildren) {
+    if (node.embedded) {
+        out << YAML::Key << "Embedded" << YAML::Value << true;
+        out << YAML::Key << "EmbeddedSource" << YAML::Value << node.embeddedSource;
+    }
+    const std::vector<std::size_t> children = orderedChildIndices(node, false);
+    if (!children.empty()) {
         out << YAML::Key << "Children" << YAML::Value << YAML::BeginSeq;
-        for (const auto& child : node.children) {
-            if (!child->removed) emitNode(out, *child, count);
-        }
+        for (std::size_t index : children)
+            emitNode(out, *node.children[index], count);
         out << YAML::EndSeq;
     }
     out << YAML::EndMap;
@@ -698,9 +875,8 @@ std::string emitScene(const OutNode& root, int& count) {
         << YAML::Key << "DefaultCameraMode" << YAML::Value << "Character"
         << YAML::EndMap;
     out << YAML::Key << "Children" << YAML::Value << YAML::BeginSeq;
-    for (const auto& child : root.children) {
-        if (!child->removed) emitNode(out, *child, count);
-    }
+    for (std::size_t index : orderedChildIndices(root, false))
+        emitNode(out, *root.children[index], count);
     out << YAML::EndSeq;
     out << YAML::EndMap;
     out << YAML::EndMap;
@@ -731,7 +907,6 @@ Result convertFile(const fs::path& input, const fs::path& output) {
     }
 
     Context ctx;
-    ctx.scriptDir = output.parent_path() / (output.stem().string() + "_scripts");
 
     auto root = buildScene(*document, ctx);
     uniquifyNames(*root);

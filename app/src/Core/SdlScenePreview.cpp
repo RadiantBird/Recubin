@@ -18,6 +18,7 @@
 #include <Core/TerrainStreamer.hpp>
 #include <Instances/BaseCube.hpp>
 #include <Instances/Canvas.hpp>
+#include <Instances/Camera.hpp>
 #include <Instances/Cube.hpp>
 #include <Instances/Decal.hpp>
 #include <Instances/Cylinder.hpp>
@@ -580,6 +581,7 @@ bool finishReadback(SDL_GPUDevice* device, SDL_GPUTransferBuffer* transfer,
 }
 
 struct SdlLiveScene::State {
+    std::string signalError;
     SdlBasicRenderer renderer;
     SdlPostEffects postEffects;
     SDL_GPUTexture* result = nullptr;
@@ -750,7 +752,10 @@ struct SdlLiveScene::State {
                 {decal.UVCenter.x, decal.UVCenter.y, decal.UVRadius, uv ? -1.0f : static_cast<float>(face)},
                 {decal.Color.r, decal.Color.g, decal.Color.b, decal.Color.a}
             };
-            paths.push_back(AssetPath::normalize(decal.texturePath));
+            paths.push_back(AssetPath::toStored(
+                AssetPath::resolveAgainst(decal.texturePath,
+                                          AssetPath::sceneAssetBaseDirectory())
+                    .lexically_normal()));
         }
         auto& atlas = decalAtlases[paths];
         if (!atlas.used && !refreshDecalAtlas(paths, atlas, error)) return false;
@@ -769,7 +774,7 @@ struct SdlLiveScene::State {
             image.permitted = AssetGuard::allow(image.path);
             if (!image.permitted) continue;
             std::error_code ec;
-            const auto file = AssetPath::fromStored(image.path);
+        const auto file = AssetPath::fromStored(image.path);
             const auto timestamp = std::filesystem::last_write_time(file, ec);
             if (!ec) image.size = std::filesystem::file_size(file, ec);
             if (!ec) image.timestamp = timestamp;
@@ -848,8 +853,13 @@ struct SdlLiveScene::State {
 
     std::uint32_t resolveSceneImage(const std::string& path) {
         if (path.empty()) return 0;
-        auto& image = sceneImages[path];
-        if (usedSceneImages.insert(path).second) refreshSceneImage(path, image);
+        const std::string resolvedPath = AssetPath::toStored(
+            AssetPath::resolveAgainst(path,
+                                      AssetPath::sceneAssetBaseDirectory())
+                .lexically_normal());
+        auto& image = sceneImages[resolvedPath];
+        if (usedSceneImages.insert(resolvedPath).second)
+            refreshSceneImage(resolvedPath, image);
         return image.handle;
     }
 
@@ -1024,6 +1034,33 @@ bool SdlLiveScene::initialize(SDL_GPUDevice& device, std::string& error) {
         m_state->primitiveMeshes[i + 1] = handle;
     }
     m_state->initialized = true;
+    return true;
+}
+
+Workspace* SdlLiveScene::resolveCameraWorkspace(User& user) {
+    const auto camera = user.getActiveCamera();
+    Workspace* workspace = camera ? camera->getReferencedWorkspace() : nullptr;
+    if (workspace) {
+        m_state->signalError.clear();
+        return workspace;
+    }
+    user.m_gameVpW = 0;
+    user.m_gameVpH = 0;
+    const std::string reason = camera
+        ? camera->getFullPath() + " invalid Workspace: " + camera->WorkspacePath
+        : "active camera is unset";
+    if (m_state->signalError != reason) {
+        RCBN_WARN("No Signal: " << reason);
+        m_state->signalError = reason;
+    }
+    return nullptr;
+}
+
+bool SdlLiveScene::prepareNoSignal(unsigned width, unsigned height, std::string& error) {
+    m_state->frameSucceeded = false;
+    m_state->result = nullptr;
+    if (!m_state->renderer.ensureTargets(width, height, error)) return false;
+    m_state->result = m_state->renderer.colorTarget();
     return true;
 }
 
@@ -1584,6 +1621,56 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
             segments.insert(segments.end(), {tip.x, tip.y, tip.z, arrowLeft.x, arrowLeft.y, arrowLeft.z,
                                              tip.x, tip.y, tip.z, arrowRight.x, arrowRight.y, arrowRight.z});
         }
+        // Camera diagnostics use the camera's own world frame. Collect cameras
+        // from the scene root so parent transforms do not select or move them.
+        Instance* sceneRoot = &workspace;
+        while (auto parent = sceneRoot->Parent.lock()) sceneRoot = parent.get();
+        std::vector<Camera*> cameras;
+        std::vector<float> cameraSegments;
+        auto collectCameras = [&](auto&& self, Instance* node) -> void {
+            if (!node) return;
+            if (node->IsA("Camera")) cameras.push_back(static_cast<Camera*>(node));
+            for (const auto& [name, child] : node->children) {
+                (void)name;
+                self(self, child.get());
+            }
+        };
+        collectCameras(collectCameras, sceneRoot);
+        const float aspect = height > 0 ? static_cast<float>(width) / height : 1.0f;
+        const float tanHalfFov = std::tan(fovYDegrees * std::numbers::pi_v<float> / 360.0f);
+        constexpr float nearDistance = 0.25f;
+        constexpr float farDistance = 4.0f;
+        constexpr int cameraEdges[][2] = {
+            {0, 1}, {1, 3}, {3, 2}, {2, 0}, {4, 5}, {5, 7},
+            {7, 6}, {6, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        for (Camera* camera : cameras) {
+            if (!camera || camera->getReferencedWorkspace() != &workspace) continue;
+            const CFrame frame = camera->getWorldCFrame();
+            const Vector3 forward = frame.Rotation.getForward();
+            const Vector3 right = frame.Rotation.getRight();
+            const Vector3 up = frame.Rotation.getUp();
+            Vector3 corners[8];
+            for (int index = 0; index < 8; ++index) {
+                const float distance = index < 4 ? nearDistance : farDistance;
+                const float halfHeight = distance * tanHalfFov;
+                const float halfWidth = halfHeight * aspect;
+                const float x = (index & 1) ? halfWidth : -halfWidth;
+                const float y = (index & 2) ? halfHeight : -halfHeight;
+                corners[index] = frame.Position + forward * distance + right * x + up * y;
+            }
+            for (const auto& edge : cameraEdges) {
+                const Vector3& start = corners[edge[0]];
+                const Vector3& end = corners[edge[1]];
+                cameraSegments.insert(cameraSegments.end(), {start.x, start.y, start.z,
+                                                             end.x, end.y, end.z});
+            }
+            const Vector3 tip = frame.Position + forward * (farDistance * 0.35f);
+            const Vector3 upTip = frame.Position + up * 0.5f;
+            cameraSegments.insert(cameraSegments.end(), {frame.Position.x, frame.Position.y, frame.Position.z,
+                                                        tip.x, tip.y, tip.z,
+                                                        frame.Position.x, frame.Position.y, frame.Position.z,
+                                                        upTip.x, upTip.y, upTip.z});
+        }
         std::vector<float> ribbonVertices;
         buildSegmentRibbons(segments, cameraPosition, fovYDegrees, static_cast<int>(height), 2.0f,
                             ribbonVertices);
@@ -1613,6 +1700,24 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
         if (!m_state->renderer.drawHighlightRibbons(commandBuffer, *m_state->renderer.colorTarget(),
                                                      ribbonDraw, ribbonView, ribbonProjection, error)) {
             return false;
+        }
+        if (!cameraSegments.empty()) {
+            std::vector<float> cameraRibbonVertices;
+            buildSegmentRibbons(cameraSegments, cameraPosition, fovYDegrees,
+                                static_cast<int>(height), 2.0f, cameraRibbonVertices);
+            std::vector<SdlParticleVertex> cameraRibbonDraw;
+            cameraRibbonDraw.reserve(cameraRibbonVertices.size() / 3);
+            for (std::size_t index = 0; index + 2 < cameraRibbonVertices.size(); index += 3) {
+                cameraRibbonDraw.push_back({{cameraRibbonVertices[index], cameraRibbonVertices[index + 1],
+                                             cameraRibbonVertices[index + 2]},
+                                            {0.1f, 0.9f, 1.0f, 0.95f}});
+            }
+            if (!m_state->renderer.drawHighlightRibbons(commandBuffer,
+                                                        *m_state->renderer.colorTarget(),
+                                                        cameraRibbonDraw, ribbonView,
+                                                        ribbonProjection, error)) {
+                return false;
+            }
         }
     }
     std::vector<SdlHighlightDraw> highlightDraws;

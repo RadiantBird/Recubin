@@ -4,6 +4,10 @@
 #include <cstdio>
 #include <cwchar>
 
+#ifdef _MSC_VER
+#pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+#endif
+
 int main(int argc, char* argv[]) {
     if (argc < 2) return 0;
 
@@ -18,6 +22,8 @@ int main(int argc, char* argv[]) {
     GetExitCodeProcess(h, &exitCode);
 
     if (exitCode != 0) {
+        std::fprintf(stderr, "Watcher: Studio PID %lu exited abnormally (0x%08lX)\n", pid, exitCode);
+        std::fflush(stderr);
         wchar_t msg[512];
 
         std::swprintf(

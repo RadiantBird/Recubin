@@ -44,6 +44,9 @@
 #include <Instances/FontFile.hpp>
 #include <Instances/TextFile.hpp>
 #include <Instances/Program.hpp>
+#include <Instances/Process.hpp>
+#include <Core/ProcessInstanceBridge.hpp>
+#include <Core/ProcessBuilder.hpp>
 #include <Instances/TextLabel.hpp>
 #include <Instances/TextButton.hpp>
 #include <Instances/ProximityPrompt.hpp>
@@ -76,12 +79,14 @@
 #include <Core/SelfCheck.hpp>
 #include <Core/AssetContainer.hpp>
 #include <Core/AssetDependencies.hpp>
+#include <Core/SceneAssetCopy.hpp>
 #include <Core/AssetExporter.hpp>
 #include <Core/AssetImporter.hpp>
 #include <Util/Sha256.hpp>
 #include <Core/SceneLoader.hpp>
 #include <Core/RbxlxConverter.hpp>
 #include <Core/RbxlxDocument.hpp>
+#include <Core/RobloxScriptTranspiler.hpp>
 #include <Core/AnimationClip.hpp>
 #include <Core/SceneRuntime.hpp>
 #include <Core/AudioService.hpp>
@@ -101,6 +106,7 @@
 #include <Editor/CommandHistory.hpp>
 #include <Editor/GuiAutomationCommand.hpp>
 #include <Editor/AutosaveManager.hpp>
+#include <Editor/EmbeddedScriptWorkspace.hpp>
 #include <Editor/AssetDialogs.hpp>
 #include <Editor/SceneHierarchyGrouping.hpp>
 #include <Editor/SceneHierarchySelection.hpp>
@@ -137,9 +143,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <thread>
 #include <iostream>
@@ -150,6 +158,7 @@
 
 static int runAnimationClipRegression();
 static int runSurfaceMarkRegression();
+static int runProcessRegression();
 
 #ifdef near
 #undef near
@@ -945,6 +954,250 @@ int runScriptExtensionRegression() {
     }
 
     std::filesystem::remove_all(dir, ec);
+    return failures == 0 ? 0 : 1;
+}
+
+int runEmbeddedScriptRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const std::string& message) {
+        std::cout << "[EmbeddedScript] " << (condition ? "PASS: " : "FAIL: ")
+                  << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    const auto testRoot = std::filesystem::temp_directory_path() /
+        ("recubin_embedded_script_regression_" + std::to_string(std::rand()));
+    const auto storageRoot = testRoot / "storage";
+    std::error_code ec;
+    std::filesystem::create_directories(testRoot, ec);
+    auto system = std::make_shared<System>();
+    auto workspace = std::make_shared<Workspace>();
+    system->addChild(workspace);
+
+    const std::array<std::shared_ptr<Script>, 3> scripts = {{
+        std::make_shared<Script>(), std::make_shared<LocalScript>(),
+        std::make_shared<ModuleScript>()}};
+    const std::array<std::string, 3> sources = {{
+        "print('Script inline')\n", "print('LocalScript inline')\n",
+        "local M = {}\nreturn M\n"}};
+    for (std::size_t index = 0; index < scripts.size(); ++index) {
+        scripts[index]->Name = "Embedded" + std::to_string(index);
+        scripts[index]->IsEmbedded = true;
+        scripts[index]->ScriptExt = index == 2 ? ScriptExtension::Luar : ScriptExtension::Luau;
+        scripts[index]->Source = sources[index];
+        workspace->addChild(scripts[index]);
+    }
+
+    EmbeddedScriptWorkspace embedded(storageRoot);
+    std::vector<std::filesystem::path> workingFiles;
+    for (const auto& script : scripts) {
+        std::string error;
+        const bool created = embedded.ensureWorkingFile(script, error);
+        expect(created, "creates a generated working file: " + error);
+        if (created) workingFiles.emplace_back(script->Path);
+    }
+    expect(workingFiles.size() == scripts.size() &&
+               std::filesystem::exists(storageRoot / "temp" / "embedded-scripts"),
+           "working files are located under storageRoot/temp/embedded-scripts");
+    if (workingFiles.size() == scripts.size()) {
+        expect(workingFiles[0].filename().string().rfind("__Recubin_", 0) == 0 &&
+                   workingFiles[0].extension() == ".luau" &&
+                   workingFiles[2].extension() == ".luar",
+               "generated files use the reserved prefix and source-language extension");
+        const std::string firstFileContents = FileLoader::readText(scripts[0]->Path);
+        auto duplicate = std::make_shared<Script>();
+        duplicate->IsEmbedded = true;
+        duplicate->Source = "duplicate must not overwrite";
+        duplicate->Path = scripts[0]->Path;
+        std::string error;
+        expect(embedded.ensureWorkingFile(duplicate, error) &&
+                   duplicate->Path != scripts[0]->Path &&
+                   FileLoader::readText(scripts[0]->Path) == firstFileContents,
+               "stale Path values do not overwrite an existing working file");
+        if (!error.empty()) expect(false, error);
+    }
+
+    const auto scenePath = testRoot / "embedded.rcbn";
+    expect(SceneLoader::saveSceneResult(system.get(), scenePath.string()),
+           "saves embedded source to a Scene");
+    const std::string sceneYaml = FileLoader::readText(scenePath.string());
+    expect(sceneYaml.find("EmbeddedSource:") != std::string::npos &&
+               sceneYaml.find("__Recubin_") == std::string::npos,
+           "Scene stores inline source and never stores a working-file path");
+    auto loaded = SceneLoader::loadSceneResult(scenePath.string());
+    expect(loaded && loaded.root != nullptr, "loads embedded Scene data");
+    if (loaded.root) {
+        for (std::size_t index = 0; index < scripts.size(); ++index) {
+            std::shared_ptr<Script> found;
+            auto visit = [&](auto&& self, Instance* current) -> void {
+                if (!current) return;
+                if (current->Name == scripts[index]->Name && current->IsA("Script"))
+                    found = std::static_pointer_cast<Script>(current->shared_from_this());
+                for (const auto& [name, child] : current->children) {
+                    (void)name;
+                    if (child) self(self, child.get());
+                }
+            };
+            visit(visit, loaded.root.get());
+            expect(found && found->IsEmbedded && found->Source == sources[index] &&
+                       found->Path.empty(),
+                   scripts[index]->getClassName() +
+                       " round-trips embedded source without a Path");
+        }
+    }
+
+    if (!workingFiles.empty()) {
+        {
+            std::ofstream externalEdit(workingFiles[0], std::ios::binary | std::ios::trunc);
+            externalEdit << "print('external edit')\n";
+        }
+        bool externalChangesDetected = false;
+        std::string detectionError;
+        expect(embedded.hasExternalChanges(system.get(), externalChangesDetected,
+                                           detectionError) &&
+                   externalChangesDetected,
+               "detects external file changes so Autosave can mark the Scene dirty");
+        bool changed = false;
+        std::string error;
+        const bool synchronized = embedded.synchronize(
+            system.get(), {}, changed, error);
+        expect(synchronized && changed &&
+                   scripts[0]->Source == "print('external edit')\n",
+               "imports external edits before Scene serialization");
+        detectionError.clear();
+        expect(embedded.hasExternalChanges(system.get(), externalChangesDetected,
+                                           detectionError) &&
+                   !externalChangesDetected,
+               "clears external-change detection after synchronization");
+
+        const std::string editorSource = "print('editor-side update')\n";
+        error.clear();
+        expect(embedded.saveEditorBuffer(scripts[1], editorSource, error) &&
+                   scripts[1]->Source == editorSource &&
+                   FileLoader::readText(workingFiles[1].string()) == editorSource,
+               "Code Editor saves update both Source and the working file");
+
+        const std::string externalVersion = "print('external side')\n";
+        const std::string internalVersion = "print('internal side')\n";
+        {
+            std::ofstream externalEdit(workingFiles[2], std::ios::binary | std::ios::trunc);
+            externalEdit << externalVersion;
+        }
+        scripts[2]->Source = internalVersion;
+        error.clear();
+        expect(!embedded.saveEditorBuffer(scripts[2], internalVersion, error) &&
+                   error.find("conflict") != std::string::npos &&
+                   FileLoader::readText(workingFiles[2].string()) == externalVersion,
+               "Code Editor save reports a conflict without overwriting the external file");
+        error.clear();
+        expect(!embedded.synchronize(system.get(), {}, changed, error) &&
+                   error.find("conflict") != std::string::npos &&
+                   scripts[2]->Source == internalVersion &&
+                   FileLoader::readText(workingFiles[2].string()) == externalVersion,
+               "reports conflicting internal and external edits without discarding either");
+        scripts[2]->Source = externalVersion;
+        error.clear();
+        expect(embedded.synchronize(system.get(), {}, changed, error) &&
+                   scripts[2]->Source == externalVersion,
+               "allows an explicit conflict resolution to the external version");
+
+        AutosaveManager::Config config;
+        config.recoveryDebounce = std::chrono::milliseconds(0);
+        config.snapshotInterval = std::chrono::hours(1);
+        config.retryBackoff = std::chrono::seconds(0);
+        AutosaveManager autosave(storageRoot / "autosave", config);
+        const bool autosaveStarted = autosave.beginSession(system.get(), scenePath.string());
+        autosave.markSceneChanged();
+        const auto recoveryPath = autosave.autosaveDirectory() / "recovery.rcbn";
+        const bool staleAutosaveBlocked = !autosave.update([] { return false; }) &&
+            !std::filesystem::exists(recoveryPath);
+        bool synchronizationCalled = false;
+        const bool autosaveWritten = autosave.update([&] {
+            std::string syncError;
+            synchronizationCalled = embedded.synchronize(
+                system.get(), {}, changed, syncError);
+            return synchronizationCalled;
+        });
+        expect(autosaveStarted, "Autosave session starts for embedded source");
+        expect(staleAutosaveBlocked,
+               "Autosave does not write recovery when pre-save synchronization fails");
+        expect(synchronizationCalled && autosaveWritten,
+               "Autosave invokes synchronization before writing recovery");
+        expect(FileLoader::readText(recoveryPath.string()).find("print('external side')") !=
+                   std::string::npos,
+               "Autosave recovery contains the synchronized external source");
+        autosave.endSessionNormally();
+
+        std::filesystem::remove(workingFiles[0], ec);
+        error.clear();
+        expect(!embedded.synchronize(system.get(), {}, changed, error) &&
+                   !error.empty() && !std::filesystem::exists(workingFiles[0]),
+               "a missing work file is reported and is not silently recreated");
+        {
+            std::ofstream restore(workingFiles[0], std::ios::binary | std::ios::trunc);
+            restore << scripts[0]->Source;
+        }
+
+        error.clear();
+        expect(embedded.cleanupAfterNormalExit(error) &&
+                   std::filesystem::exists(workingFiles[0]),
+               "does not delete work files before a successful Scene save");
+        expect(SceneLoader::saveSceneResult(system.get(), scenePath.string()),
+               "saves synchronized external and internal edits to the Scene");
+        embedded.markSceneSaved(system.get());
+        expect(embedded.cleanupAfterNormalExit(error) &&
+                   std::none_of(workingFiles.begin(), workingFiles.end(),
+                                [](const auto& path) { return std::filesystem::exists(path); }),
+               "deletes only current-session work files after a successful Scene save");
+    }
+
+    EmbeddedScriptWorkspace removedScriptWorkspace(storageRoot / "removed-script");
+    auto removedScript = std::make_shared<Script>();
+    removedScript->IsEmbedded = true;
+    removedScript->Source = "print('not in saved Scene')\n";
+    std::string removedScriptError;
+    const bool removedScriptFileCreated =
+        removedScriptWorkspace.ensureWorkingFile(removedScript, removedScriptError);
+    const auto removedScriptPath = std::filesystem::path(removedScript->Path);
+    removedScriptWorkspace.markSceneSaved(system.get());
+    expect(removedScriptFileCreated &&
+               removedScriptWorkspace.cleanupAfterNormalExit(removedScriptError) &&
+               std::filesystem::exists(removedScriptPath),
+           "retains work files for scripts omitted from the saved Scene");
+
+    EmbeddedScriptWorkspace reboundWorkspace(storageRoot / "rebound");
+    auto prePlaySystem = std::make_shared<System>();
+    auto prePlayWorkspace = std::make_shared<Workspace>();
+    auto prePlayScript = std::make_shared<Script>();
+    prePlayScript->Name = "RestoredEmbedded";
+    prePlayScript->IsEmbedded = true;
+    prePlayScript->Source = "print('before play')\n";
+    prePlayWorkspace->addChild(prePlayScript);
+    prePlaySystem->addChild(prePlayWorkspace);
+    std::string reboundError;
+    const bool prePlayFileCreated =
+        reboundWorkspace.ensureWorkingFile(prePlayScript, reboundError);
+
+    auto restoredSystem = std::make_shared<System>();
+    auto restoredWorkspace = std::make_shared<Workspace>();
+    auto restoredScript = std::make_shared<Script>();
+    restoredScript->Name = prePlayScript->Name;
+    restoredScript->IsEmbedded = true;
+    restoredScript->Source = prePlayScript->Source;
+    restoredWorkspace->addChild(restoredScript);
+    restoredSystem->addChild(restoredWorkspace);
+    const std::string restoredPath = prePlayScript->Path;
+    reboundWorkspace.rebindAfterSceneReload(restoredSystem.get());
+    const std::string restoredSource = "print('after play')\n";
+    expect(prePlayFileCreated &&
+               reboundWorkspace.ensureWorkingFile(restoredScript, reboundError) &&
+               restoredScript->Path == restoredPath &&
+               reboundWorkspace.saveEditorBuffer(
+                   restoredScript, restoredSource, reboundError) &&
+               FileLoader::readText(restoredPath) == restoredSource,
+           "rebinds embedded Script work files after Scene restoration");
+
+    std::filesystem::remove_all(testRoot, ec);
     return failures == 0 ? 0 : 1;
 }
 
@@ -8186,9 +8439,7 @@ int runUserInputControlsRegression() {
     deadUser->character = deadCharacter;
     deadUser->humanoid = deadHumanoid;
     deadUser->setControlMode(User::ControlMode::Character);
-    deadUser->cpos = Vector3(10, 20, 30);
-    deadUser->cam.Orientation = Quaternion();
-    deadUser->updateVectors();
+    deadUser->setCameraCFrame(CFrame(Vector3(10, 20, 30), Quaternion()));
     const Vector3 deadCharacterCameraPosition = deadUser->cpos;
     const Quaternion deadCharacterCameraRotation = deadUser->cam.Orientation;
     deadInput->pressedKeys.insert(KeyCode::Left);
@@ -8367,11 +8618,17 @@ int runUserInputControlsRegression() {
     auto loadUser = std::make_shared<User>(std::make_unique<NullInputBackend>(), true);
     auto loadedControls = SceneRuntime::stageSceneLoad(
         savedControls ? yamlPath.string() : std::string{}, loadSystem, loadUser);
+    const std::string expectedCursorPath =
+#if RCBN_STORE_ABSOLUTE_ASSET_PATHS
+        AssetPath::toStored(std::filesystem::absolute("assets/cursor.png").lexically_normal());
+#else
+        "assets/cursor.png";
+#endif
     expect(savedControls && loadedControls && loadedControls.user && !loadedControls.user->isMovementInputEnabled() &&
                !loadedControls.user->isCameraInputEnabled() && !loadedControls.user->isHotkeyInputEnabled() &&
                !loadedControls.user->isToolInputEnabled() &&
                loadedControls.user->getCursorType() == User::CursorType::Type3 &&
-               loadedControls.user->getCursorImageSlot(2).contentPath == "assets/cursor.png" &&
+               loadedControls.user->getCursorImageSlot(2).contentPath == expectedCursorPath &&
                loadedControls.user->getCursorImageSlot(2).hotspotX == 11 &&
                loadedControls.user->getCursorImageSlot(2).hotspotY == 13 &&
                loadedControls.user->getCursorImageSlot(2).size == 48,
@@ -9323,7 +9580,11 @@ int runAutosaveRegression() {
     config.snapshotCount = 5;
     auto system = std::make_shared<System>();
     AutosaveManager manager(storageRoot, config);
-    expect(manager.beginSession(system.get(), rootPath / "Main.rcbn"),
+    SceneLoader::SceneDocumentMetadata autosaveMetadata;
+    autosaveMetadata.assetRoot = "assets";
+    fs::create_directories(rootPath / "assets", ec);
+    manager.setSceneMetadata(autosaveMetadata);
+    expect(manager.beginSession(system.get(), rootPath / "Main.rcbn", autosaveMetadata),
            "named session creates its autosave lock");
     const fs::path namedDir = storageRoot / ".autosave" / "Main.rcbn";
     expect(fs::exists(namedDir / "session.lock") && manager.logicalScenePath().filename() == "Main.rcbn",
@@ -9341,6 +9602,12 @@ int runAutosaveRegression() {
     expect(manager.update(now + std::chrono::seconds(2)), "debounce update writes recovery");
     expect(fs::exists(namedDir / "recovery.rcbn") && !manager.isRecoveryDirty(),
            "successful recovery clears only recovery dirty state");
+    const auto recoveryResult = SceneLoader::loadSceneResult((namedDir / "recovery.rcbn").string());
+    expect(recoveryResult &&
+               AssetPath::sceneAssetBaseDirectory((namedDir / "recovery.rcbn").string(),
+                                                   recoveryResult.metadata.assetRoot) ==
+                   (rootPath / "assets").lexically_normal(),
+           "autosave recovery preserves the logical scene asset base");
     fs::current_path(changedCwd, ec);
     AutosaveManager cwdObserver(storageRoot, config);
     expect(!ec && cwdObserver.findCrashRecoveryForScene((rootPath / "Main.rcbn").string()) != nullptr &&
@@ -9362,6 +9629,17 @@ int runAutosaveRegression() {
         if (SceneLoader::loadSceneResult(entry.path().string())) ++readableSnapshots;
     }
     expect(readableSnapshots == 5, "all rotated snapshots remain readable Scene YAML");
+    bool snapshotsKeepAssetBase = true;
+    for (const auto& entry : fs::directory_iterator(namedDir)) {
+        if (!entry.path().filename().string().starts_with("snapshot_") ||
+            entry.path().extension() != ".rcbn") continue;
+        const auto snapshotResult = SceneLoader::loadSceneResult(entry.path().string());
+        snapshotsKeepAssetBase = snapshotsKeepAssetBase && snapshotResult &&
+            AssetPath::sceneAssetBaseDirectory(entry.path().string(),
+                                               snapshotResult.metadata.assetRoot) ==
+                (rootPath / "assets").lexically_normal();
+    }
+    expect(snapshotsKeepAssetBase, "autosave snapshots preserve the logical scene asset base");
     manager.endSessionNormally();
     expect(!fs::exists(namedDir / "session.lock") && !fs::exists(namedDir / "recovery.rcbn"),
            "normal session end removes lock and recovery");
@@ -9510,6 +9788,70 @@ int runAutosaveRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+int runSceneAssetCopyRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[SceneAssetCopy] " << (condition ? "PASS: " : "FAIL: ")
+                  << message << '\n';
+        if (!condition) ++failures;
+    };
+    const auto root = std::filesystem::temp_directory_path() /
+        ("recubin_scene_asset_copy_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto oldBase = root / "old";
+    const auto newBase = root / "new";
+    std::error_code ec;
+    std::filesystem::create_directories(oldBase / "assets", ec);
+    std::filesystem::create_directories(root / "external", ec);
+    const auto source = oldBase / "assets" / "texture.bin";
+    const auto external = root / "external" / "mesh.bin";
+    {
+        std::ofstream(source, std::ios::binary) << "texture-data";
+        std::ofstream(external, std::ios::binary) << "mesh-data";
+    }
+    const YAML::Node scene = YAML::Load(
+        "Texture: assets/texture.bin\nMeshFile: ../external/mesh.bin\n");
+    auto copied = SceneAssetCopy::copyDependencies(scene, oldBase, newBase);
+    expect(copied.success, "copies in-base and external dependencies");
+    expect(copied.rewrites["assets/texture.bin"] == "assets/texture.bin",
+           "in-base reference keeps relative layout");
+    expect(copied.rewrites["../external/mesh.bin"].starts_with("external/"),
+           "external reference is moved under external");
+    std::filesystem::remove(source, ec);
+    std::filesystem::remove(external, ec);
+    expect(std::filesystem::is_regular_file(newBase / "assets/texture.bin") &&
+               std::filesystem::is_regular_file(newBase / copied.rewrites["../external/mesh.bin"]),
+           "copied references resolve after original files move");
+
+    const auto externalImage = root / "external" / "image.png";
+    const auto externalImageDestination = newBase / "external" / "image.png";
+    std::ofstream(externalImage, std::ios::binary) << "new-image";
+    std::filesystem::create_directories(externalImageDestination.parent_path(), ec);
+    std::ofstream(externalImageDestination, std::ios::binary) << "old-image";
+    const YAML::Node externalCollisionScene = YAML::Load(
+        "Image: ../external/image.png\n");
+    auto externalCollisionResult = SceneAssetCopy::copyDependencies(
+        externalCollisionScene, oldBase, newBase);
+    expect(externalCollisionResult.success &&
+               externalCollisionResult.rewrites["../external/image.png"] ==
+                   "external/image_1.png" &&
+               std::filesystem::is_regular_file(newBase / "external/image_1.png"),
+           "external file collision keeps the extension after suffixing");
+
+    const auto collision = newBase / "assets" / "collision.bin";
+    std::filesystem::create_directories(collision.parent_path(), ec);
+    std::ofstream(collision, std::ios::binary) << "different";
+    const YAML::Node collisionScene = YAML::Load("Texture: assets/collision.bin\n");
+    std::ofstream(oldBase / "assets" / "collision.bin", std::ios::binary) << "original";
+    auto collisionResult = SceneAssetCopy::copyDependencies(collisionScene, oldBase, newBase);
+    expect(!collisionResult.success, "different-content collision is rejected");
+    const YAML::Node missingScene = YAML::Load("Texture: assets/missing.bin\n");
+    auto missingResult = SceneAssetCopy::copyDependencies(missingScene, oldBase, newBase);
+    expect(!missingResult.success, "missing dependency is reported");
+    std::filesystem::remove_all(root, ec);
+    return failures == 0 ? 0 : 1;
+}
+
 int runAssetPathRegression() {
     int failures = 0;
     auto expect = [&](bool condition, const char* message) {
@@ -9563,6 +9905,92 @@ int runAssetPathRegression() {
     std::filesystem::create_directories(portableRoot / "shaders", ec);
     std::filesystem::create_directories(portableRoot / "assets" / "fonts", ec);
     std::filesystem::create_directories(developmentRoot, ec);
+    {
+        const auto sceneDirectory = tempRoot / "project" / "scenes";
+        const auto assetDirectory = tempRoot / "project" / "assets";
+        std::filesystem::create_directories(sceneDirectory, ec);
+        std::filesystem::create_directories(assetDirectory, ec);
+        const auto sceneFile = sceneDirectory / "portable_scene.rcbn";
+        auto sceneRoot = std::make_shared<System>();
+        SceneLoader::SceneDocumentMetadata metadata;
+        metadata.assetRoot = "../assets";
+        expect(SceneLoader::saveSceneResult(sceneRoot.get(), sceneFile.string(), metadata),
+               "scene with an asset base directory saves");
+        const auto loaded = SceneLoader::loadSceneResult(sceneFile.string());
+        const std::string expectedAssetRoot =
+#if RCBN_STORE_ABSOLUTE_ASSET_PATHS
+            AssetPath::toStored(assetDirectory.lexically_normal());
+#else
+            "../assets";
+#endif
+        expect(loaded && loaded.metadata.assetRoot == expectedAssetRoot,
+               "scene asset base directory round-trips through YAML");
+
+        std::error_code cwdError;
+        std::filesystem::current_path(developmentRoot, cwdError);
+        const auto resolvedBase = AssetPath::sceneAssetBaseDirectory(
+            sceneFile.string(), loaded.metadata.assetRoot);
+        expect(!cwdError && resolvedBase == assetDirectory.lexically_normal(),
+               "scene asset base resolves independently of the process working directory");
+        std::filesystem::current_path(originalCwd, cwdError);
+
+        const auto previousBase = AssetPath::sceneAssetBaseDirectory();
+        AssetPath::setSceneAssetBaseDirectory(previousBase);
+        {
+            AssetPath::ScopedSceneAssetBaseDirectory scoped(assetDirectory);
+            expect(AssetPath::sceneAssetBaseDirectory() == assetDirectory,
+                   "asset base scope applies while scene resources are loaded");
+        }
+        expect(AssetPath::sceneAssetBaseDirectory() == previousBase,
+               "asset base scope restores its previous value");
+
+        const auto absoluteSceneFile = sceneDirectory / "absolute_asset_root.rcbn";
+        std::ofstream absoluteOut(absoluteSceneFile);
+        absoluteOut << "recubin:\n  type: scene\n  version: 0\n"
+                       "  assetRoot: 'C:/outside/assets'\n"
+                       "Root:\n  ClassName: System\n  Name: System\n";
+        absoluteOut.close();
+        const auto absoluteResult = SceneLoader::loadSceneResult(absoluteSceneFile.string());
+        expect(
+#if RCBN_STORE_ABSOLUTE_ASSET_PATHS
+            static_cast<bool>(absoluteResult),
+#else
+            !absoluteResult && absoluteResult.status == SceneLoader::LoadStatus::InvalidType,
+#endif
+               "absolute scene asset base follows the configured storage mode");
+
+        const std::array<std::string, 3> invalidAssetRoots = {
+            "C:relative/assets", "/rooted/assets", "\\\\rooted\\assets"
+        };
+        for (const std::string& invalidRoot : invalidAssetRoots) {
+            const auto invalidRootScene = sceneDirectory /
+                ("invalid_asset_root_" + std::to_string(invalidRoot.size()) + ".rcbn");
+            std::ofstream invalidOut(invalidRootScene);
+            invalidOut << "recubin:\n  type: scene\n  version: 0\n"
+                          "  assetRoot: '" << invalidRoot << "'\n"
+                          "Root:\n  ClassName: System\n  Name: System\n";
+            invalidOut.close();
+            const auto invalidResult = SceneLoader::loadSceneResult(invalidRootScene.string());
+            expect(
+#if RCBN_STORE_ABSOLUTE_ASSET_PATHS
+                !std::filesystem::path(invalidRoot).is_absolute() ? (!invalidResult &&
+                    invalidResult.status == SceneLoader::LoadStatus::InvalidType) :
+                    static_cast<bool>(invalidResult),
+#else
+                !invalidResult && invalidResult.status == SceneLoader::LoadStatus::InvalidType,
+#endif
+                   "drive-relative and rooted scene asset bases follow the configured storage mode");
+        }
+        const auto nonScalarScene = sceneDirectory / "non_scalar_asset_root.rcbn";
+        std::ofstream nonScalarOut(nonScalarScene);
+        nonScalarOut << "recubin:\n  type: scene\n  version: 0\n"
+                        "  assetRoot: [assets]\n"
+                        "Root:\n  ClassName: System\n  Name: System\n";
+        nonScalarOut.close();
+        const auto nonScalarResult = SceneLoader::loadSceneResult(nonScalarScene.string());
+        expect(!nonScalarResult && nonScalarResult.status == SceneLoader::LoadStatus::InvalidType,
+               "non-scalar scene asset base is rejected");
+    }
     std::ofstream(portableRoot / "RecubinEngine", std::ios::binary) << "runtime";
     const auto portableSelection = selectMacEditorRoot(
         portableRoot / "Recubin", developmentRoot);
@@ -9719,6 +10147,8 @@ int runAssetPathRegression() {
 #else
             "Recubin.exe";
 #endif
+        expect(!AssetPath::isPortableRelative("C:relative/assets"),
+               "drive-relative asset base validator rejects the packager fixture");
         std::vector<std::string> packageLogs;
         const bool packaged = Packager::package(packageConfig, [&packageLogs](const std::string& message) {
             packageLogs.push_back(message);
@@ -10448,6 +10878,24 @@ static int runAnimationClipRegression() {
         auto starterWalk = std::dynamic_pointer_cast<Animation>(starter->getChildren().at("R6Walk"));
         auto starterHumanoid = std::dynamic_pointer_cast<Humanoid>(
             starter->getChildren().at("Humanoid"));
+        const auto builtInRoundTripPath = tempRoot / "builtin_r6_walk_scene.rcbn";
+        expect(SceneLoader::saveSceneResult(starter.get(), builtInRoundTripPath.string()),
+               "built-in R6 Walk scene saves");
+        const auto loadedBuiltInScene = SceneLoader::loadSceneResult(builtInRoundTripPath.string());
+        const auto loadedBuiltInWalkNode = loadedBuiltInScene.root
+            ? loadedBuiltInScene.root->getChild("R6Walk") : nullptr;
+        const auto loadedBuiltInWalk = loadedBuiltInWalkNode
+            ? std::dynamic_pointer_cast<Animation>(loadedBuiltInWalkNode->shared_from_this())
+            : nullptr;
+        expect(loadedBuiltInWalk && loadedBuiltInWalk->getSource() == AnimationSource::BuiltIn &&
+                   loadedBuiltInWalk->ContentPath.empty() && loadedBuiltInWalk->getClip() &&
+                   loadedBuiltInWalk->getClip()->tracks.size() == builtin.tracks.size(),
+               "built-in R6 Walk preserves its source across Scene save/load");
+        const auto clonedBuiltInWalk = loadedBuiltInWalk
+            ? std::dynamic_pointer_cast<Animation>(loadedBuiltInWalk->clone()) : nullptr;
+        expect(clonedBuiltInWalk && clonedBuiltInWalk->getSource() == AnimationSource::BuiltIn &&
+                   clonedBuiltInWalk->ContentPath.empty(),
+               "built-in R6 Walk clone preserves its source");
         auto starterJump = std::make_shared<Animation>();
         starterJump->Name = "R6Jump";
         starterJump->ContentPath = "assets/anims/r6_jump.rcanim";
@@ -10458,10 +10906,13 @@ static int runAnimationClipRegression() {
         starterEquip->ContentPath = "assets/anims/r6_equip.rcanim";
         starter->addChild(starterEquip);
         starterHumanoid->setEquipAnimation(starterEquip);
+        const bool defaultWalkBuiltIn = starterWalk &&
+            starterWalk->getSource() == AnimationSource::BuiltIn;
         if (starterWalk) starterWalk->setClip(injected);
         expect(starterWalk && starterHumanoid &&
                    starterHumanoid->getWalkAnimation() == starterWalk &&
-                   starterWalk->ContentPath == "assets/anims/r6_walk.rcanim",
+                   defaultWalkBuiltIn &&
+                   starterWalk->ContentPath.empty(),
                "default StarterCharacter exposes R6Walk and Humanoid references it");
         auto starterRoot = std::dynamic_pointer_cast<BaseCube>(starter->getChildren().at("Root"));
         auto starterTorso = std::dynamic_pointer_cast<BaseCube>(starter->getChildren().at("Torso"));
@@ -10934,8 +11385,9 @@ static int runAnimationClipRegression() {
         auto insertedWalk = insertionHumanoid ? insertionHumanoid->getWalkAnimation() : nullptr;
         expect(insertionResult == EditorManager::CharacterAnimationMigrationResult::Inserted &&
                    insertionMetadata.characterAnimationBindingsVersion == 1 &&
-                   insertedWalk && insertedWalk->ContentPath == "assets/anims/r6_walk.rcanim",
-               "unmigrated empty R6 Walk binding is filled once with the standard asset");
+                   insertedWalk && insertedWalk->ContentPath.empty() &&
+                   insertedWalk->getSource() == AnimationSource::BuiltIn,
+               "unmigrated empty R6 Walk binding is filled once with the built-in clip");
 
         insertionHumanoid->setWalkAnimation(nullptr);
         insertionStarter->removeChild(insertedWalk->Name);
@@ -11001,8 +11453,8 @@ static int runAnimationClipRegression() {
 
         expect(EditorManager::restoreDefaultR6Bindings(insertionSystem.get()) &&
                    insertionHumanoid->getWalkAnimation() &&
-                   insertionHumanoid->getWalkAnimation()->ContentPath ==
-                       "assets/anims/r6_walk.rcanim",
+                   insertionHumanoid->getWalkAnimation()->ContentPath.empty() &&
+                   insertionHumanoid->getWalkAnimation()->getSource() == AnimationSource::BuiltIn,
                "explicit Restore Default Animations can reset a migrated empty binding");
     }
 
@@ -11103,6 +11555,167 @@ static int runDefaultCameraModeRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+static int runAssetRepairHighlightRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[AssetRepairHighlight] " << (condition ? "PASS: " : "FAIL: ")
+                  << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    const auto work = std::filesystem::temp_directory_path() /
+        ("recubin_asset_repair_regression_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto assets = work / "assets";
+    std::error_code ec;
+    std::filesystem::create_directories(assets, ec);
+    if (ec) {
+        expect(false, "temporary asset directory can be created");
+        return 1;
+    }
+
+    std::ofstream validAsset(assets / "valid.luau", std::ios::binary);
+    validAsset << "-- valid";
+    validAsset.close();
+    const bool validAssetWritten = static_cast<bool>(validAsset);
+    expect(validAssetWritten, "existing file fixture can be written");
+    if (!validAssetWritten) {
+        std::filesystem::remove_all(work, ec);
+        return 1;
+    }
+    std::filesystem::create_directories(assets / "wrong-kind.luau", ec);
+    if (ec) {
+        expect(false, "invalid file-kind fixture can be created");
+        std::filesystem::remove_all(work, ec);
+        return 1;
+    }
+
+    const auto scenePath = work / "repair_scene.rcbn";
+    std::ofstream scene(scenePath, std::ios::binary | std::ios::trunc);
+    scene << "recubin:\n"
+             "  type: scene\n"
+             "  version: 0\n"
+             "  assetRoot: assets\n"
+             "Root:\n"
+             "  ClassName: Folder\n"
+             "  Name: Root\n"
+             "  Children:\n"
+             "    - ClassName: Script\n"
+             "      Name: Missing\n"
+             "      Properties:\n"
+             "        ContentPath: missing.luau\n"
+             "    - ClassName: Script\n"
+             "      Name: WrongKind\n"
+             "      Properties:\n"
+             "        ContentPath: wrong-kind.luau\n"
+             "    - ClassName: Script\n"
+             "      Name: Valid\n"
+             "      Properties:\n"
+             "        ContentPath: valid.luau\n"
+             "    - ClassName: Script\n"
+             "      Name: Empty\n"
+             "      Properties:\n"
+             "        ContentPath: ''\n"
+             "    - ClassName: Folder\n"
+             "      Name: Explicit\n"
+             "      AssetRepairRequired: true\n";
+    scene.close();
+    const bool sceneWritten = static_cast<bool>(scene);
+    expect(sceneWritten, "scene fixture can be written");
+    if (!sceneWritten) {
+        std::filesystem::remove_all(work, ec);
+        return 1;
+    }
+
+    std::vector<std::string> missingAssetWarnings;
+    auto previousLogHook = std::move(g_logHook);
+    g_logHook = [&](const std::string& message) {
+        missingAssetWarnings.push_back(message);
+    };
+    const auto loaded = SceneLoader::loadSceneResult(scenePath.string());
+    g_logHook = std::move(previousLogHook);
+    expect(static_cast<bool>(loaded), "scene with file references loads");
+    if (!loaded || !loaded.root) {
+        std::filesystem::remove_all(work, ec);
+        return 1;
+    }
+
+    const auto* missing = loaded.root->getChild("Missing");
+    const auto* wrongKind = loaded.root->getChild("WrongKind");
+    const auto* valid = loaded.root->getChild("Valid");
+    const auto* empty = loaded.root->getChild("Empty");
+    const auto* explicitLabel = loaded.root->getChild("Explicit");
+    expect(missing && missing->hasMissingAssetReference() && missing->needsAssetRepair(),
+           "missing file dependency is detected on its owning Instance");
+    expect(missing && !missing->missingAssetReferences().empty() &&
+               missing->missingAssetReferences().front().find("missing.luau") != std::string::npos,
+           "missing file dependency detail is retained for the Explorer tooltip");
+    expect(wrongKind && wrongKind->hasMissingAssetReference(),
+           "a directory is invalid for a regular file dependency");
+    expect(std::any_of(missingAssetWarnings.begin(), missingAssetWarnings.end(),
+               [](const std::string& message) {
+                   return message.find("Script \"Missing\"") != std::string::npos &&
+                          message.find("missing.luau") != std::string::npos;
+               }),
+           "missing file dependency emits an instance-specific warning");
+    expect(std::any_of(missingAssetWarnings.begin(), missingAssetWarnings.end(),
+               [](const std::string& message) {
+                   return message.find("Script \"WrongKind\"") != std::string::npos &&
+                          message.find("wrong-kind.luau") != std::string::npos;
+               }),
+           "wrong-kind file dependency emits an instance-specific warning");
+    expect(valid && !valid->hasMissingAssetReference() && !valid->needsAssetRepair(),
+           "existing file dependency is not highlighted");
+    expect(empty && !empty->hasMissingAssetReference(),
+           "empty optional file reference is not highlighted");
+    expect(explicitLabel && explicitLabel->isAssetRepairRequired() &&
+               explicitLabel->needsAssetRepair(),
+           "explicit YAML repair label is loaded");
+
+    auto clone = loaded.root->cloneTree();
+    const auto* clonedMissing = clone ? clone->getChild("Missing") : nullptr;
+    const auto* clonedExplicit = clone ? clone->getChild("Explicit") : nullptr;
+    expect(clonedMissing && clonedMissing->hasMissingAssetReference() &&
+               clonedExplicit && clonedExplicit->isAssetRepairRequired(),
+           "both repair states survive subtree cloning");
+
+    SceneLoader::SceneDocumentMetadata metadata;
+    metadata.assetRoot = "assets";
+    const auto roundTripPath = work / "repair_round_trip.rcbn";
+    const bool sceneSaved =
+        SceneLoader::saveSceneResult(loaded.root.get(), roundTripPath.string(), metadata);
+    expect(sceneSaved, "repair labels serialize with the scene");
+    if (!sceneSaved) {
+        std::filesystem::remove_all(work, ec);
+        return 1;
+    }
+    const YAML::Node roundTripYaml = YAML::LoadFile(roundTripPath.string());
+    const YAML::Node nodes = roundTripYaml["Root"]["Children"];
+    bool missingLabelWasOmitted = false;
+    bool explicitLabelWasSaved = false;
+    for (const auto& node : nodes) {
+        const std::string name = node["Name"].as<std::string>();
+        if (name == "Missing")
+            missingLabelWasOmitted = !node["AssetRepairRequired"];
+        if (name == "Explicit")
+            explicitLabelWasSaved =
+                node["AssetRepairRequired"] && node["AssetRepairRequired"].as<bool>();
+    }
+    expect(missingLabelWasOmitted,
+           "automatic missing-file state is not serialized as an explicit label");
+    expect(explicitLabelWasSaved, "explicit repair label round-trips in node-level YAML");
+
+    const auto reloaded = SceneLoader::loadSceneResult(roundTripPath.string());
+    expect(reloaded && reloaded.root->getChild("Missing") &&
+               reloaded.root->getChild("Missing")->hasMissingAssetReference() &&
+               reloaded.root->getChild("Explicit") &&
+               reloaded.root->getChild("Explicit")->isAssetRepairRequired(),
+           "automatic detection and explicit label are restored independently");
+
+    std::filesystem::remove_all(work, ec);
+    return failures == 0 ? 0 : 1;
+}
+
 static int runSceneLoadTransactionRegression() {
     int failures = 0;
     auto expect = [&](bool condition, const std::string& message) {
@@ -11132,6 +11745,7 @@ static int runSceneLoadTransactionRegression() {
         "recubin:\n"
         "  type: scene\n"
         "  version: 0\n"
+        "  assetRoot: ../shared_assets\n"
         "Root:\n"
         "  ClassName: System\n"
         "  Properties:\n"
@@ -11223,6 +11837,8 @@ static int runSceneLoadTransactionRegression() {
         scenePath.string(), liveSystem, liveUser);
     expect(static_cast<bool>(staged),
            "User/Inventory/Tool scene stages successfully");
+    expect(staged.metadata.assetRoot == "../shared_assets",
+           "staging carries the scene asset base metadata");
     expect(staged.system &&
                staged.system->getChildByPath("Users\\User\\Inventory\\Hammer"),
            "staged tree retains User/Inventory/Tool without skipping User");
@@ -11292,6 +11908,20 @@ static int runSceneLoadTransactionRegression() {
                liveSystem->getChild("ChatService") &&
                liveSystem->getChild("MaterialService"),
            "commit supplies default runtime services");
+    expect(AssetPath::sceneAssetBaseDirectory() ==
+               AssetPath::sceneAssetBaseDirectory(scenePath.string(), "../shared_assets"),
+           "commit activates the staged scene asset base");
+
+    const auto previousAssetBase = AssetPath::sceneAssetBaseDirectory();
+    SceneRuntime::StagedSceneLoad invalidStaged;
+    invalidStaged.metadata.assetRoot = "../should_not_apply";
+    invalidStaged.scenePath = scenePath.string();
+    invalidStaged.status = SceneLoader::LoadStatus::YamlError;
+    LuauEngine invalidEngine;
+    const auto failedCommit = SceneRuntime::commitAndBind(
+        std::move(invalidStaged), liveSystem, liveUser, invalidEngine);
+    expect(!failedCommit.workspace && AssetPath::sceneAssetBaseDirectory() == previousAssetBase,
+           "failed commit preserves the previously active scene asset base");
 
     auto missingUserSystem = std::make_shared<System>();
     auto missingUser = std::make_shared<User>(
@@ -11393,6 +12023,8 @@ static int runGuiAutomationRegression() {
                validateGuiAutomationCommand("script_profile on") &&
                validateGuiAutomationCommand("script_profile dump") &&
                validateGuiAutomationCommand("wait_frames 30") &&
+               validateGuiAutomationCommand("save_as \"out/scene.yaml\" copy") &&
+               validateGuiAutomationCommand("save_as \"out/scene.yaml\" keep") &&
                validateGuiAutomationCommand("quit"),
            "valid GUI automation commands are accepted");
     expect(!validateGuiAutomationCommand("click Picker extra") &&
@@ -11407,7 +12039,9 @@ static int runGuiAutomationRegression() {
                !validateGuiAutomationCommand("wait_frames soon") &&
                !validateGuiAutomationCommand("wait Picker nope") &&
                !validateGuiAutomationCommand("mouse nope 1") &&
-               !validateGuiAutomationCommand("mouse_down 3"),
+               !validateGuiAutomationCommand("mouse_down 3") &&
+               !validateGuiAutomationCommand("save_as out/scene.yaml") &&
+               !validateGuiAutomationCommand("save_as out/scene.yaml invalid"),
            "malformed GUI automation commands are rejected");
     expect(!PngWriter::writeRgba8(path.string(), 2, 2, {}, &error), "invalid RGBA buffer is rejected");
     std::error_code ec; std::filesystem::remove(path, ec);
@@ -12051,6 +12685,13 @@ static int runSceneHierarchyGroupingRegression() {
     expect(scriptMatches.size() == 3 && InstanceCatalog::search("SCRIPT").size() == 3,
            "catalog search is case-insensitive and finds all script classes");
     expect(InstanceCatalog::search("SYSTEM").empty(), "catalog excludes system classes");
+    const auto processMatches = InstanceCatalog::search("process");
+    expect(processMatches.size() == 1 && processMatches.front().className == "Process" &&
+               processMatches.front().category == InstanceCategory::Script,
+           "catalog finds Process in the Script category");
+    const auto catalogProcess = InstanceCatalog::create("Process");
+    expect(catalogProcess && catalogProcess->getClassName() == "Process",
+           "catalog creates Process");
     expect(InstanceCatalog::create("Workspace") != nullptr, "catalog creates Workspace");
     const auto stringValueEntry = std::find_if(catalogEntries.begin(), catalogEntries.end(),
         [](const auto& entry) { return entry.className == "StringValue"; });
@@ -12579,6 +13220,30 @@ static int runSystemExtensionRegression() {
     expect(!system->EnableIOAPI && !system->EnableIPCAPI &&
                !system->EnableExternalFileAccess,
            "System extension defaults are disabled");
+    expect(system->ProcessWatchdogTimeoutSeconds == 2.0f,
+           "Process watchdog timeout defaults to two seconds");
+    system->setProperty("ProcessWatchdogTimeoutSeconds", YAML::Node(-1.0f));
+    expect(system->ProcessWatchdogTimeoutSeconds == 2.0f,
+           "invalid Process watchdog timeout is rejected");
+    system->setProperty("ProcessWatchdogTimeoutSeconds", YAML::Node(0.25f));
+    expect(system->ProcessWatchdogTimeoutSeconds == 0.25f,
+           "positive Process watchdog timeout is accepted");
+    const auto systemProperties = PropertyRegistry::collectSchema("System");
+    const auto watchdogProperty = std::ranges::find_if(
+        systemProperties, [](const PropertyDesc* property) {
+            return property && property->name == "ProcessWatchdogTimeoutSeconds";
+        });
+    expect(watchdogProperty != systemProperties.end(),
+           "System watchdog timeout property is registered");
+    if (watchdogProperty != systemProperties.end()) {
+        PropertyRegistry::writeValue(system.get(), **watchdogProperty, PropValue(-3.0f));
+        expect(system->ProcessWatchdogTimeoutSeconds == 0.25f,
+               "invalid editor property watchdog timeout is rejected");
+        PropertyRegistry::writeValue(system.get(), **watchdogProperty, PropValue(0.5f));
+        expect(system->ProcessWatchdogTimeoutSeconds == 0.5f,
+               "valid editor property watchdog timeout is accepted");
+        system->ProcessWatchdogTimeoutSeconds = 0.25f;
+    }
     system->EnableIOAPI = true;
     system->EnableIPCAPI = true;
     system->EnableExternalFileAccess = true;
@@ -12592,6 +13257,8 @@ static int runSystemExtensionRegression() {
     expect(loadedSystem && mergedSystem->EnableIOAPI && mergedSystem->EnableIPCAPI &&
                mergedSystem->EnableExternalFileAccess,
            "System extension YAML round-trip preserves values");
+    expect(loadedSystem && mergedSystem->ProcessWatchdogTimeoutSeconds == 0.25f,
+           "System watchdog timeout YAML round-trip preserves value");
     const auto consentRoot = fs.root();
     SystemExtensionPermissions consentPermissions{true, false, false};
     expect(SystemExtensionConsent::shouldWarn(consentRoot, consentPermissions),
@@ -15610,6 +16277,217 @@ int runMotor6DGyroRegression() {
 
 // 歩行中に L キーで Free へ切り替えたとき、キャラクターが滑り続けないことを確認する。
 // 同じフレームの processMovement が積んだ移動入力が次の固定stepで速度を戻していた。
+int runActiveCameraRegression() {
+    int failures = 0;
+    auto expect = [&](bool ok, const char* label) {
+        std::cout << "[ActiveCamera] " << (ok ? "PASS: " : "FAIL: ") << label << '\n';
+        if (!ok) ++failures;
+    };
+    auto backend = std::make_unique<FrameRateTestInputBackend>();
+    auto* input = backend.get();
+    auto user = std::make_shared<User>(std::move(backend));
+    const CFrame initial(Vector3(5, 6, 7), Quaternion::fromAxisAngle(Vector3(0, 1, 0), 60));
+    user->getCamera()->setCFrame(initial);
+    user->setControlMode(User::ControlMode::Program);
+    user->processInput(nullptr, 1.0f / 60, true, true, false, false);
+    expect(user->getCamera()->getPosition() == initial.Position, "Program keeps script position");
+    expect((user->forward - initial.Rotation.getForward()).lengthSquared() < 0.0001f,
+           "movement basis uses Camera orientation");
+    user->setControlMode(User::ControlMode::Free);
+    auto freeCamera = user->getFreeCamera();
+    expect(user->getActiveCamera() == freeCamera, "Free renders the input Camera");
+    input->pressedKeys.insert(KeyCode::Right);
+    user->processInput(nullptr, 1.0f / 60, true, true, false, false);
+    expect((freeCamera->getRotation().getForward() - initial.Rotation.getForward()).lengthSquared() > 0,
+           "rotation changes active Camera property");
+    expect((user->getCamera()->getRotation().getForward() - initial.Rotation.getForward()).lengthSquared() < 0.0001f,
+           "Free input preserves inactive Character Camera");
+    input->pressedKeys.clear();
+    const Vector3 beforeDrag = freeCamera->getRotation().getForward();
+    input->pressedMouseButtons.insert(MouseButton::Right);
+    user->processInput(nullptr, 1.0f / 60, true, true, false, false);
+    expect(input->mouseCaptured, "editor right drag captures cursor");
+    input->cursorX += 40.0;
+    input->cursorY += 20.0;
+    user->processInput(nullptr, 1.0f / 60, true, true, false, false);
+    const Vector3 afterDrag = freeCamera->getRotation().getForward();
+    expect((afterDrag - beforeDrag).lengthSquared() > 0.0001f,
+           "editor right drag rotates FreeCamera without Character");
+    input->pressedMouseButtons.clear();
+    user->processInput(nullptr, 1.0f / 60, true, true, false, false);
+    expect(!input->mouseCaptured, "editor right drag releases cursor");
+    expect((freeCamera->getRotation().getForward() - afterDrag).lengthSquared() < 0.0001f,
+           "editor rotation survives next input frame");
+    auto workspace = std::make_shared<Workspace>();
+    freeCamera->WorkspacePath = "Workspace";
+    freeCamera->setRuntimeWorkspace(workspace.get());
+    expect(freeCamera->getReferencedWorkspace() == workspace.get(), "active Workspace resolves");
+    freeCamera->setRuntimeWorkspace(nullptr);
+    expect(freeCamera->WorkspacePath.empty() && !freeCamera->getReferencedWorkspace(),
+           "nil clears both Workspace reference sources");
+    return failures ? 1 : 0;
+}
+
+int runCharacterCubeContactRegression(bool adjacentCubes) {
+    auto findFirst = [](auto&& self, Instance* root, const std::string& className) -> Instance* {
+        if (!root) return nullptr;
+        if (root->getClassName() == className) return root;
+        for (const auto& [_, child] : root->children) {
+            if (Instance* found = self(self, child.get(), className)) return found;
+        }
+        return nullptr;
+    };
+    const std::filesystem::path scenePath = "assets/scenes/test_scene.yaml";
+    auto backend = std::make_unique<FrameRateTestInputBackend>();
+    auto* input = backend.get();
+    auto user = std::make_shared<User>(std::move(backend));
+    auto sceneSystem = std::make_shared<System>();
+    SceneLoader::LoadContext context;
+    context.registerMergeInstance("System", sceneSystem);
+    context.registerMergeInstance("User", user);
+    auto loaded = SceneLoader::loadSceneResult(scenePath.string(), context);
+    if (!loaded) {
+        std::cout << "[CharacterCubeFlingProbe] load failed: " << loaded.message << '\n';
+        return 1;
+    }
+    auto system = std::dynamic_pointer_cast<System>(loaded.root);
+    Instance* workspaceNode = system ? findFirst(findFirst, system.get(), "Workspace") : nullptr;
+    auto workspace = workspaceNode ? std::dynamic_pointer_cast<Workspace>(workspaceNode->shared_from_this()) : nullptr;
+    if (!system || !workspace) {
+        std::cout << "[CharacterCubeFlingProbe] missing System/Workspace\n";
+        return 1;
+    }
+    workspace->initPhysics();
+    Physics* physics = workspace->getPhysicsEngine();
+    auto floor = std::make_shared<Cube>(Vector3(10000, -0.5f, 0), Vector3(100, 1, 100));
+    floor->Name = "FlingProbeFloor";
+    floor->Anchored = true;
+    workspace->addChild(floor);
+    user->spawnCharacter(system.get(), workspace.get(), Vector3(10000, 3, 0));
+    user->setControlMode(User::ControlMode::Character);
+    if (!user->character) {
+        std::cout << "[CharacterCubeFlingProbe] character spawn failed\n";
+        return 1;
+    }
+    if (user->character->Parent.expired()) workspace->addChild(user->character);
+    auto cube = std::make_shared<Cube>(Vector3(3.0f, 2.0f, 0.0f), Vector3(1, 1, 1));
+    cube->Name = "FlingProbeCube";
+    cube->Anchored = false;
+    cube->CanCollide = true;
+    workspace->addChild(cube);
+    constexpr float dt = 1.0f / 60.0f;
+    float maxCubeLinear = 0.0f, maxCubeAngular = 0.0f;
+    float maxRootLinear = 0.0f, maxRootAngular = 0.0f;
+    auto root = user->humanoid ? user->humanoid->getRootPart() : nullptr;
+    float maxLimbLinear = 0.0f;
+    bool finiteMotion = true;
+    cube->teleportTo(Vector3(10000, 0.5f, -4));
+    std::shared_ptr<Cube> secondCube;
+    if (adjacentCubes) {
+        secondCube = std::make_shared<Cube>(Vector3(10001.1f, 0.5f, -4), Vector3(1, 1, 1));
+        secondCube->Name = "FlingProbeAdjacentCube";
+        secondCube->CanCollide = true;
+        workspace->addChild(secondCube);
+    }
+    bool walking = false;
+    bool sampledDynamicSupport = false;
+    float minimumRootHeight = std::numeric_limits<float>::max();
+    float minimumTorsoUpY = 1.0f;
+    const auto torso = user->humanoid->getTorsoPart();
+    int probeContacts = 0;
+    auto previousContactCallback = Physics::s_contactCallback;
+    Physics::s_contactCallback = [&](BaseCube* first, BaseCube* second) {
+        if (first == cube.get() || second == cube.get()) {
+            ++probeContacts;
+        }
+    };
+    auto frame = [&]() {
+        physics->update(*workspace, dt);
+        user->processInput(physics, dt, true, true, true, false);
+        Humanoid::updateAll(workspace->getRenderHumanoids(), dt, physics);
+        for (const auto& body : CharacterRig::collectR6Bodies(user->character.get())) {
+            maxLimbLinear = std::max(maxLimbLinear, physics->getLinearVelocity(*body).length());
+        }
+        const Vector3 cv = physics->getLinearVelocity(*cube);
+        const Vector3 ca = physics->getAngularVelocity(*cube);
+        finiteMotion = finiteMotion && std::isfinite(cv.length()) && std::isfinite(ca.length());
+        maxCubeLinear = std::max(maxCubeLinear, cv.length());
+        maxCubeAngular = std::max(maxCubeAngular, ca.length());
+        if (root) {
+            maxRootLinear = std::max(maxRootLinear, physics->getLinearVelocity(*root).length());
+            maxRootAngular = std::max(maxRootAngular, physics->getAngularVelocity(*root).length());
+            if (walking) {
+                minimumRootHeight = std::min(minimumRootHeight, root->getWorldPosition().y);
+                if (torso) minimumTorsoUpY = std::min(minimumTorsoUpY, torso->getWorldCFrame().Rotation.getUp().y);
+                ShapeCastHit supportHit;
+                const CFrame rootFrame = physics->getMemberWorldCFrame(*root);
+                const CFrame probeFrame(rootFrame.pointToWorld(Vector3(0, 0.05f, 0)), rootFrame.Rotation);
+                if (physics->shapeCastBox(probeFrame, Vector3(root->Size.x, 0.1f, root->Size.z),
+                        Vector3(0, -1, 0), user->humanoid->getHipHeight() + 3.0f,
+                        supportHit, user->character.get(), 0.5f)) {
+                    sampledDynamicSupport = sampledDynamicSupport || supportHit.instance == cube.get() ||
+                        (secondCube && supportHit.instance == secondCube.get());
+                }
+            }
+        }
+    };
+    for (int i = 0; i < 120; ++i) frame();
+    walking = true;
+    input->pressedKeys.insert(KeyCode::W);
+    for (int i = 0; i < 120; ++i) frame();
+    const float straightProgress = -root->getWorldPosition().z;
+    input->pressedKeys.insert(KeyCode::Right);
+    for (int i = 0; i < 120; ++i) frame();
+    std::cout << "[CharacterCubeFlingProbe] cubeLinearMax=" << maxCubeLinear
+              << " cubeAngularMax=" << maxCubeAngular
+              << " rootLinearMax=" << maxRootLinear
+              << " rootAngularMax=" << maxRootAngular << " limbLinearMax=" << maxLimbLinear
+              << " cubePosition=" << cube->getWorldPosition().x << ','
+              << cube->getWorldPosition().y << ',' << cube->getWorldPosition().z
+              << " contacts=" << probeContacts << " mass=" << physics->getBodyMass(*cube).value_or(-1)
+              << " ticks=" << physics->getSimulationTick() << '\n';
+    std::cout << "[CharacterCubeFlingProbe] adjacent=" << adjacentCubes
+              << " minRootHeight=" << minimumRootHeight << " minTorsoUpY=" << minimumTorsoUpY
+              << " straightProgress=" << straightProgress << '\n';
+    Physics::s_contactCallback = previousContactCallback;
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[CharacterCubeFlingProbe] " << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+    expect(sampledDynamicSupport, "the walking character samples the dynamic cubes as support");
+    expect(finiteMotion, "contact velocities remain finite");
+    expect(maxCubeLinear <= user->humanoid->WalkSpeed * 2.0f,
+           "the unconstrained cube is not launched above twice walking speed");
+    expect(maxRootLinear <= user->humanoid->WalkSpeed * 2.0f,
+           "the reaction does not launch the character");
+    expect(physics->getSimulationTick() == 360, "six seconds advances exactly 360 fixed steps");
+    expect(minimumRootHeight > 2.5f, "the character retains support height while crossing cubes");
+    expect(minimumTorsoUpY > 0.8f, "the torso remains upright while crossing cubes");
+    expect(straightProgress > 12.0f, "walking passes the cube instead of remaining trapped");
+    const CFrame cubeFrame = physics->getMemberWorldCFrame(*cube);
+    const Vector3 direction = cubeFrame.Rotation.getUp();
+    const auto centerMobility = physics->getPointInverseMass(*cube, cubeFrame.Position, direction);
+    const auto edgeMobility = physics->getPointInverseMass(
+        *cube, cubeFrame.pointToWorld(Vector3(0.5f, 0, 0)), direction);
+    const auto floorMobility = physics->getPointInverseMass(*floor, floor->getWorldPosition(), direction);
+    expect(centerMobility && std::abs(*centerMobility - 1.0f) < 0.01f,
+           "center mobility uses the native one-kilogram mass");
+    expect(edgeMobility && std::abs(*edgeMobility - 2.5f) < 0.05f,
+           "edge mobility includes rotational inertia and correct length units");
+    expect(floorMobility && *floorMobility == 0.0f,
+           "anchored support has zero mobility and preserves fixed-floor response");
+    return failures == 0 ? 0 : 1;
+}
+
+int runCharacterCubeFlingProbe() {
+    return runCharacterCubeContactRegression(false);
+}
+
+int runCharacterCubeGapRegression() {
+    return runCharacterCubeContactRegression(true);
+}
+
 int runFreeCameraStopRegression() {
     int failures = 0;
     auto expect = [&](bool condition, const char* message) {
@@ -15658,10 +16536,32 @@ int runFreeCameraStopRegression() {
            "the character walks while W is held");
 
     // W を押したまま L で Free へ
+    const Vector3 velocityBeforeFree = physics->getLinearVelocity(*root);
     input->pressedKeys.insert(KeyCode::L);
-    frame();
+    user->processInput(physics, dt, true, true, true, false);
     expect(user->getControlMode() == User::ControlMode::Free, "L switches to Free");
     input->pressedKeys.clear();
+
+    const Vector3 velocityAfterFree = physics->getLinearVelocity(*root);
+#if defined(RCBN_BETA_CHARACTER_INERTIA) && RCBN_BETA_CHARACTER_INERTIA
+    expect(Vector3(velocityAfterFree.x, 0.0f, velocityAfterFree.z).length() > 8.0f,
+           "entering Free preserves existing world momentum");
+#else
+    bool rigMotionStopped = true;
+    for (const auto& body : CharacterRig::collectR6Bodies(character.get())) {
+        if (!body || !physics->hasBody(*body)) {
+            continue;
+        }
+        const Vector3 bodyVelocity = physics->getLinearVelocity(*body);
+        const Vector3 bodyAngularVelocity = physics->getAngularVelocity(*body);
+        rigMotionStopped = rigMotionStopped &&
+            std::abs(bodyVelocity.x) < 0.01f && std::abs(bodyVelocity.z) < 0.01f &&
+            bodyAngularVelocity.lengthSquared() < 0.0001f;
+    }
+    expect(rigMotionStopped, "entering Free stops rig horizontal and angular motion");
+    expect(std::abs(velocityAfterFree.y - velocityBeforeFree.y) < 0.01f,
+           "entering Free preserves the Root vertical velocity");
+#endif
 
     const Vector3 stopped = root->getWorldPosition();
     for (int i = 0; i < 60; ++i) frame();
@@ -15669,10 +16569,15 @@ int runFreeCameraStopRegression() {
     const float drift = Vector3(after.x - stopped.x, 0.0f, after.z - stopped.z).length();
     const Vector3 velocity = physics->getLinearVelocity(*root);
     std::cout << "[FreeCameraStop] drift=" << drift << '\n';
+#if defined(RCBN_BETA_CHARACTER_INERTIA) && RCBN_BETA_CHARACTER_INERTIA
     expect(drift < 1.5f, "the character brakes within a limited distance after switching to Free");
     expect(Vector3(velocity.x, 0.0f, velocity.z).lengthSquared() < 1.0f,
            "the character has only residual horizontal velocity in Free");
-
+#else
+    expect(drift < 0.2f, "the character remains stopped after switching to Free");
+    expect(Vector3(velocity.x, 0.0f, velocity.z).lengthSquared() < 0.01f,
+           "the character has no horizontal velocity in Free");
+#endif
     return failures == 0 ? 0 : 1;
 }
 
@@ -15822,7 +16727,11 @@ int runCharacterHoverRegression() {
         const Vector3 velocity = physics->getLinearVelocity(*root);
         return Vector3(velocity.x, 0.0f, velocity.z).length();
     };
+#if RCBN_BETA_CHARACTER_INERTIA
     expect(horizontalSpeed() > 8.0f, "entering Free preserves existing world momentum");
+#else
+    expect(horizontalSpeed() < 0.01f, "entering Free stops legacy horizontal motion");
+#endif
     for (int step = 0; step < 30; ++step) {
         physics->update(*workspace, 1.0f / 60.0f);
     }
@@ -15844,11 +16753,15 @@ int runCharacterHoverRegression() {
         }
     }
     modeUser->processInput(physics, 1.0f / 60.0f, false, false, false, false);
+#if defined(RCBN_BETA_CHARACTER_INERTIA) && RCBN_BETA_CHARACTER_INERTIA
     expect(horizontalSpeed() > 8.0f, "losing focus preserves existing world momentum");
     for (int step = 0; step < 30; ++step) {
         physics->update(*workspace, 1.0f / 60.0f);
     }
     expect(horizontalSpeed() < 0.5f, "ground traction brakes the character after focus loss");
+#else
+    expect(horizontalSpeed() < 0.01f, "losing focus stops existing horizontal momentum");
+#endif
 
     modeUser->setControlMode(User::ControlMode::Character);
     modeUser->processInput(physics, 1.0f / 60.0f, false, false, false, false);
@@ -19292,6 +20205,192 @@ int runSecurityRegression() {
     return SecurityRegression::g_failures == 0 ? 0 : 1;
 }
 
+int runDeterministicRcbnSerializationRegression() {
+    namespace fs = std::filesystem;
+    int failures = 0;
+    auto expect = [&](bool condition, const std::string& message) {
+        std::cout << "[DeterministicRcbn] " << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto makeScene = [](bool reverseInsertionOrder) {
+        auto system = std::make_shared<System>();
+        auto parent = std::make_shared<Folder>();
+        parent->Name = "OrderParent";
+        system->addChild(parent);
+
+        auto folder = std::make_shared<Folder>();
+        folder->Name = "FolderChild";
+        auto model = std::make_shared<Model>();
+        model->Name = "ModelChild";
+        auto value = std::make_shared<BoolValue>();
+        value->Name = "BooleanValue";
+        auto cube10 = std::static_pointer_cast<BaseCube>(createBaseCubeInstance("Cube"));
+        cube10->Name = "Cube10";
+        auto cube2 = std::static_pointer_cast<BaseCube>(createBaseCubeInstance("Cube"));
+        cube2->Name = "Cube2";
+
+        std::vector<std::shared_ptr<Instance>> children = {
+            cube10, value, model, cube2, folder
+        };
+        if (reverseInsertionOrder)
+            std::reverse(children.begin(), children.end());
+        for (const auto& child : children)
+            parent->addChild(child);
+        return system;
+    };
+
+    const auto firstScene = SceneLoader::serializeSceneResult(makeScene(false).get());
+    const auto reversedScene = SceneLoader::serializeSceneResult(makeScene(true).get());
+    expect(firstScene.success && reversedScene.success,
+           "both equivalent scenes serialize successfully");
+    if (firstScene.success && reversedScene.success) {
+        expect(firstScene.yaml == reversedScene.yaml,
+               "scene YAML is independent of sibling insertion order");
+
+        const YAML::Node document = YAML::Load(firstScene.yaml);
+        std::function<YAML::Node(const YAML::Node&)> findOrderParent =
+            [&](const YAML::Node& node) -> YAML::Node {
+                if (node.IsMap() && node["Name"] &&
+                    node["Name"].as<std::string>() == "OrderParent") {
+                    return node;
+                }
+                const YAML::Node children = node["Children"];
+                if (!children.IsSequence()) return YAML::Node();
+                for (const YAML::Node& child : children) {
+                    YAML::Node found = findOrderParent(child);
+                    if (found) return found;
+                }
+                return YAML::Node();
+            };
+        const YAML::Node parent = findOrderParent(document["Root"]);
+        expect(parent && parent["Children"].IsSequence(),
+               "serialized scene contains the ordered parent and children");
+        if (parent && parent["Children"].IsSequence()) {
+            std::vector<std::pair<std::string, std::string>> childOrder;
+            for (const YAML::Node& child : parent["Children"]) {
+                childOrder.emplace_back(
+                    child["ClassName"].as<std::string>(),
+                    child["Name"].as<std::string>());
+            }
+            const std::vector<std::pair<std::string, std::string>> expected = {
+                {"Folder", "FolderChild"},
+                {"Model", "ModelChild"},
+                {"BoolValue", "BooleanValue"},
+                {"Cube", "Cube2"},
+                {"Cube", "Cube10"}
+            };
+            expect(childOrder == expected,
+                   "scene children follow Explorer categories and natural Name order");
+        }
+    }
+
+    const fs::path work = fs::temp_directory_path() / "recubin_deterministic_rcbn_regression";
+    std::error_code ec;
+    fs::remove_all(work, ec);
+    fs::create_directories(work, ec);
+    expect(!ec, "temporary conversion directory is available");
+    if (ec) return failures;
+
+    auto makePartXml = [](const std::string& referent, const std::string& name, float size) {
+        return "    <Item class=\"Part\" referent=\"" + referent + "\">"
+               "<Properties><string name=\"Name\">" + name +
+               "</string><Vector3 name=\"size\"><X>" + std::to_string(size) +
+               "</X><Y>1</Y><Z>1</Z></Vector3>" +
+               "</Properties></Item>\n";
+    };
+    const std::string folderXml =
+        "    <Item class=\"Folder\" referent=\"folder\">"
+        "<Properties><string name=\"Name\">FolderChild</string></Properties></Item>\n";
+    auto writeRbxFile = [&](const fs::path& path, bool reverseInputOrder) {
+        std::vector<std::string> items = {
+            makePartXml("part10", "Cube10", 10.0f),
+            makePartXml("part2", "Cube2", 2.0f),
+            makePartXml("", "DuplicatePart", 10.0f),
+            makePartXml("", "DuplicatePart", 2.0f),
+            folderXml
+        };
+        if (reverseInputOrder)
+            std::reverse(items.begin(), items.end());
+
+        std::ofstream out(path, std::ios::binary);
+        out << "<roblox version=\"4\"><Item class=\"Workspace\" referent=\"workspace\">"
+               "<Properties><string name=\"Name\">Workspace</string></Properties>";
+        for (const std::string& item : items)
+            out << item;
+        out << "</Item></roblox>";
+        return out.good();
+    };
+
+    const fs::path firstInput = work / "first.rbxlx";
+    const fs::path reversedInput = work / "reversed.rbxlx";
+    const fs::path firstOutput = work / "first.rcbn";
+    const fs::path reversedOutput = work / "reversed.rcbn";
+    expect(writeRbxFile(firstInput, false) && writeRbxFile(reversedInput, true),
+           "RBXLX test inputs are written");
+
+    const auto firstConversion = RbxlxConverter::convertFile(firstInput, firstOutput);
+    const auto reversedConversion = RbxlxConverter::convertFile(reversedInput, reversedOutput);
+    expect(static_cast<bool>(firstConversion) && static_cast<bool>(reversedConversion),
+           "RBXLX inputs convert successfully");
+    if (firstConversion && reversedConversion) {
+        const std::string firstYaml = FileLoader::readText(firstOutput.string());
+        const std::string reversedYaml = FileLoader::readText(reversedOutput.string());
+        expect(!firstYaml.empty() && !reversedYaml.empty(),
+               "converted YAML files can be read");
+        if (firstYaml.empty() || reversedYaml.empty()) {
+            fs::remove_all(work, ec);
+            return failures;
+        }
+        expect(firstYaml == reversedYaml,
+               "converted .rcbn output is independent of RBXLX child order");
+
+        const YAML::Node converted = YAML::Load(firstYaml);
+        YAML::Node workspace;
+        for (const YAML::Node& child : converted["Root"]["Children"]) {
+            if (child["ClassName"].as<std::string>() == "Workspace") {
+                workspace = child;
+                break;
+            }
+        }
+        expect(workspace && workspace["Children"].IsSequence(),
+               "converted scene contains ordered Workspace children");
+        if (workspace && workspace["Children"].IsSequence()) {
+            std::vector<std::pair<std::string, std::string>> childOrder;
+            for (const YAML::Node& child : workspace["Children"]) {
+                childOrder.emplace_back(
+                    child["ClassName"].as<std::string>(),
+                    child["Name"].as<std::string>());
+            }
+            const std::vector<std::pair<std::string, std::string>> expected = {
+                {"Folder", "FolderChild"},
+                {"Cube", "Cube2"},
+                {"Cube", "Cube10"},
+                {"Cube", "DuplicatePart"},
+                {"Cube", "DuplicatePart_2"},
+                {"Lighting", "Lighting"}
+            };
+            expect(childOrder == expected,
+                   "RBXLX output follows Explorer categories and natural Name order");
+
+            std::vector<float> duplicateSizes;
+            for (const YAML::Node& child : workspace["Children"]) {
+                if (child["Name"].as<std::string>().find("DuplicatePart") != 0)
+                    continue;
+                duplicateSizes.push_back(child["Properties"]["Size"][0].as<float>());
+            }
+            std::sort(duplicateSizes.begin(), duplicateSizes.end());
+            expect(duplicateSizes == std::vector<float>{2.0f, 10.0f},
+                   "same-class, same-name siblings retain distinct properties");
+        }
+    }
+
+    fs::remove_all(work, ec);
+    std::cout << "[DeterministicRcbn] " << (failures == 0 ? "all passed" : "failures present")
+              << " (failures=" << failures << ")\n";
+    return failures == 0 ? 0 : 1;
+}
+
 // assets/scenes/AddonTest.rbxlx を変換し、SceneLoader で読み直して中身を確かめる。
 int runRbxlxConvertRegression() {
     namespace fs = std::filesystem;
@@ -19405,9 +20504,495 @@ int runRbxlxConvertRegression() {
     expect(sameSet(loadedPositions, sourcePositions, &loadedPaths), "BaseCube world positions match the rbxlx CFrames");
     expect(sameSet(loadedSizes, sourceSizes, &loadedPaths), "BaseCube sizes match the rbxlx sizes");
 
+    // RobloxScriptTranspiler の基本 API 変換とコメント・文字列非破壊の検証
+    {
+        const std::string rbxSrc =
+            "-- Instance.new(\"Part\") FindFirstChild\n"
+            "local label = \"FindFirstChild Color3.new\"\n"
+            "local ws = game:GetService(\"Workspace\")\n"
+            "local rs = game:GetService(\"RunService\")\n"
+            "local p = Instance.new(\"Part\")\n"
+            "local w = Instance.new('WedgePart')\n"
+            "p.Color = Color3.fromRGB(255, 128, 0)\n"
+            "local c0 = Color3.new()\n"
+            "local c1 = Color3.new(0.1, 0.2, 0.3)\n"
+            "local a = game.Workspace:FindFirstChild(\"Baseplate\")\n"
+            "local b = ws:WaitForChild(\"SpawnLocation\")\n"
+            "local pl = game:GetService(\"Players\")\n"
+            "local model = ws:FindFirstChild(\"Obby\")\n"
+            "local humanoid = model:FindFirstChildOfClass(\"Humanoid\")\n"
+            "local part = model:FindFirstChildWhichIsA(\"BasePart\", true)\n"
+            "local descendants = model:GetDescendants()\n"
+            "local isPart = part:IsA(\"BasePart\")\n"
+            "model.DescendantAdded:Connect(function(instance) end)\n"
+            "part.Touched:Connect(function(otherPart)\n"
+            "  local character = otherPart.Parent\n"
+            "  local player = Players:GetPlayerFromCharacter(character)\n"
+            "  local targetHumanoid = character:FindFirstChildOfClass(\"Humanoid\")\n"
+            "  if player and targetHumanoid then targetHumanoid:TakeDamage(15) end\n"
+            "end)\n"
+            "local baseX = part:GetAttribute(\"BaseX\")\n"
+            "task.spawn(function() task.wait(0.5) end)\n"
+            "local now = tick()\n"
+            "part.CFrame = CFrame.new(baseX + math.sin(now), part.Position.Y, part.Position.Z)\n";
+        const RobloxScriptTranspiler::Result tr = RobloxScriptTranspiler::transpile(rbxSrc);
+        expect(tr.source.find("-- Instance.new(\"Part\") FindFirstChild") != std::string::npos,
+               "transpiler preserves comments");
+        expect(tr.source.find("\"FindFirstChild Color3.new\"") != std::string::npos,
+               "transpiler preserves string literals");
+        expect(tr.source.find("local ws = workspace") != std::string::npos,
+               "transpiler converts game:GetService(\"Workspace\") to workspace");
+        expect(tr.source.find("local rs = System") != std::string::npos,
+               "transpiler converts game:GetService(\"RunService\") to System");
+        expect(tr.source.find("Instance.new(\"Cube\")") != std::string::npos,
+               "transpiler converts Instance.new(\"Part\") to Cube");
+        expect(tr.source.find("Instance.new('Wedge')") != std::string::npos,
+               "transpiler converts Instance.new('WedgePart') to Wedge");
+        expect(tr.source.find("Color4.fromRGBA(255, 128, 0)") != std::string::npos,
+               "transpiler converts Color3.fromRGB to Color4.fromRGBA");
+        expect(tr.source.find("Color4.new(0, 0, 0)") != std::string::npos,
+               "transpiler converts Color3.new() to Color4.new(0, 0, 0)");
+        expect(tr.source.find("Color4.new(0.1, 0.2, 0.3)") != std::string::npos,
+               "transpiler converts Color3.new(...) to Color4.new(...)");
+        expect(tr.source.find("workspace:FindChild(\"Baseplate\")") != std::string::npos,
+               "transpiler converts game.Workspace:FindFirstChild to workspace:FindChild");
+        expect(tr.source.find("ws:WaitChild(\"SpawnLocation\")") != std::string::npos,
+               "transpiler converts :WaitForChild to :WaitChild");
+        expect(tr.source.find("local pl = game:GetService(\"Players\")") != std::string::npos,
+               "transpiler preserves unsupported Players service usage");
+        expect(tr.source.find("FindFirstChildOfClass(\"Humanoid\")") != std::string::npos,
+               "transpiler preserves unsupported FindFirstChildOfClass");
+        expect(tr.source.find("FindFirstChildWhichIsA(\"BasePart\", true)") != std::string::npos,
+               "transpiler preserves unsupported FindFirstChildWhichIsA");
+        expect(tr.source.find("part:IsA(\"BaseCube\")") != std::string::npos,
+               "transpiler converts BasePart IsA to BaseCube");
+        expect(tr.source.find("model:GetDescendants()") != std::string::npos,
+               "transpiler preserves unsupported GetDescendants");
+        expect(!tr.warnings.empty(), "transpiler reports unsupported API warnings");
+        auto hasTranspileWarning = [&](const std::string& fragment) {
+            return std::any_of(tr.warnings.begin(), tr.warnings.end(), [&](const std::string& warning) {
+                return warning.find(fragment) != std::string::npos;
+            });
+        };
+        expect(hasTranspileWarning("Unsupported service: game:GetService(\"Players\")"),
+               "transpiler warns for unsupported Players service");
+        expect(hasTranspileWarning("FindFirstChildOfClass"),
+               "transpiler warns for unsupported class lookup");
+        expect(hasTranspileWarning("FindFirstChildWhichIsA"),
+               "transpiler warns for unsupported type lookup");
+        expect(hasTranspileWarning("GetDescendants"),
+               "transpiler warns for unsupported descendant enumeration");
+        expect(hasTranspileWarning("DescendantAdded"),
+               "transpiler warns for unsupported descendant event");
+        expect(hasTranspileWarning("GetAttribute") && hasTranspileWarning("SetAttribute"),
+               "transpiler warns for unsupported attribute methods");
+        expect(hasTranspileWarning("TakeDamage"),
+               "transpiler warns for unsupported Humanoid damage method");
+        expect(hasTranspileWarning("tick()"),
+               "transpiler warns for unsupported tick global");
+    }
+
+    // .rbxlx の Script が埋め込み出力＋トランスパイルされることの検証
+    {
+        const fs::path scriptRbxlx = work / "ScriptTest.rbxlx";
+        const fs::path scriptOut = work / "ScriptTest.rcbn";
+        const std::string xml =
+            "<roblox version=\"4\">\n"
+            "  <Item class=\"Workspace\" referent=\"RBX1\">\n"
+            "    <Properties><string name=\"Name\">Workspace</string></Properties>\n"
+            "    <Item class=\"Script\" referent=\"RBX2\">\n"
+            "      <Properties>\n"
+            "        <string name=\"Name\">HelloScript</string>\n"
+            "        <bool name=\"Disabled\">false</bool>\n"
+            "        <ProtectedString name=\"Source\"><![CDATA[local p = Instance.new(\"Part\")\n"
+            "local x = game.Workspace:FindFirstChild(\"Part\")\n"
+            "]]></ProtectedString>\n"
+            "      </Properties>\n"
+            "    </Item>\n"
+            "  </Item>\n"
+            "</roblox>\n";
+        {
+            std::ofstream ofs(scriptRbxlx, std::ios::binary);
+            ofs << xml;
+        }
+        const RbxlxConverter::Result scriptConv = RbxlxConverter::convertFile(scriptRbxlx, scriptOut);
+        expect(static_cast<bool>(scriptConv), "script rbxlx convertFile succeeds");
+        expect(!fs::exists(work / "ScriptTest_scripts"),
+               "no external _scripts directory created when embedded");
+
+        auto scriptScene = SceneLoader::loadSceneResult(scriptOut.string());
+        expect(static_cast<bool>(scriptScene), "script converted scene loads");
+        if (scriptScene && scriptScene.root) {
+            std::shared_ptr<Script> foundScript;
+            auto findScript = [&](auto& self, Instance* node) -> void {
+                for (auto& [n, ch] : node->children) {
+                    if (ch->IsA("Script") && ch->Name == "HelloScript") {
+                        foundScript = std::static_pointer_cast<Script>(ch);
+                        return;
+                    }
+                    self(self, ch.get());
+                }
+            };
+            findScript(findScript, scriptScene.root.get());
+            expect(foundScript != nullptr, "HelloScript found in loaded scene");
+            if (foundScript) {
+                expect(foundScript->IsEmbedded, "HelloScript is embedded");
+                expect(foundScript->Path.empty(), "HelloScript Path is empty");
+                expect(foundScript->Source.find("Instance.new(\"Cube\")") != std::string::npos &&
+                           foundScript->Source.find("workspace:FindChild(\"Part\")") != std::string::npos,
+                       "HelloScript source is transpiled");
+            }
+        }
+    }
+
+    // インポート時の警告は、対応する出力ノードか、削除された子の残存親へ記録する。
+    {
+        const fs::path warningRbxlx = work / "WarningTest.rbxlx";
+        const fs::path warningOut = work / "WarningTest.rcbn";
+        const std::string xml =
+            "<roblox version=\"4\">"
+            "<Item class=\"Workspace\" referent=\"RBX1\"><Properties>"
+            "<string name=\"Name\">Workspace</string></Properties>"
+            "<Item class=\"Part\" referent=\"RBX2\"><Properties>"
+            "<string name=\"Name\">AssetOwner</string>"
+            "</Properties><Item class=\"Texture\" referent=\"RBX3\"><Properties>"
+            "<string name=\"Name\">TextureWarning</string>"
+            "<Content name=\"Texture\"><url>rbxassetid://12345</url></Content>"
+            "</Properties></Item>"
+            "<Item class=\"Decal\" referent=\"RBX6\"><Properties>"
+            "<string name=\"Name\">EmptyDecal</string>"
+            "<Content name=\"Texture\"><null></null></Content>"
+            "</Properties></Item></Item>"
+            "<Item class=\"Script\" referent=\"RBX4\"><Properties>"
+            "<string name=\"Name\">WarningScript</string>"
+            "<ProtectedString name=\"Source\"><![CDATA["
+            "local humanoid = character:FindFirstChildOfClass(\"Humanoid\")\n"
+            "local unsupported = game:GetService(\"TweenService\")"
+            "]]></ProtectedString></Properties></Item>"
+            "<Item class=\"Atmosphere\" referent=\"RBX5\"><Properties>"
+            "<string name=\"Name\">DroppedAtmosphere</string>"
+            "</Properties></Item>"
+            "</Item></roblox>";
+        {
+            std::ofstream ofs(warningRbxlx, std::ios::binary);
+            ofs << xml;
+        }
+
+        const RbxlxConverter::Result warningConversion =
+            RbxlxConverter::convertFile(warningRbxlx, warningOut);
+        expect(static_cast<bool>(warningConversion),
+               "warning rbxlx converts successfully");
+        const auto hasWarning = [&](std::string_view fragment) {
+            return std::any_of(warningConversion.warnings.begin(),
+                warningConversion.warnings.end(), [&](const std::string& warning) {
+                    return warning.find(fragment) != std::string::npos;
+                });
+        };
+        expect(hasWarning("Texture.Texture: Roblox asset not imported"),
+               "Roblox asset warning is reported");
+        expect(hasWarning("FindFirstChildOfClass"),
+               "unsupported script API warning is reported");
+        expect(hasWarning("Unsupported service: game:GetService(\"TweenService\")"),
+               "unsupported Roblox services still produce a conversion warning");
+        expect(hasWarning("Skipped Atmosphere x1"),
+               "dropped class warning is reported");
+
+        if (warningConversion) {
+            const auto warningScene = SceneLoader::loadSceneResult(warningOut.string());
+            const auto findInstance = [&](auto& self, Instance* parent,
+                                          const std::string& name) -> Instance* {
+                if (!parent) return nullptr;
+                for (auto& [childName, child] : parent->children) {
+                    if (child->Name == name) return child.get();
+                    if (Instance* found = self(self, child.get(), name)) return found;
+                }
+                return nullptr;
+            };
+            Instance* loadedWorkspace = warningScene && warningScene.root
+                ? findInstance(findInstance, warningScene.root.get(), "Workspace")
+                : nullptr;
+            Instance* loadedTexture = warningScene && warningScene.root
+                ? findInstance(findInstance, warningScene.root.get(), "TextureWarning")
+                : nullptr;
+            Instance* loadedEmptyDecal = warningScene && warningScene.root
+                ? findInstance(findInstance, warningScene.root.get(), "EmptyDecal")
+                : nullptr;
+            Instance* loadedScript = warningScene && warningScene.root
+                ? findInstance(findInstance, warningScene.root.get(), "WarningScript")
+                : nullptr;
+            expect(loadedWorkspace && loadedWorkspace->isAssetRepairRequired() &&
+                       loadedTexture && loadedTexture->isAssetRepairRequired() &&
+                       loadedScript && loadedScript->isAssetRepairRequired(),
+                   "conversion warning labels survive YAML output and Scene loading");
+            expect(loadedTexture && !loadedTexture->assetRepairWarnings().empty(),
+                   "Roblox asset warning detail survives YAML output");
+            expect(loadedEmptyDecal && loadedEmptyDecal->isAssetRepairRequired() &&
+                       std::any_of(loadedEmptyDecal->assetRepairWarnings().begin(),
+                           loadedEmptyDecal->assetRepairWarnings().end(),
+                           [](const std::string& warning) {
+                               return warning.find("Texture content is empty") != std::string::npos;
+                           }),
+                   "empty Decal Texture is warned and its reason survives Scene loading");
+            expect(loadedWorkspace &&
+                       std::any_of(loadedWorkspace->assetRepairWarnings().begin(),
+                           loadedWorkspace->assetRepairWarnings().end(),
+                           [](const std::string& warning) {
+                               return warning.find("Atmosphere") != std::string::npos &&
+                                      warning.find("DroppedAtmosphere") != std::string::npos;
+                           }),
+                   "dropped child class and name are visible on its surviving parent");
+        }
+    }
+
     fs::remove_all(work, ec);
     std::cout << "[RbxlxConvert] " << (failures == 0 ? "all passed" : "failures present")
               << " (failures=" << failures << ")\n";
+    return failures == 0 ? 0 : 1;
+}
+
+static int runProcessPackagerRegression() {
+    namespace fs = std::filesystem;
+    const fs::path repo = fs::current_path();
+    const fs::path root = fs::temp_directory_path() / "recubin_process_packager_regression";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "assets/process", ec);
+    fs::create_directories(root / "assets/scripts", ec);
+    fs::create_directories(root / "assets/fonts", ec);
+    for (const char* font : {"MPLUS1p-Regular.ttf", "DotGothic16-Regular.ttf", "fa-solid-900.ttf"}) {
+        fs::copy_file(repo / "assets/fonts" / font, root / "assets/fonts" / font,
+                      fs::copy_options::overwrite_existing, ec);
+    }
+    ec.clear();
+    std::ofstream(root / "assets/process/source.cpp") << "void start() {}\n";
+    std::ofstream(root / "assets/process/runtime.dll", std::ios::binary) << "dll";
+    std::ofstream(root / "assets/scripts/child.luau") << "print('child')\n";
+    const auto scene = root / "scene.yaml";
+    std::ofstream(scene) <<
+        "recubin:\n  type: scene\n  version: 0\nRoot:\n  ClassName: System\n"
+        "  Name: System\n  Children:\n    - ClassName: Process\n"
+        "      Name: P\n      Properties:\n        ContentPath: assets/process/source.cpp\n"
+        "        DllPath: assets/process/runtime.dll\n      Children:\n"
+        "        - ClassName: Script\n          Name: ProcessChild\n          Properties:\n"
+        "            ContentPath: assets/scripts/child.luau\n";
+    const auto oldCwd = fs::current_path();
+    fs::current_path(root, ec);
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[ProcessPackager] " << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+    Packager::Config config;
+    config.gameName = "ProcessPackage";
+    config.outputDir = (root / "out").string();
+    config.scenePath = scene.filename().generic_string();
+#ifdef _WIN32
+    config.engineExePath = (repo / "build/windows/x64/release/Recubin.exe").string();
+#else
+    config.engineExePath = (repo / "build/Recubin").string();
+#endif
+    bool packaged = false;
+    try {
+        packaged = Packager::package(config, [](const std::string& message) {
+            std::cout << "[ProcessPackager] " << message << '\n';
+        });
+    } catch (const std::exception& exception) {
+        std::cerr << "[ProcessPackager] exception: " << exception.what() << '\n';
+    }
+    const fs::path packageRoot = root / "out" / "ProcessPackage";
+    const std::string packagedScene = FileLoader::readText(
+        fs::relative(packageRoot / "assets/scenes/ProcessPackage.rcbn", root).generic_string());
+    expect(packaged && !fs::exists(packageRoot / "assets/process/source.cpp") &&
+               fs::exists(packageRoot / "assets/process/runtime.dll") &&
+               packagedScene.find("assets/process/runtime.dll") != std::string::npos &&
+               fs::exists(packageRoot / "assets/scripts/child.luauc") &&
+               packagedScene.find("assets/scripts/child.luauc") != std::string::npos,
+           "Process source is omitted while DLL and child Script are packaged");
+    auto failureScene = [&](const char* name, const char* dll) {
+        const fs::path path = root / (std::string(name) + ".yaml");
+        std::ofstream out(path);
+        out << "recubin:\n  type: scene\n  version: 0\nRoot:\n  ClassName: System\n"
+               "  Children:\n    - ClassName: Process\n      Properties:\n        Enabled: true\n"
+            << "        DllPath: " << dll << "\n";
+        return path;
+    };
+    for (const auto& [name, dll] : {std::pair{"ProcessEmpty", "''"},
+                                    std::pair{"ProcessMissing", "assets/process/no.dll"}}) {
+        Packager::Config invalid = config;
+        invalid.gameName = name;
+        invalid.scenePath = failureScene(name, dll).filename().generic_string();
+        expect(!Packager::package(invalid, [](const std::string&) {}),
+               "enabled Process with empty or missing DLL is rejected");
+    }
+    fs::current_path(oldCwd, ec);
+    fs::remove_all(root, ec);
+    return failures == 0 ? 0 : 1;
+}
+
+static int runProcessRegression() {
+    namespace fs = std::filesystem;
+    int failures = 0;
+    const auto expect = [&](bool condition, const std::string& message) {
+        std::cout << "[Process] " << (condition ? "PASS: " : "FAIL: ")
+                  << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    expect(ProcessBuilder::compilerKindForPath("C:/toolchains/cl.exe") ==
+               ProcessBuilder::CompilerKind::Msvc &&
+           ProcessBuilder::compilerKindForPath("C:/toolchains/clang-cl.exe") ==
+               ProcessBuilder::CompilerKind::ClangCl &&
+           ProcessBuilder::compilerKindForPath("C:/toolchains/g++.exe") ==
+               ProcessBuilder::CompilerKind::Gnu &&
+           ProcessBuilder::compilerKindForPath("C:/toolchains/gcc.exe") ==
+               ProcessBuilder::CompilerKind::Gnu &&
+           !ProcessBuilder::compilerKindForPath("C:/toolchains/not-a-compiler.exe"),
+           "Process recognizes supported compiler selections");
+
+    auto process = std::make_shared<Process>();
+    process->Name = "NativeProcess";
+    YAML::Node sourcePath;
+    sourcePath = "native\\process.cpp";
+    process->setProperty("ContentPath", sourcePath);
+    YAML::Node dllPath;
+    dllPath = "native\\process.dll";
+    process->setProperty("DllPath", dllPath);
+    process->Enabled = false;
+    expect(process->Path == "native/process.cpp" && process->DllPath == "native/process.dll",
+           "Process normalizes source and DLL paths");
+
+    auto clone = std::dynamic_pointer_cast<Process>(process->clone());
+    expect(clone && clone->Path == process->Path && clone->DllPath == process->DllPath &&
+               clone->Enabled == process->Enabled,
+           "Process clone preserves persistent configuration");
+
+    auto root = std::make_shared<System>();
+    auto workspace = std::make_shared<Workspace>();
+    root->addChild(workspace);
+    workspace->addChild(process);
+    ProcessInstanceBridge bridge(root);
+    const auto callbacks = bridge.callbacks();
+    RCBNProcessInstanceHandle systemHandle{};
+    RCBNProcessInstanceHandle workspaceHandle{};
+    RCBNProcessInstanceHandle processHandle{};
+    expect(callbacks.getSystem(callbacks.userdata, &systemHandle) &&
+               callbacks.findChild(callbacks.userdata, systemHandle, "Workspace", &workspaceHandle) &&
+               callbacks.findChild(callbacks.userdata, workspaceHandle, "NativeProcess", &processHandle),
+           "Process bridge resolves System, Workspace, and Process handles");
+    RCBNProcessInstanceHandle parentHandle{};
+    expect(callbacks.getParent(callbacks.userdata, processHandle, &parentHandle) &&
+               parentHandle.id == workspaceHandle.id && parentHandle.generation == workspaceHandle.generation,
+           "Process bridge resolves the current parent");
+    expect(!callbacks.getParent(callbacks.userdata, systemHandle, &parentHandle),
+           "Process bridge reports no parent for the root");
+    expect(callbacks.isInstanceOf(callbacks.userdata, processHandle, "Process") &&
+               !callbacks.isInstanceOf(callbacks.userdata, processHandle, "Cube"),
+           "Process bridge enforces safe exact/derived type checks");
+    std::size_t requiredName = 0;
+    expect(callbacks.getName(callbacks.userdata, processHandle, nullptr, 0, &requiredName) &&
+               requiredName == std::string("NativeProcess").size(),
+           "Process bridge reports instance name length");
+    std::vector<char> nameBuffer(requiredName + 1, '\0');
+    expect(callbacks.getName(callbacks.userdata, processHandle, nameBuffer.data(),
+                             nameBuffer.size(), &requiredName) &&
+               std::string(nameBuffer.data()) == "NativeProcess",
+           "Process bridge reads instance name");
+    expect(callbacks.setName(callbacks.userdata, processHandle, "RenamedProcess") &&
+               process->Name == "RenamedProcess",
+           "Process bridge changes instance name");
+    RCBNProcessInstanceHandle cubeHandle{};
+    expect(callbacks.createInstance(callbacks.userdata, "Cube", &cubeHandle),
+           "Process bridge creates an unattached Instance");
+    expect(!callbacks.setParent(callbacks.userdata, cubeHandle, cubeHandle) &&
+               callbacks.isInstanceValid(callbacks.userdata, cubeHandle),
+           "rejected parent preserves unattached Instance ownership");
+    expect(
+               callbacks.setParent(callbacks.userdata, cubeHandle, workspaceHandle) &&
+               workspace->getChild("Cube") != nullptr,
+           "Process bridge creates an Instance and sets its parent");
+    const auto scenePath = std::filesystem::temp_directory_path() /
+        ("recubin_process_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()) + ".yaml");
+    const bool saved = SceneLoader::saveSceneResult(root.get(), scenePath.string());
+    auto loaded = SceneLoader::loadScene(scenePath.string());
+    auto loadedNode = loaded ? loaded->getChildByPath("Workspace\\RenamedProcess") : nullptr;
+    auto loadedProcess = loadedNode ? dynamic_cast<Process*>(loadedNode) : nullptr;
+    const std::string expectedProcessPath =
+#if RCBN_STORE_ABSOLUTE_ASSET_PATHS
+        AssetPath::toStored(std::filesystem::absolute(process->Path).lexically_normal());
+#else
+        process->Path;
+#endif
+    const std::string expectedProcessDllPath =
+#if RCBN_STORE_ABSOLUTE_ASSET_PATHS
+        AssetPath::toStored(std::filesystem::absolute(process->DllPath).lexically_normal());
+#else
+        process->DllPath;
+#endif
+    expect(saved && loadedProcess && loadedProcess->Path == expectedProcessPath &&
+               loadedProcess->DllPath == expectedProcessDllPath && !loadedProcess->Enabled,
+           "Process YAML save/load preserves source, DLL, and Enabled");
+
+    YAML::Node document = YAML::Load(FileLoader::readText(scenePath.string()));
+    std::vector<AssetDependencies::Dependency> dependencies;
+    AssetDependencies::collect(document, dependencies,
+                                scenePath.parent_path());
+    const auto hasDependency = [&](const std::string& source) {
+        return std::any_of(dependencies.begin(), dependencies.end(),
+            [&](const AssetDependencies::Dependency& dependency) {
+                return dependency.source == source;
+            });
+    };
+    expect(hasDependency(expectedProcessPath) && hasDependency(expectedProcessDllPath),
+           "AssetDependencies includes Process source and DLL for editor operations");
+
+    std::error_code error;
+    std::filesystem::remove(scenePath, error);
+    expect(!error, "temporary Process scene is removed");
+
+    const auto probe = fs::absolute("build/windows/x64/release/RecubinProcessWatchdogProbe.exe");
+    const auto heartbeatLog = fs::temp_directory_path() / "recubin_process_watchdog_heartbeat.log";
+    const auto timeoutLog = fs::temp_directory_path() / "recubin_process_watchdog_timeout.log";
+    if (fs::is_regular_file(probe)) {
+        const int heartbeatExit = PackageIntegrity::runProcess(probe.parent_path(),
+            "\"" + probe.filename().string() + "\" --heartbeat", heartbeatLog);
+        expect(heartbeatExit == 0, "watchdog heartbeat probe exits normally");
+        const int timeoutExit = PackageIntegrity::runProcess(probe.parent_path(),
+            "\"" + probe.filename().string() + "\" --timeout", timeoutLog);
+        expect(timeoutExit != 0, "watchdog timeout probe terminates the child process");
+    } else {
+        expect(false, "watchdog probe executable is available");
+    }
+    fs::remove(heartbeatLog, error);
+    fs::remove(timeoutLog, error);
+
+    const auto runtimeProbe = fs::absolute("build/windows/x64/release/RecubinProcessRuntimeProbe.exe");
+    const auto waitFixture = fs::absolute("build/windows/x64/release/RecubinProcessWaitFixture.dll");
+    const auto infiniteFixture = fs::absolute("build/windows/x64/release/RecubinProcessInfiniteFixture.dll");
+    const auto waitSource = fs::absolute("scripts/ProcessWaitFixture.cpp");
+    const auto infiniteSource = fs::absolute("app/src/ProcessInfiniteFixture.cpp");
+    const auto runtimeLog = fs::temp_directory_path() / "recubin_process_runtime_probe.log";
+    if (fs::is_regular_file(runtimeProbe) && fs::is_regular_file(waitFixture) &&
+        fs::is_regular_file(infiniteFixture)) {
+        const std::string probeExe = runtimeProbe.string();
+        expect(PackageIntegrity::runProcess(fs::current_path(),
+            "\"" + probeExe + "\" --handler \"" + waitFixture.string() + "\"", runtimeLog) == 0,
+            "ProcessHandler loads wait fixture and stops it");
+        expect(PackageIntegrity::runProcess(fs::current_path(),
+            "\"" + probeExe + "\" --handler-two \"" + waitFixture.string() + "\"", runtimeLog) == 0,
+            "ProcessHandler runs two instances from the same DLL");
+        expect(PackageIntegrity::runProcess(fs::current_path(),
+            "\"" + probeExe + "\" --manager \"" + waitFixture.string() +
+            "\" \"" + waitSource.string() + "\"", runtimeLog) == 0,
+            "ProcessRuntimeManager builds and runs wait fixture");
+        expect(PackageIntegrity::runProcess(fs::current_path(),
+            "\"" + probeExe + "\" --manager-infinite \"" + infiniteFixture.string() +
+            "\" \"" + infiniteSource.string() + "\"", runtimeLog) != 0,
+            "ProcessRuntimeManager watchdog terminates infinite fixture");
+    } else {
+        expect(false, "Process runtime fixture binaries are available");
+    }
+    fs::remove(runtimeLog, error);
     return failures == 0 ? 0 : 1;
 }
 
@@ -19416,6 +21001,117 @@ struct RegressionEntry {
     int (*runner)(int, char**);
     bool sceneHarness;
 };
+
+int runCollisionGroupRegression() {
+    int failures = 0;
+    auto check = [&](bool cond, const char* msg) {
+        if (!cond) {
+            std::cerr << "[FAIL] CollisionGroup: " << msg << "\n";
+            ++failures;
+        }
+    };
+
+    // 1. System のグループ登録・削除・衝突マトリックス
+    auto system = std::make_shared<System>();
+    check(system->getCollisionGroups().size() == 1 &&
+          system->getCollisionGroups().front() == "Default",
+          "Default group should exist initially");
+    check(!system->unregisterCollisionGroup("Default"),
+          "Default group cannot be unregistered");
+    check(system->registerCollisionGroup("Player"),
+          "Should register Player group");
+    check(system->registerCollisionGroup("Enemy"),
+          "Should register Enemy group");
+    check(!system->registerCollisionGroup("Player"),
+          "Duplicate group registration should return false");
+    check(system->areCollisionGroupsCollidable("Player", "Enemy"),
+          "Groups should be collidable by default");
+    check(system->setCollisionGroupsCollidable("Player", "Enemy", false),
+          "Should disable collision between Player and Enemy");
+    check(!system->areCollisionGroupsCollidable("Player", "Enemy"),
+          "Player and Enemy should not be collidable");
+    check(!system->areCollisionGroupsCollidable("Enemy", "Player"),
+          "Collision pair check should be symmetric");
+
+    // 2. BaseCube と派生クラスのプロパティ・clone・YAML 保存/読込
+    auto workspace = std::make_shared<Workspace>();
+    system->addChild(workspace);
+
+    auto cubeA = std::static_pointer_cast<BaseCube>(createBaseCubeInstance("Cube"));
+    cubeA->Name = "CubeA";
+    cubeA->setPosition(Vector3(0, 5, 0));
+    cubeA->setSize(Vector3(2, 2, 2));
+    cubeA->setCollisionGroup("Player");
+    workspace->addChild(cubeA);
+
+    auto sphereB = std::static_pointer_cast<BaseCube>(createBaseCubeInstance("Sphere"));
+    sphereB->Name = "SphereB";
+    sphereB->setPosition(Vector3(0, 1, 0));
+    sphereB->setSize(Vector3(4, 2, 4));
+    sphereB->Anchored = true;
+    sphereB->setCollisionGroup("Enemy");
+    workspace->addChild(sphereB);
+
+    auto cloned = std::dynamic_pointer_cast<Cube>(cubeA->clone());
+    check(cloned && cloned->CollisionGroup == "Player",
+          "Clone should preserve CollisionGroup");
+
+    const auto serialized = SceneLoader::serializeSceneResult(system.get());
+    check(serialized.success, "Scene serialization should succeed");
+    const auto tempPath = std::filesystem::temp_directory_path() / "recubin_collision_group_test.yaml";
+    {
+        std::ofstream out(tempPath, std::ios::binary);
+        out << serialized.yaml;
+    }
+    auto loadedSystem = std::make_shared<System>();
+    SceneLoader::LoadContext loadCtx;
+    loadCtx.registerMergeInstance("System", loadedSystem);
+    const auto loadRes = SceneLoader::loadSceneResult(tempPath.string(), loadCtx);
+    std::error_code ec;
+    std::filesystem::remove(tempPath, ec);
+    check(loadRes.status == SceneLoader::LoadStatus::Success,
+          "Scene load should succeed");
+    check(!loadedSystem->areCollisionGroupsCollidable("Player", "Enemy"),
+          "Loaded system should preserve non-collidable pair");
+    auto loadedWs = std::dynamic_pointer_cast<Workspace>(
+        loadedSystem->getChildByPath("Workspace") ? loadedSystem->getChildByPath("Workspace")->shared_from_this() : nullptr);
+    auto loadedCubeA = (loadedWs && loadedWs->getChildByPath("CubeA"))
+        ? std::dynamic_pointer_cast<BaseCube>(loadedWs->getChildByPath("CubeA")->shared_from_this())
+        : nullptr;
+    check(loadedCubeA && loadedCubeA->CollisionGroup == "Player",
+          "Loaded CubeA should preserve CollisionGroup");
+
+    // 3. Box3D 物理ステップで非衝突グループがすり抜け、Raycast はヒットすること
+    auto physics = std::make_shared<Physics>();
+    physics->init();
+    workspace->setPhysicsEngine(physics.get());
+    physics->createActor(cubeA);
+    physics->createActor(sphereB);
+
+    for (int i = 0; i < 60; ++i) {
+        physics->update(*workspace, 1.0f / 60.0f);
+    }
+    check(cubeA->getPosition().y < 0.0f,
+          "Non-collidable groups should pass through each other");
+
+    RaycastHit hit;
+    const bool rayHit = physics->raycast(Vector3(0, 10, 0), Vector3(0, -1, 0), 30.0f, hit);
+    check(rayHit && hit.instance == sphereB.get(),
+          "Raycast should still hit non-collidable group");
+
+    // 4. 衝突を有効に戻すと反発すること
+    system->setCollisionGroupsCollidable("Player", "Enemy", true);
+    cubeA->teleportTo(Vector3(0, 5, 0));
+    physics->setLinearVelocity(*cubeA, Vector3(0, 0, 0));
+    for (int i = 0; i < 60; ++i) {
+        physics->update(*workspace, 1.0f / 60.0f);
+    }
+    check(cubeA->getPosition().y >= 1.5f,
+          "Collidable groups should rest on top of each other");
+
+    workspace->setPhysicsEngine(nullptr);
+    return failures == 0 ? 0 : 1;
+}
 
 int dedicatedReturn(int result);
 
@@ -19433,11 +21129,17 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--motor6d-gyro-regression", runMotor6DGyroRegression),
         REG("--ragdoll-motor-recovery-regression", runRagdollMotorRecoveryRegression),
         REG("--character-hover-regression", runCharacterHoverRegression),
+#if defined(RCBN_BETA_CHARACTER_INERTIA) && RCBN_BETA_CHARACTER_INERTIA
         REG("--moving-platform-regression", runMovingPlatformRegression),
+#endif
         REG("--free-camera-stop-regression", runFreeCameraStopRegression),
+        REG("--active-camera-regression", runActiveCameraRegression),
+        REG("--character-cube-fling-probe", runCharacterCubeFlingProbe),
+        REG("--character-cube-gap-regression", runCharacterCubeGapRegression),
         REG("--default-camera-mode-regression", runDefaultCameraModeRegression),
         REG("--scene-load-transaction-regression", runSceneLoadTransactionRegression),
         REG("--system-extension-regression", runSystemExtensionRegression),
+        REG("--collision-group-regression", runCollisionGroupRegression),
         REG("--program-ipc-regression", runProgramIpcRegression),
         REG("--scene-hierarchy-grouping-regression", runSceneHierarchyGroupingRegression),
         REG("--gui-automation-regression", runGuiAutomationRegression),
@@ -19451,6 +21153,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--motor-axle-regression", runMotorAxleRegression),
         REG("--spring-prismatic-regression", runSpringPrismaticRegression),
         REG("--script-extension-regression", runScriptExtensionRegression),
+        REG("--embedded-script-regression", runEmbeddedScriptRegression),
         REG("--physics-lifecycle-regression", runPhysicsLifecycleRegression),
         REG("--constraint-rebind-regression", runConstraintRebindRegression),
         REG("--terrain-instance-regression", runTerrainInstanceRegression),
@@ -19467,6 +21170,9 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--viewport-helper-regression", runViewportHelperRegression),
         REG("--autosave-regression", runAutosaveRegression),
         REG("--asset-path-regression", runAssetPathRegression),
+        REG("--asset-repair-highlight-regression", runAssetRepairHighlightRegression),
+        REG("--scene-asset-copy-regression", runSceneAssetCopyRegression),
+        REG("--deterministic-rcbn-serialization-regression", runDeterministicRcbnSerializationRegression),
         REG("--rbxlx-convert-regression", runRbxlxConvertRegression),
         REG("--app-image-regression", runAppImageRegression),
         REG("--runtime-launch-args-regression", runRuntimeLaunchArgsRegression),
@@ -19483,6 +21189,8 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--network-avatar-regression", runNetworkAvatarRegression),
         REG("--character-tick-control-regression", runCharacterTickControlRegression),
         REG("--physical-file-instance-regression", runPhysicalFileInstanceRegression),
+        REG("--process-packager-regression", runProcessPackagerRegression),
+        REG("--process-regression", runProcessRegression),
         REG("--property-text-input-regression", runPropertyTextInputRegression),
         REG("--string-value-regression", runStringValueRegression),
         REG("--property-schema-regression", runPropertySchemaRegression),

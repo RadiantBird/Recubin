@@ -17,10 +17,11 @@
 
 namespace {
 struct Target { ImVec2 min{}, max{}; ImGuiID id=0; bool visible=false; std::uint64_t frame=0; };
-enum class Kind { Move, Click, RightClick, Type, Key, Mouse, Down, Up, Wheel, Wait, Focus, Capture, Quit, State, Profile, ScriptProfile, WaitFrames };
-struct Action { Kind kind{}; std::string target,text,path; ImVec2 point{}; int button=0; ImGuiKey key=ImGuiKey_None; std::vector<ImGuiKey> modifiers; float x=0,y=0; std::uint64_t timeout=600,deadline=0; };
+enum class Kind { Move, Click, RightClick, Type, Key, Mouse, Down, Up, Wheel, Wait, Focus, Capture, SaveAs, Quit, State, Profile, ScriptProfile, WaitFrames };
+struct Action { Kind kind{}; std::string target,text,path; bool copyAssets=false; ImVec2 point{}; int button=0; ImGuiKey key=ImGuiKey_None; std::vector<ImGuiKey> modifiers; float x=0,y=0; std::uint64_t timeout=600,deadline=0; };
 std::atomic_bool enabledFlag{false},hiddenFlag{false},quitFlag{false},started{false}; std::mutex mutex; std::deque<Action> queue; std::unordered_map<std::string,Target> current,published; Action active{}; bool activeValid=false,tapRelease=false,rightClickPressPending=false; std::uint64_t frame=0;
 std::unordered_map<std::string, std::string> currentTextValues, publishedTextValues;
+std::function<bool(const std::string&, bool)> saveAsHandler;
 void report(bool ok,const std::string& s){(ok?std::cout:std::cerr)<<"[UIAUTO] "<<(ok?"OK ":"ERROR ")<<s<<'\n'<<std::flush;}
 bool uintValue(std::string_view s,std::uint64_t& v){auto r=std::from_chars(s.data(),s.data()+s.size(),v);return r.ec==std::errc{}&&r.ptr==s.data()+s.size();}
 bool floatValue(std::string_view s,float& v){auto r=std::from_chars(s.data(),s.data()+s.size(),v);return r.ec==std::errc{}&&r.ptr==s.data()+s.size();}
@@ -188,6 +189,10 @@ bool parseCommand(std::string_view line, Action& parsedAction,
         action.kind = Kind::Capture;
         action.text = t[1];
         action.path = t[2];
+    } else if (t[0] == "save_as" && t.size() == 3) {
+        action.kind = Kind::SaveAs;
+        action.path = t[1];
+        action.copyAssets = t[2] == "copy";
     }
     else ok = false;
     if (!ok) return false;
@@ -206,7 +211,7 @@ bool enqueueCommand(std::string_view line) {
         return false;
     }
     if (immediateCommand == "help") {
-        report(true, "help targets state profile script_profile wait_frames wait move click right_click type key mouse mouse_down mouse_up wheel focus_window capture capture_window quit");
+        report(true, "help targets state profile script_profile wait_frames wait move click right_click type key mouse mouse_down mouse_up wheel focus_window capture capture_window save_as quit");
         return true;
     }
     if (immediateCommand == "targets") {
@@ -340,6 +345,14 @@ void beforeNewFrame() {
     } else if (action.kind == Kind::Focus || action.kind == Kind::Capture) {
         active = action;
         activeValid = true;
+    } else if (action.kind == Kind::SaveAs) {
+        if (!saveAsHandler) {
+            report(false, "save_as unavailable");
+        } else if (saveAsHandler(action.path, action.copyAssets)) {
+            report(true, "save_as " + action.path + (action.copyAssets ? " copy" : " keep"));
+        } else {
+            report(false, "save_as failed " + action.path);
+        }
     } else if (action.kind == Kind::State) {
         report(true, "state " + stateJson());
     } else if (action.kind == Kind::Profile) {
@@ -384,4 +397,5 @@ void completeCapture(std::string_view path, bool success, std::string_view error
 }
 
 bool enabled(){return enabledFlag.load();}
+void registerSaveAsHandler(std::function<bool(const std::string&, bool)> handler){std::lock_guard lock(mutex);saveAsHandler=std::move(handler);}
 }

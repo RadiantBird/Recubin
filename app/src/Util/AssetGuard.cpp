@@ -38,8 +38,9 @@ bool allow(const std::string& path) {
     // 相対パスはルート基準で解決。絶対パスはそのまま正規化される。
     // フォールバックでも lexically_normal で `..` を必ず畳み込む（脱出検出のため）。
     const fs::path storedPath = AssetPath::fromStored(path);
-    fs::path resolved = fs::weakly_canonical(s_root / storedPath, ec);
-    if (ec) resolved = (s_root / storedPath).lexically_normal();
+    const fs::path candidate = storedPath.is_absolute() ? storedPath : s_root / storedPath;
+    fs::path resolved = fs::weakly_canonical(candidate, ec);
+    if (ec) resolved = candidate.lexically_normal();
 
     if (!isWithin(s_root, resolved)) {
         RCBN_WARN("Blocked out-of-root asset path: " << path

@@ -15,11 +15,13 @@
 #include <Instances/MeshCube.hpp>
 #include <Instances/Decal.hpp>
 #include <Instances/Weld.hpp>
+#include <Instances/Camera.hpp>
 #include <Core/SystemState.hpp>
 #include <Core/GameGuiDrawing.hpp>
 #include <Core/Physics.hpp>
 #include <Core/Terrain.hpp>
 #include <Core/TerrainStreamer.hpp>
+#include <Util/Logger.hpp>
 #include <Core/SceneRuntime.hpp>
 #include <algorithm>
 #include <cmath>
@@ -48,30 +50,87 @@ ViewportPanel::~ViewportPanel() {
 Quaternion ViewportPanel::ownCamRot() const {
     Quaternion qYaw   = Quaternion::fromAxisAngle(Vector3(0.0f, 1.0f, 0.0f), m_camYaw);
     Quaternion qPitch = Quaternion::fromAxisAngle(Vector3(1.0f, 0.0f, 0.0f), m_camPitch);
-    return qYaw * qPitch;
+    return qYaw * qPitch * m_camRoll;
 }
 
-Vector3 ViewportPanel::camPos() const     { return m_useOwnCamera ? m_camPos : user->cpos; }
-Vector3 ViewportPanel::camForward() const { return m_useOwnCamera ? ownCamRot().getForward() : user->forward; }
-Vector3 ViewportPanel::camRight() const   { return m_useOwnCamera ? ownCamRot().getRight()   : user->right; }
-Vector3 ViewportPanel::camUp() const      { return m_useOwnCamera ? ownCamRot().getUp()      : user->up; }
+Vector3 ViewportPanel::camPos() const {
+    if (m_useOwnCamera) return m_camPos;
+    if (user && user->getActiveCamera()) return user->getActiveCamera()->getCFrame().Position;
+    return user ? user->cpos : Vector3{};
+}
+Vector3 ViewportPanel::camForward() const {
+    if (m_useOwnCamera) return ownCamRot().getForward();
+    if (user && user->getActiveCamera()) return user->getActiveCamera()->getCFrame().Rotation.getForward();
+    return user ? user->forward : Vector3(0, 0, -1);
+}
+Vector3 ViewportPanel::camRight() const {
+    if (m_useOwnCamera) return ownCamRot().getRight();
+    if (user && user->getActiveCamera()) return user->getActiveCamera()->getCFrame().Rotation.getRight();
+    return user ? user->right : Vector3(1, 0, 0);
+}
+Vector3 ViewportPanel::camUp() const {
+    if (m_useOwnCamera) return ownCamRot().getUp();
+    if (user && user->getActiveCamera()) return user->getActiveCamera()->getCFrame().Rotation.getUp();
+    return user ? user->up : Vector3(0, 1, 0);
+}
 
 // userカメラの位置/向きから独立カメラを初期化（yaw/pitchをforwardから復元）
 void ViewportPanel::initOwnCameraFrom(const User& u) {
-    m_camPos = u.cpos;
-    Vector3 f = u.forward;
+    setOwnCameraFrame(u.getCameraCFrame());
+}
+
+void ViewportPanel::setOwnCameraFrame(const CFrame& frame) {
+    m_camPos = frame.Position;
+    Vector3 f = frame.Rotation.getForward();
     float fy = std::clamp(f.y, -1.0f, 1.0f);
     m_camPitch = std::asin(fy) * 180.0f / 3.14159265f;
     m_camYaw   = std::atan2(-f.x, -f.z) * 180.0f / 3.14159265f;
+    m_camRoll = Quaternion();
+    m_camRoll = ownCamRot().conjugate() * frame.Rotation;
 }
 
+void ViewportPanel::initOwnCameraFrom(const Camera& camera, Workspace* targetWorkspace) {
+    if (!m_useOwnCamera && user) {
+        user->setControlMode(User::ControlMode::Free);
+        user->setFreeCameraFrom(camera);
+        return;
+    }
+    m_useOwnCamera = true;
+    onSceneWorkspaceChanged(targetWorkspace);
+    setOwnCameraFrame(camera.getCFrame());
+}
 
+void ViewportPanel::onSceneWorkspaceChanged(Workspace* newWorkspace) {
+    if (m_ownCamDragging && user) {
+        user->endExternalCameraDrag();
+        m_ownCamDragging = false;
+    }
+    workspace = newWorkspace;
+    if (m_useOwnCamera) {
+        m_ownWorkspace.reset();
+        if (newWorkspace) {
+            m_ownWorkspace = std::static_pointer_cast<Workspace>(newWorkspace->shared_from_this());
+        }
+    }
+    m_noSignal = false;
+    m_noSignalReason.clear();
+    m_lastSignalLog.clear();
+}
 
-
-
-
-
-
+void ViewportPanel::drawNoSignal(const ViewportLayout& layout) {
+    if (!m_noSignal) return;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(layout.contentOrigin,
+                        ImVec2(layout.contentOrigin.x + layout.width,
+                               layout.contentOrigin.y + layout.height),
+                        IM_COL32(30, 70, 170, 255));
+    const ImVec2 center(layout.contentOrigin.x + layout.width * 0.5f,
+                        layout.contentOrigin.y + layout.height * 0.5f);
+    const char* label = "No Signal";
+    const ImVec2 textSize = ImGui::CalcTextSize(label);
+    draw->AddText(ImVec2(center.x - textSize.x * 0.5f, center.y - textSize.y * 0.5f),
+                  IM_COL32(255, 255, 255, 255), label);
+}
 
 void ViewportPanel::onRender() {
     // パディングを削除してゲームビューをパネルに密着させる
@@ -92,11 +151,17 @@ void ViewportPanel::onRender() {
 
     const ViewportLayout layout = renderLayoutAndScene();
     updateViewportFocus();
-    updateOwnCameraInput();
+    if (m_noSignal) {
+        endOwnCameraDrag();
+    } else {
+        updateOwnCameraInput();
+    }
     // ツールバーのGUIタブ中は画面GUIだけを編集し、3Dのクリック操作（ブラシ・Weld・選択・
     // 矩形選択・ギズモ・自由ドラッグ・ピボット）を止める。GUIタブ以外ではGUIはクリックを素通りする
-    updateGuiEdit(layout);
-    if (isGuiEditMode()) {
+    if (m_noSignal) {
+        drawFocusBorder();
+    } else if (isGuiEditMode()) {
+        updateGuiEdit(layout);
         drawFocusBorder();
     } else {
         const bool terrainBrushActive = updateTerrainBrush(layout);
@@ -118,7 +183,7 @@ void ViewportPanel::onRender() {
         }
         handlePivotShortcut(layout);
     }
-    handleFocusShortcut();
+    if (!m_noSignal) handleFocusShortcut();
 
     ImGuizmo::PopID();
     ImGui::PopStyleVar();
@@ -140,12 +205,45 @@ ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
     if (avail.x < 1.0f) avail.x = 1.0f;
     if (avail.y < 1.0f) avail.y = 1.0f;
 
+
+    const auto ownWorkspace = m_ownWorkspace.lock();
+    Workspace* renderWorkspace = nullptr;
+    if (!m_useOwnCamera) {
+        auto camera = user ? user->getActiveCamera() : nullptr;
+        renderWorkspace = camera ? camera->getReferencedWorkspace() : nullptr;
+        workspace = renderWorkspace;
+        if (!renderWorkspace && user) {
+            user->m_gameVpW = 0;
+            user->m_gameVpH = 0;
+        }
+        m_noSignal = !camera || !renderWorkspace;
+        m_noSignalReason = !camera ? (user && user->getControlMode() == User::ControlMode::Free
+            ? "User.FreeCamera is unset" : "User.Camera is unset") :
+            (!renderWorkspace ? "Active Camera '" + camera->Name + "' Workspace '" +
+                camera->WorkspacePath + "' is unset or invalid" : "");
+    } else {
+        if (ownWorkspace && !ownWorkspace->Parent.expired()) {
+            renderWorkspace = ownWorkspace.get();
+        }
+        workspace = renderWorkspace;
+        m_noSignal = renderWorkspace == nullptr;
+        m_noSignalReason = m_noSignal ? "FreeCamera has no Workspace" : "";
+    }
+    if (m_noSignal) {
+        if (m_noSignalReason != m_lastSignalLog) {
+            RCBN_WARN("ViewportPanel: " << m_noSignalReason);
+            m_lastSignalLog = m_noSignalReason;
+        }
+    } else {
+        m_lastSignalLog.clear();
+    }
+
     // System.BaseResolution のアスペクト比を維持したレターボックスサイズを計算
     // (System が見つからない/不正な場合は既定 1920x1080 のアスペクトにフォールバック)
     float baseW = 1920.f, baseH = 1080.f;
     bool useFixedResolution = true;
-    if (workspace) {
-        if (auto parent = workspace->Parent.lock(); parent && parent->IsA("System")) {
+    if (renderWorkspace) {
+        if (auto parent = renderWorkspace->Parent.lock(); parent && parent->IsA("System")) {
             auto* sys = static_cast<System*>(parent.get());
             if (sys->BaseResolution.x > 0.f) baseW = sys->BaseResolution.x;
             if (sys->BaseResolution.y > 0.f) baseH = sys->BaseResolution.y;
@@ -159,7 +257,7 @@ ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     ViewportRenderDesc sceneRequest;
-    sceneRequest.workspace          = workspace;
+    sceneRequest.workspace          = renderWorkspace;
     sceneRequest.primarySelection   = selectedInstance ? *selectedInstance : nullptr;
     sceneRequest.selectionTargets   = selectedInstances;
     const ImGuiViewport* currentViewport = ImGui::GetWindowViewport();
@@ -183,7 +281,7 @@ ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
     sceneRequest.renderPhysicsDebug   = showPhysicsDebug;
     sceneRequest.renderRenderingDebug = showRenderingDebug;
     sceneRequest.isFocused            = isViewportFocused;
-    const ViewportImage image = renderScene(sceneRequest);
+    const ViewportImage image = m_noSignal ? ViewportImage{} : renderScene(sceneRequest);
 
     // パネルの画面座標原点（タイトルバー分を除いた正確な左上）
     ImVec2 panelOrigin;
@@ -214,7 +312,7 @@ ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
     }
 
     // ゲーム内 GUI をビューポート上に重ねて描画
-    if (workspace && m_sceneRenderer) {
+    if (renderWorkspace && m_sceneRenderer && !m_noSignal) {
         GameGuiRenderContext guiContext = GameGuiDrawing::makeContext(
             contentOrigin.x, contentOrigin.y, static_cast<float>(w), static_cast<float>(h),
             camPos(), camForward(), camRight(), camUp(),
@@ -232,7 +330,7 @@ ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
                                   (ImGui::IsWindowFocused() || focusClick);
         const ImVec2 contentEnd(contentOrigin.x + w, contentOrigin.y + h);
         ImGui::PushClipRect(contentOrigin, contentEnd, true);
-        m_sceneRenderer->renderGameGui(*workspace, user, guiContext, inputEnabled);
+        m_sceneRenderer->renderGameGui(*renderWorkspace, user, guiContext, inputEnabled);
         ImGui::PopClipRect();
     }
 
@@ -256,6 +354,7 @@ ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
     layout.width = w;
     layout.height = h;
     layout.uniformGuiScale = !useFixedResolution;
+    drawNoSignal(layout);
     return layout;
 }
 
@@ -312,8 +411,10 @@ void ViewportPanel::updateOwnCameraInput() {
         } else if (rightDown) {
             double dx = 0.0, dy = 0.0;
             user->sampleExternalCameraDrag(dx, dy);
-            m_camYaw   -= static_cast<float>(dx) * user->mouseRotationSpeed;
-            m_camPitch -= static_cast<float>(dy) * user->mouseRotationSpeed;
+            const float rotationSpeed = user->getCamera()
+                ? user->getCamera()->mouseRotationSpeed : user->mouseRotationSpeed;
+            m_camYaw   -= static_cast<float>(dx) * rotationSpeed;
+            m_camPitch -= static_cast<float>(dy) * rotationSpeed;
             if (m_camPitch >  89.0f) m_camPitch =  89.0f;
             if (m_camPitch < -89.0f) m_camPitch = -89.0f;
         } else {
@@ -333,7 +434,9 @@ void ViewportPanel::updateOwnCameraInput() {
         }
         // ホバー中ホイールで前後ドリー
         if (isHoveringViewport && io.MouseWheel != 0.0f) {
-            m_camPos = m_camPos + camForward() * (io.MouseWheel * user->mouseZoomSpeed);
+            const float zoomSpeed = user->getCamera()
+                ? user->getCamera()->mouseZoomSpeed : user->mouseZoomSpeed;
+            m_camPos = m_camPos + camForward() * (io.MouseWheel * zoomSpeed);
         }
     }
 }
@@ -1407,7 +1510,7 @@ void ViewportPanel::handlePivotShortcut(const ViewportLayout& layout) {
 
 void ViewportPanel::handleFocusShortcut() {
     if (isViewportFocused && user && selectedInstance && *selectedInstance
-            && ImGui::IsKeyPressed(ImGuiKey_F)) {
+            && ImGui::IsKeyPressed(ImGuiKey_F) && !ImGui::GetIO().KeyCtrl) {
         Instance* inst = *selectedInstance;
         if (inst->IsA("Spatial")) {
             Spatial* s = static_cast<Spatial*>(inst);

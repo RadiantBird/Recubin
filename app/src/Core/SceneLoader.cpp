@@ -1,9 +1,11 @@
+#include <optional>
 #include <Core/SceneLoader.hpp>
 #include <Core/FileLoader.hpp>
 #include <Core/BaseCubeFactory.hpp>
 #include <Instances/System.hpp>
 #include <Instances/TextFile.hpp>
 #include <Instances/Workspace.hpp>
+#include <Instances/Camera.hpp>
 #include <Instances/Spatial.hpp>
 #include <Instances/MeshCube.hpp>
 #include <Instances/LiquidCube.hpp>
@@ -23,12 +25,14 @@
 #include <Instances/AppImage.hpp>
 #include <Core/PhysicalFileInstanceRegistry.hpp>
 #include <functional>
+#include <algorithm>
 #include <Instances/SignalEvent.hpp>
 #include <Instances/Humanoid.hpp>
 #include <Instances/PathfindingService.hpp>
 #include <Instances/MaterialService.hpp>
 #include <Instances/MaterialInstance.hpp>
 #include <Core/PropertyRegistry.hpp>
+#include <Core/AssetDependencies.hpp>
 #include <Instances/Animation.hpp>
 #include <Instances/StarterCharacter.hpp>
 #include <Instances/Skybox.hpp>
@@ -76,12 +80,14 @@
 #include <Util/Logger.hpp>
 #include <Util/AtomicFile.hpp>
 #include <Util/AssetPath.hpp>
+#include <Util/InstanceOrdering.hpp>
 #include <iostream>
 #include <fstream>
 #include <memory>
 #include <filesystem>
 #include <vector>
 #include <cctype>
+#include <stdexcept>
 
 #ifdef _WIN32
 #include <windows26.h>
@@ -147,6 +153,18 @@ bool isRuntimeCharacterInstance(const Instance* instance) {
            isCanonicalRuntimeCharacterName(instance->Name);
 }
 
+std::vector<Instance*> serializedChildren(Instance& parent) {
+    std::vector<Instance*> children;
+    children.reserve(parent.children.size());
+    for (const auto& entry : parent.children) {
+        const auto& child = entry.second;
+        if (child && !child->IsA("ChatService"))
+            children.push_back(child.get());
+    }
+    InstanceOrdering::sortForSerialization(children);
+    return children;
+}
+
 }
 
 namespace {
@@ -204,6 +222,29 @@ SceneLoader::LoadResult SceneLoader::loadSceneResult(
                 return result;
             }
             result.metadata.version = version;
+            // assetRoot was added without changing the scene format version;
+            // scenes that do not contain it retain the legacy cwd behavior.
+            if (header["assetRoot"] && !header["assetRoot"].IsScalar()) {
+                result.status = LoadStatus::InvalidType;
+                result.message = "Scene assetRoot must be a scalar relative path";
+                return result;
+            }
+            if (header["assetRoot"] && header["assetRoot"].IsScalar()) {
+                result.metadata.assetRoot = header["assetRoot"].as<std::string>();
+                const bool validAssetRoot =
+#if RCBN_STORE_ABSOLUTE_ASSET_PATHS
+                    AssetPath::fromStored(result.metadata.assetRoot).is_absolute() ||
+                    AssetPath::isPortableRelative(result.metadata.assetRoot);
+#else
+                    AssetPath::isPortableRelative(result.metadata.assetRoot);
+#endif
+                if (!result.metadata.assetRoot.empty() && !validAssetRoot) {
+                    result.status = LoadStatus::InvalidType;
+                    result.message = "Scene assetRoot must be an absolute or portable relative path: " +
+                        result.metadata.assetRoot;
+                    return result;
+                }
+            }
             const auto migrations = header["migrations"];
             const auto bindingMigration = migrations
                 ? migrations["character_animation_bindings"] : YAML::Node();
@@ -218,6 +259,8 @@ SceneLoader::LoadResult SceneLoader::loadSceneResult(
             if (walk && walk["ContentPath"])
                 result.metadata.legacyWalkContentPath = walk["ContentPath"].as<std::string>();
         }
+        AssetPath::ScopedSceneAssetBaseDirectory assetBaseScope(
+            AssetPath::sceneAssetBaseDirectory(filePath, result.metadata.assetRoot));
         if (!config["Root"]) {
             std::cerr << "[SceneLoader] Error: No Root defined in " << filePath << std::endl;
             result.status = LoadStatus::MissingRoot;
@@ -338,6 +381,18 @@ std::shared_ptr<Instance> SceneLoader::parseInstance(
             return nullptr;
         }
     }
+    instance->setAssetRepairRequired(
+        node["AssetRepairRequired"] ? node["AssetRepairRequired"].as<bool>() : false);
+    instance->setAssetRepairWarnings({});
+    if (node["AssetRepairWarnings"] && node["AssetRepairWarnings"].IsSequence()) {
+        for (const auto& warningNode : node["AssetRepairWarnings"]) {
+            if (warningNode.IsScalar()) {
+                instance->addAssetRepairWarning(warningNode.as<std::string>());
+            }
+        }
+    }
+    instance->setHasMissingAssetReference(false);
+    instance->setMissingAssetReferences({});
 
     // プロパティの設定
     if (node["Properties"]) {
@@ -393,6 +448,17 @@ std::shared_ptr<Instance> SceneLoader::parseInstance(
             tool->setLegacyGripOffset(CFrame(legacyGripPosition, legacyGripRotation));
         }
     }
+    if (instance->IsA("Script") && node["Embedded"]) {
+        const bool embedded = node["Embedded"].as<bool>();
+        instance->setProperty("Embedded", YAML::Node(embedded));
+        if (embedded) {
+            if (!node["EmbeddedSource"] || !node["EmbeddedSource"].IsScalar()) {
+                throw std::runtime_error(
+                    "Embedded Script '" + className + "' is missing scalar EmbeddedSource");
+            }
+            instance->setProperty("EmbeddedSource", node["EmbeddedSource"]);
+        }
+    }
     if (className == "Terrain" &&
         (!node["Properties"] || !node["Properties"]["DataPath"])) {
         // DataPath導入前の旧形式だけは従来のterrainディレクトリを
@@ -409,6 +475,30 @@ std::shared_ptr<Instance> SceneLoader::parseInstance(
     if (!isMergeInstance && node["Name"]) {
         instance->Name = node["Name"].as<std::string>();
     }
+
+    YAML::Node instanceAssetNode(YAML::NodeType::Map);
+    for (auto it = node.begin(); it != node.end(); ++it) {
+        const std::string key = it->first.as<std::string>();
+        if (key != "Children") {
+            instanceAssetNode[key] = it->second;
+        }
+    }
+    std::vector<AssetDependencies::Dependency> assetDependencies;
+    AssetDependencies::collect(
+        instanceAssetNode, assetDependencies, AssetPath::sceneAssetBaseDirectory());
+    bool hasMissingAssetReference = false;
+    for (const AssetDependencies::Dependency& dependency : assetDependencies) {
+        if (dependency.exists) continue;
+
+        hasMissingAssetReference = true;
+        const char* expectedKind = dependency.directory ? "directory" : "file";
+        instance->addMissingAssetReference(
+            std::string("Missing ") + expectedKind + " dependency: " + dependency.source);
+        RCBN_WARN("[SceneLoader] " << instance->getClassName() << " \""
+                  << instance->Name << "\" has missing " << expectedKind
+                  << " asset dependency \"" << dependency.source << "\"");
+    }
+    instance->setHasMissingAssetReference(hasMissingAssetReference);
 
     // 子要素の解析
     if (node["Children"]) {
@@ -429,6 +519,7 @@ std::shared_ptr<Instance> SceneLoader::createInstance(const std::string& classNa
         return physicalFile;
     if (className == "System")    return std::make_shared<System>();
     if (className == "Workspace") return std::make_shared<Workspace>();
+    if (className == "Camera") return std::make_shared<Camera>();
     if (className == "PathfindingService") return std::make_shared<PathfindingService>();
     if (className == "MaterialService") return std::make_shared<MaterialService>();
     if (className == "Material")  return std::make_shared<MaterialInstance>();
@@ -637,6 +728,16 @@ void SceneLoader::saveNode(YAML::Emitter& out, Instance* inst) {
     out << YAML::BeginMap;
     out << YAML::Key << "ClassName" << YAML::Value << inst->getClassName();
     out << YAML::Key << "Name"      << YAML::Value << inst->Name;
+    if (inst->isAssetRepairRequired()) {
+        out << YAML::Key << "AssetRepairRequired" << YAML::Value << true;
+    }
+    if (!inst->assetRepairWarnings().empty()) {
+        out << YAML::Key << "AssetRepairWarnings" << YAML::Value << YAML::BeginSeq;
+        for (const auto& warning : inst->assetRepairWarnings()) {
+            out << warning;
+        }
+        out << YAML::EndSeq;
+    }
 
     // プロパティ
     const bool hasSchemaProperties = !PropertyRegistry::collectApplicableSchema(inst).empty();
@@ -685,6 +786,8 @@ void SceneLoader::saveNode(YAML::Emitter& out, Instance* inst) {
                     out << YAML::EndSeq;
                 }
             }
+            if (anim->getSource() == AnimationSource::BuiltIn)
+                out << YAML::Key << "Source" << YAML::Value << "BuiltIn";
         }
         if (inst->getClassName() == "Skybox") {
             const Skybox* sb = static_cast<const Skybox*>(inst);
@@ -717,14 +820,20 @@ void SceneLoader::saveNode(YAML::Emitter& out, Instance* inst) {
         out << YAML::EndMap;
     }
 
+    if (inst->IsA("Script")) {
+        const auto* script = static_cast<const Script*>(inst);
+        if (script->IsEmbedded) {
+            out << YAML::Key << "Embedded" << YAML::Value << true;
+            out << YAML::Key << "EmbeddedSource" << YAML::Value << script->Source;
+        }
+    }
+
     // 子要素。Weatherの自動生成子（WeatherSkyAnchor等）も通常通り保存する。
     // ensureChildren() が既存の子を名前で採用（adopt）するため、再読込時に重複しない。
     if (!inst->children.empty()) {
         out << YAML::Key << "Children" << YAML::Value << YAML::BeginSeq;
-        for (auto const& [name, child] : inst->children) {
-            if (child && child->IsA("ChatService")) continue;
-            saveNode(out, child.get());
-        }
+        for (Instance* child : serializedChildren(*inst))
+            saveNode(out, child);
         out << YAML::EndSeq;
     }
 
@@ -753,6 +862,12 @@ bool SceneLoader::saveSceneResult(Instance* root, const std::string& filePath) {
 
 bool SceneLoader::saveSceneResult(Instance* root, const std::string& filePath,
                                   const SceneDocumentMetadata& metadata) {
+#if RCBN_STORE_ABSOLUTE_ASSET_PATHS
+    std::optional<AssetPath::ScopedSceneAssetBaseDirectory> saveBase;
+    if (!metadata.assetRoot.empty() && AssetPath::sceneAssetBaseDirectory().empty()) {
+        saveBase.emplace(AssetPath::sceneAssetBaseDirectory(filePath, metadata.assetRoot));
+    }
+#endif
     const auto serialized = serializeSceneResult(root, metadata);
     if (!serialized) {
         RCBN_ERROR("Scene serialization failed for '" << filePath << "': " << serialized.message);
@@ -777,12 +892,55 @@ SceneLoader::SerializeResult SceneLoader::serializeSceneResult(
         result.message = "scene root is null";
         return result;
     }
+    const bool validAssetRoot =
+#if RCBN_STORE_ABSOLUTE_ASSET_PATHS
+        AssetPath::fromStored(metadata.assetRoot).is_absolute() ||
+        AssetPath::isPortableRelative(metadata.assetRoot);
+#else
+        AssetPath::isPortableRelative(metadata.assetRoot);
+#endif
+    if (!metadata.assetRoot.empty() && !validAssetRoot) {
+        result.message = "scene assetRoot must be an absolute or portable relative path";
+        return result;
+    }
     try {
+#if RCBN_STORE_ABSOLUTE_ASSET_PATHS
+        std::filesystem::path serializationBase = AssetPath::sceneAssetBaseDirectory();
+        if (serializationBase.empty()) {
+            std::error_code currentPathError;
+            serializationBase = std::filesystem::current_path(currentPathError);
+            if (currentPathError) {
+                result.message = "Failed to get current directory for absolute asset paths: " +
+                    currentPathError.message();
+                return result;
+            }
+            if (!metadata.assetRoot.empty()) {
+                serializationBase = AssetPath::resolveAgainst(
+                    metadata.assetRoot, serializationBase);
+            }
+        }
+        std::error_code absoluteBaseError;
+        serializationBase = std::filesystem::absolute(
+            serializationBase, absoluteBaseError).lexically_normal();
+        if (absoluteBaseError) {
+            result.message = "Failed to make asset base directory absolute: " +
+                absoluteBaseError.message();
+            return result;
+        }
+#endif
         YAML::Emitter out;
         out << YAML::BeginMap;
     out << YAML::Key << "recubin" << YAML::Value << YAML::BeginMap;
     out << YAML::Key << "type" << YAML::Value << "scene";
     out << YAML::Key << "version" << YAML::Value << 0;
+    if (!metadata.assetRoot.empty()) {
+#if RCBN_STORE_ABSOLUTE_ASSET_PATHS
+        out << YAML::Key << "assetRoot" << YAML::Value
+            << AssetPath::toStored(serializationBase);
+#else
+        out << YAML::Key << "assetRoot" << YAML::Value << metadata.assetRoot;
+#endif
+    }
     if (metadata.characterAnimationBindingsVersion > 0) {
         out << YAML::Key << "migrations" << YAML::Value << YAML::BeginMap
             << YAML::Key << "character_animation_bindings" << YAML::Value << YAML::BeginMap
@@ -804,10 +962,8 @@ SceneLoader::SerializeResult SceneLoader::serializeSceneResult(
     // Root は仮想的な親。その全ての子を Children として保存
     if (!root->children.empty()) {
         out << YAML::Key << "Children" << YAML::Value << YAML::BeginSeq;
-        for (auto const& [name, child] : root->children) {
-            if (child && child->IsA("ChatService")) continue;
-            saveNode(out, child.get());
-        }
+        for (Instance* child : serializedChildren(*root))
+            saveNode(out, child);
         out << YAML::EndSeq;
     }
     
@@ -818,6 +974,35 @@ SceneLoader::SerializeResult SceneLoader::serializeSceneResult(
             return result;
         }
         result.yaml = out.c_str();
+#if RCBN_STORE_ABSOLUTE_ASSET_PATHS
+        YAML::Node serialized = YAML::Load(result.yaml);
+        std::vector<AssetDependencies::Dependency> dependencies;
+        AssetDependencies::collect(serialized, dependencies, serializationBase);
+        std::unordered_map<std::string, std::string> absolutePaths;
+        for (const auto& dependency : dependencies) {
+            const std::filesystem::path resolved = AssetPath::resolveAgainst(
+                dependency.source, serializationBase);
+            std::error_code absolutePathError;
+            const std::filesystem::path absolute = std::filesystem::absolute(
+                resolved, absolutePathError);
+            if (absolutePathError) {
+                result.message = "Failed to make asset path absolute ('" +
+                    dependency.source + "'): " + absolutePathError.message();
+                result.yaml.clear();
+                return result;
+            }
+            absolutePaths[dependency.source] = AssetPath::toStored(absolute.lexically_normal());
+        }
+        AssetDependencies::rewrite(serialized, absolutePaths);
+        YAML::Emitter absoluteEmitter;
+        absoluteEmitter << serialized;
+        if (!absoluteEmitter.good()) {
+            result.message = "Failed to serialize scene with absolute asset paths";
+            result.yaml.clear();
+            return result;
+        }
+        result.yaml = absoluteEmitter.c_str();
+#endif
         result.success = true;
         return result;
     } catch (const std::exception& e) {

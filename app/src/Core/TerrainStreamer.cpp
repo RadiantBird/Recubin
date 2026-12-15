@@ -147,7 +147,8 @@ TerrainStreamer::TerrainStreamer(Workspace* workspace, Instance* owner, const st
                                  uint32_t seed, bool flat)
     : m_workspace(workspace), m_owner(owner), m_noise(seed), m_flat(flat)
 {
-    terrainDir = AssetPath::normalize(dataDir);
+    terrainDir = AssetPath::toStored(AssetPath::resolveAgainst(
+        dataDir, AssetPath::sceneAssetBaseDirectory()));
     ensureDir(terrainDir);
     // ワーカースレッド起動（terrainDir 設定後・m_chunks 未使用の時点で開始）
     m_worker = std::thread([this]{ workerLoop(); });
@@ -197,8 +198,11 @@ void TerrainStreamer::setDataPath(const std::string& dir) {
         releaseChunkResources(entry.chunk);
     }
     m_chunks.clear();
-    { Job job; job.type = JobType::SetDir; job.dir = AssetPath::normalize(dir); enqueueJob(std::move(job)); }
-    // 旧チャンクの結果は、同じ座標を再ロードしても要求 ID が一致しない。
+    { Job job; job.type = JobType::SetDir;
+      job.dir = AssetPath::toStored(AssetPath::resolveAgainst(
+          dir, AssetPath::sceneAssetBaseDirectory()));
+      enqueueJob(std::move(job)); }
+    // 旧チャンクの結果は要求 ID で識別する。
 }
 
 void TerrainStreamer::regenerate(uint32_t seed, bool flat) {

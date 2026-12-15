@@ -5,11 +5,14 @@
 #include <Editor/UiHelpers.hpp>
 #include <Instances/Instance.hpp>
 #include <Instances/Script.hpp>
+#include <Instances/Process.hpp>
 #include <Instances/TextFile.hpp>
 #include <Util/AssetPath.hpp>
 #include <Util/AssetGuard.hpp>
 #include <Util/Logger.hpp>
 #include <Util/RuntimeFileSystem.hpp>
+#include <Util/Platform.hpp>
+#include <Util/IPlatform.hpp>
 #include <include/imgui/imgui.h>
 #include <include/imgui/imgui_internal.h>
 
@@ -20,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <filesystem>
 #include <iostream>
 #include <string_view>
 
@@ -100,6 +104,9 @@ CodeEditorPanel::CodeEditorPanel(std::shared_ptr<Instance> target, ImGuiID docks
     auto instance = m_target.lock();
     title = instance ? instance->Name : "Code Editor";
     isOpen = instance != nullptr;
+    captureTargetIdentity();
+    m_windowId = "###CodeEditor_" +
+        std::to_string(reinterpret_cast<std::uintptr_t>(this));
     loadTarget();
 }
 
@@ -110,6 +117,47 @@ bool CodeEditorPanel::wantsClose() const { return m_closeRequested; }
 void CodeEditorPanel::clearCloseRequest() { m_closeRequested = false; }
 void CodeEditorPanel::setDockspaceId(ImGuiID dockspaceId) { m_dockspaceId = dockspaceId; }
 void CodeEditorPanel::setOpen(bool open) { isOpen = open; }
+const std::string& CodeEditorPanel::windowId() const { return m_windowId; }
+const std::string& CodeEditorPanel::targetPath() const { return m_targetPath; }
+const std::string& CodeEditorPanel::targetClassName() const { return m_targetClassName; }
+
+bool CodeEditorPanel::captureTargetIdentity() {
+    auto instance = m_target.lock();
+    if (!instance) return false;
+    m_targetPath = instance->getFullPath();
+    m_targetClassName = instance->getClassName();
+    return true;
+}
+
+bool CodeEditorPanel::rebindTarget(const std::shared_ptr<Instance>& target) {
+    if (!target || target->getFullPath() != m_targetPath ||
+        target->getClassName() != m_targetClassName) {
+        return false;
+    }
+
+    m_target = target;
+    title = target->Name;
+    return true;
+}
+
+void CodeEditorPanel::setRuntimeFileSystem(RuntimeFileSystem* runtimeFileSystem) {
+    m_runtimeFileSystem = runtimeFileSystem;
+}
+
+void CodeEditorPanel::setOnEmbeddedSourceChanged(
+    std::function<bool(const std::shared_ptr<Script>&, const std::string&,
+                       std::string&)> callback) {
+    m_onEmbeddedSourceChanged = std::move(callback);
+}
+
+void CodeEditorPanel::reloadEmbeddedSource() {
+    auto script = std::dynamic_pointer_cast<Script>(m_target.lock());
+    if (!script || !script->IsEmbedded) return;
+    m_text = script->Source;
+    m_loadedText = m_text;
+    m_dirty = false;
+    rebuildHighlightCache();
+}
 
 void CodeEditorPanel::loadTarget() {
     auto instance = m_target.lock();
@@ -117,6 +165,18 @@ void CodeEditorPanel::loadTarget() {
 
     if (auto script = std::dynamic_pointer_cast<Script>(instance)) {
         m_text = script->Source;
+    } else if (auto process = std::dynamic_pointer_cast<Process>(instance)) {
+        if (process->Path.empty()) {
+            m_text.clear();
+        } else {
+            const auto path = AssetPath::resolveAgainst(
+                process->Path, AssetPath::sceneAssetBaseDirectory());
+            m_text = FileLoader::readText(AssetPath::toStored(path));
+            if (m_text.empty() && !std::filesystem::is_regular_file(path)) {
+                RCBN_ERROR("CodeEditorPanel: failed to read Process source "
+                           << process->getFullPath() << " (path=" << process->Path << ")");
+            }
+        }
     } else if (auto textFile = std::dynamic_pointer_cast<TextFile>(instance)) {
         if (m_runtimeFileSystem != nullptr) {
             const RuntimeFileResult result = m_runtimeFileSystem->readTextFile(textFile->Path, textFile->StorageId);
@@ -305,7 +365,19 @@ bool CodeEditorPanel::save() {
     if (!instance) return false;
     if (!m_dirty) return true;
     if (auto script = std::dynamic_pointer_cast<Script>(instance)) {
-        if (!script->Path.empty()) {
+        if (script->IsEmbedded) {
+            if (!m_onEmbeddedSourceChanged) {
+                RCBN_ERROR("CodeEditorPanel: no embedded Script save handler is available for "
+                           << script->getFullPath());
+                return false;
+            }
+            std::string error;
+            if (!m_onEmbeddedSourceChanged(script, m_text, error)) {
+                RCBN_ERROR("CodeEditorPanel: failed to save embedded Script "
+                           << script->getFullPath() << ": " << error);
+                return false;
+            }
+        } else if (!script->Path.empty()) {
             if (script->isPrecompiled || script->Path.ends_with(".luauc")) {
                 RCBN_ERROR("CodeEditorPanel: refusing to overwrite precompiled Script "
                            << script->getFullPath() << " (path=" << script->Path << ")");
@@ -315,7 +387,8 @@ bool CodeEditorPanel::save() {
                 RCBN_ERROR("CodeEditorPanel: Script path is not allowed: " << script->Path);
                 return false;
             }
-            std::ofstream output(AssetPath::fromStored(script->Path),
+            std::ofstream output(AssetPath::resolveAgainst(
+                                     script->Path, AssetPath::sceneAssetBaseDirectory()),
                                  std::ios::binary | std::ios::trunc);
             if (!output.is_open()) {
                 RCBN_ERROR("CodeEditorPanel: failed to write Script " << script->getFullPath()
@@ -330,6 +403,31 @@ bool CodeEditorPanel::save() {
             }
         }
         script->Source = m_text;
+    } else if (auto process = std::dynamic_pointer_cast<Process>(instance)) {
+        if (process->Path.empty()) {
+            RCBN_ERROR("CodeEditorPanel: Process source path is empty for "
+                       << process->getFullPath());
+            return false;
+        }
+        if (!AssetGuard::allow(process->Path)) {
+            RCBN_ERROR("CodeEditorPanel: Process source path is not allowed: "
+                       << process->Path);
+            return false;
+        }
+        std::ofstream output(AssetPath::resolveAgainst(
+                                 process->Path, AssetPath::sceneAssetBaseDirectory()),
+                             std::ios::binary | std::ios::trunc);
+        if (!output.is_open()) {
+            RCBN_ERROR("CodeEditorPanel: failed to write Process source "
+                       << process->getFullPath() << " (path=" << process->Path << ")");
+            return false;
+        }
+        output.write(m_text.data(), static_cast<std::streamsize>(m_text.size()));
+        if (!output.good()) {
+            RCBN_ERROR("CodeEditorPanel: failed while writing Process source "
+                       << process->getFullPath() << " (path=" << process->Path << ")");
+            return false;
+        }
     } else if (auto textFile = std::dynamic_pointer_cast<TextFile>(instance)) {
         if (textFile->Path.empty()) return false;
         if (m_runtimeFileSystem != nullptr) {
@@ -340,7 +438,9 @@ bool CodeEditorPanel::save() {
                 return false;
             }
         } else {
-            std::ofstream output(AssetPath::fromStored(textFile->Path), std::ios::binary | std::ios::trunc);
+            std::ofstream output(AssetPath::resolveAgainst(
+                                     textFile->Path, AssetPath::sceneAssetBaseDirectory()),
+                                 std::ios::binary | std::ios::trunc);
             if (!output.is_open()) {
                 std::cerr << "[CodeEditorPanel] Failed to write TextFile: " << textFile->Path << '\n';
                 return false;
@@ -392,8 +492,7 @@ void CodeEditorPanel::onRender() {
     auto instance = m_target.lock();
     if (!instance) { isOpen = false; m_closeRequested = true; return; }
     if (!m_loaded) loadTarget();
-    const std::string windowTitle = instance->Name + (m_dirty ? "*" : "") +
-        "###CodeEditor_" + std::to_string(reinterpret_cast<uintptr_t>(instance.get()));
+    const std::string windowTitle = instance->Name + (m_dirty ? "*" : "") + m_windowId;
     ImGui::SetNextWindowDockID(m_dockspaceId, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(720.0f, 460.0f), ImGuiCond_FirstUseEver);
     const bool wasOpen = isOpen;
@@ -402,6 +501,22 @@ void CodeEditorPanel::onRender() {
         ImGui::End();
     } else {
         m_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+        if (auto script = std::dynamic_pointer_cast<Script>(instance);
+            script && script->IsEmbedded) {
+            if (ImGui::Button(Loc::t(Loc::LocKey::CodeEditorOpenExternal))) {
+                std::error_code ec;
+                if (script->Path.empty() ||
+                    !std::filesystem::is_regular_file(
+                        AssetPath::fromStored(script->Path), ec) || ec) {
+                    RCBN_ERROR("CodeEditorPanel: embedded Script working file is unavailable for "
+                               << script->getFullPath() << " (path=" << script->Path << ")");
+                } else {
+                    getPlatform().revealInFileManager(script->Path);
+                }
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", script->Path.c_str());
+        }
         if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
             ImGui::GetIO().KeyCtrl) {
             const bool increase = ImGui::IsKeyPressed(ImGuiKey_Equal) ||

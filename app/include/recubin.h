@@ -1,49 +1,47 @@
 #pragma once
 
-#include <memory>
-#include <string>
-
-#include <Instances/Instance.hpp>
-#include <Instances/Workspace.hpp>
-#include <Instances/Cube.hpp>
-#include <Instances/Model.hpp>
-#include <Instances/StringValue.hpp>
-#include <Math/Vector3.hpp>
-#include <Math/CFrame.hpp>
+// Recubin native Process SDK.
+// Include this header in the source selected by a Process Instance.
+//
+// A DLL exports `void start()`. Export `void stop()` only when explicit
+// cleanup is needed. The DLL uses the engine-owned Instance tree through
+// non-owning, generation-checked InstanceRef<T> handles.
+//
+// Example:
+//   RCBN_PROCESS_START {
+//       recubin::InstanceRef<recubin::Cube> cube =
+//           recubin::Instance::New<recubin::Cube>();
+//       cube.Name.Set("MovingCube");
+//       std::optional<recubin::InstanceRef<recubin::System>> system =
+//           recubin::GetSystem();
+//       if (!system) return;
+//       cube.Parent.Set(*system);
+//       cube.Color.Set(recubin::Color4(1, 0, 0, 1));
+//       recubin::Connection update =
+//           system->Heartbeat.Connect([](double deltaSeconds) {});
+//       while (!recubin::task::shouldStop()) recubin::task::wait(0.016);
+//   }
+//
+// Property access uses `.Get()` / `.Set()`. `FindChild<T>` returns an optional
+// typed reference and assumes the caller's requested cast is correct.
+// `FindChildWithClass<T>` returns an optional only for an exact class match.
+// `Parent.Get<T>()` returns an optional reference; `Parent.Set(ref)` reparents.
+// Touch events use `.Touched.Connect(function)` and `.TouchEnded.Connect(function)`.
+#include <recubin_process_api.h>
 
 namespace recubin {
-
-struct EngineConfig {
-    std::string scenePath;
-    std::string windowTitle = "Recubin";
-    int windowWidth = 1280;
-    int windowHeight = 720;
-    bool visible = true;
-};
-
-class Engine {
-public:
-    Engine();
-    ~Engine();
-    Engine(Engine&&) = delete;
-    Engine& operator=(Engine&&) = delete;
-    Engine(const Engine&) = delete;
-    Engine& operator=(const Engine&) = delete;
-
-    bool initialize(const EngineConfig& config = {});
-    bool loadScene(const std::string& scenePath);
-    bool step(float deltaSeconds);
-    int run();
-    void requestStop();
-    void shutdown();
-
-    bool isInitialized() const noexcept;
-    const std::string& lastError() const noexcept;
-    std::shared_ptr<Workspace> workspace() const noexcept;
-
-private:
-    struct Impl;
-    std::unique_ptr<Impl> m_impl;
-};
-
-} // namespace recubin
+using Instance = process::Instance;
+template<class T> using InstanceRef = process::InstanceRef<T>;
+using System = process::System;
+using Process = process::Process;
+using Workspace = process::Workspace;
+using BaseCube = process::BaseCube;
+using Cube = process::Cube;
+using ::Color4;
+using ::Vector3;
+using ::CFrame;
+using Connection = process::Connection;
+using process::GetSystem;
+using process::GetSelfProcess;
+namespace task = process::task;
+}

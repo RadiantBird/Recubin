@@ -29,6 +29,8 @@ public:
 
     bool initialize(SDL_GPUDevice& device, std::string& error);
     bool sync(Workspace& workspace, std::string& error);
+    Workspace* resolveCameraWorkspace(User& user);
+    bool prepareNoSignal(unsigned width, unsigned height, std::string& error);
     // Remove surfaces hidden by a face decal from the frame's picking data.
     bool draw(Workspace& workspace, const Matrix4& viewProjection,
               const Vector3& cameraPosition, const Vector3& cameraForward, const Vector3& cameraUp,

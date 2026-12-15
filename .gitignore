@@ -16,6 +16,7 @@ editor_settings.yaml
 desktop.ini
 prompt.md
 /.autosave/
+/temp/embedded-scripts/
 _snapshot.rcbn
 
 *.glb
@@ -37,6 +38,7 @@ LuarChecker.luau
 *.lock
 *.rbxlx
 cache/
+xmake.conf
 
 Claude's last exam/
 CodexField/
@@ -74,3 +76,4 @@ tools/sokol-shdc/
 
 # エンジンのテスト用のローカルファイル。
 assets/imported/
+/.xmake/

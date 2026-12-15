@@ -331,7 +331,10 @@ bool SdlPostEffects::apply(Workspace& workspace, SDL_GPUCommandBuffer& commandBu
     for (PostEffect* effect : effects) {
         SDL_GPUGraphicsPipeline* pipeline = m_builtinPipeline;
         if (effect->Type == PostEffectKind::Custom) {
-            const std::string path = AssetPath::normalize(effect->FragmentShaderFile);
+            const std::string path = effect->FragmentShaderFile.empty() ? std::string{} : AssetPath::toStored(
+                AssetPath::resolveAgainst(effect->FragmentShaderFile,
+                                          AssetPath::sceneAssetBaseDirectory())
+                    .lexically_normal());
             if (path.empty()) {
                 const std::string warningKey = std::string(1, '\x1F') + effect->getFullPath();
                 auto& state = m_effects[warningKey];

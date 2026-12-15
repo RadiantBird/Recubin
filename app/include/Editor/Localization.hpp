@@ -19,7 +19,7 @@ enum class LocKey {
     SettingsTheme, ThemeClassic, ThemeFrutiger,
 
     // ---- EditorManager: メニューバー / パネルタイトル ----
-    MenuFile, MenuSaveScene, MenuOpenScene, MenuNewScene, MenuPackageGame, MenuQuit,
+    MenuFile, MenuSaveScene, MenuSaveSceneAs, MenuOpenScene, MenuNewScene, MenuPackageGame, MenuQuit,
     MenuRestoreDefaultR6Animations,
     MenuView,
     PanelExplorer, PanelProperties, PanelViewport, PanelContentBrowser,
@@ -48,6 +48,10 @@ enum class LocKey {
     CloseButton, ProcessingText,
     NavMeshBuildTitle, NavMeshBuildMessage, NavMeshBuildProgress,
     PlayStartErrorTitle, PlayStartErrorMessage, LocalServerRequiresNetwork,
+    ProcessNetworkUnavailable, ProcessExecutionDisabled,
+    ProcessMissingPathPrefix, ProcessMissingPathMiddle, ProcessMissingPathSuffix,
+    ProcessCompilerRequired, ProcessCompilerFileFilter, ProcessCompilerUnsupported,
+    SettingsSelectProcessCompiler, ProcessSdkUnavailable, ProcessStartFailed,
     SceneLoadErrorTitle, RestoreDefaultR6Title, RestoreDefaultR6Message,
     RestoreDefaultR6Button, RestoreDefaultR6Unavailable,
     CrashRecoveryTitle, CrashRecoveryMessage, CrashRecoveryRecover,
@@ -66,6 +70,8 @@ enum class LocKey {
     // ---- SceneHierarchyPanel ----
     NoWorkspace, NewScriptTitle, ScriptModeNew, ScriptModeExisting,
     ScriptNameLabel, ScriptPickHint, ScriptExtensionLabel,
+    ScriptStorageLabel, ScriptStorageEmbedded, ScriptStorageExternal,
+    ScriptImportHint, CodeEditorOpenExternal,
     CategoryCubes, CategoryCubesDesc,
     CategoryEffects, CategoryEffectsDesc, AudioServiceUnavailable,
     CategoryEnvironment, CategoryEnvironmentDesc,
@@ -76,8 +82,11 @@ enum class LocKey {
     CategoryContainer, CategoryContainerDesc,
     CategoryFile, CategoryFileDesc,
     CategoryScript, CategoryScriptDesc,
-    SwitchToWorkspace, OpenInNewViewport, InsertObjectMenu,
+    SwitchToWorkspace, OpenInNewViewport, MoveViewToCamera, InsertObjectMenu,
     MenuDelete, MenuCopy, MenuPaste, MenuPasteAsChild, MenuSelectAllChildren,
+    AssetWarningsContextMenu, AssetWarningsDialogTitle,
+    AssetWarningsDialogHint, AssetWarningsInstanceHeader,
+    AssetWarningsAcknowledge, AssetWarningsFileReferenceHint,
     MenuGroup, MenuRecalculateCoordinates,
     MenuMaterialPresets, PresetRoughPlastic, PresetWoodPlanks, PresetScratchedMetal,
     InstancePickerTitleInsert, InstancePickerTitleGroup, InstancePickerTitleReplace,
@@ -144,6 +153,7 @@ enum class LocKey {
 
     // ---- AudioDebugPanel ----
     PanelAudioDebug,
+    PanelCollisionGroups,
 
     Count
 };

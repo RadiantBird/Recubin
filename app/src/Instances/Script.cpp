@@ -3,6 +3,7 @@
 #include <Core/FileLoader.hpp>
 #include <Core/PropertyRegistry.hpp>
 #include <Util/Logger.hpp>
+#include <Util/AssetPath.hpp>
 #include <algorithm>
 #include <cctype>
 
@@ -26,12 +27,20 @@ void followPathExtension(Script& script) {
 
 void setScriptPath(Script& script, const std::string& path) {
     script.Path = path;
+    if (!path.empty()) script.IsEmbedded = false;
     followPathExtension(script);
+    if (path.empty()) {
+        script.Source.clear();
+        script.isPrecompiled = false;
+        return;
+    }
     // .luauc files are pre-compiled bytecode — load as binary
     const bool isBytecode = script.Path.size() >= 6 &&
                             script.Path.rfind(".luauc") == script.Path.size() - 6;
     if (isBytecode) {
-        auto bytes = FileLoader::readBinary(script.Path);
+        const std::string resolved = AssetPath::toStored(AssetPath::resolveAgainst(
+            script.Path, AssetPath::sceneAssetBaseDirectory()));
+        auto bytes = FileLoader::readBinary(resolved);
         if (!bytes.empty()) {
             script.Source = std::string(bytes.begin(), bytes.end());
             script.isPrecompiled = true;
@@ -44,7 +53,9 @@ void setScriptPath(Script& script, const std::string& path) {
         return;
     }
 
-    script.Source = FileLoader::readText(script.Path);
+    const std::string resolved = AssetPath::toStored(AssetPath::resolveAgainst(
+        script.Path, AssetPath::sceneAssetBaseDirectory()));
+    script.Source = FileLoader::readText(resolved);
     script.isPrecompiled = false;
     if (script.Source.empty()) {
         RCBN_WARN("Failed to load script source: " << script.Path);
@@ -58,7 +69,8 @@ const bool s_scriptRegistered = [] {
         field<&Script::Enabled>("Enabled"),
         custom("Path", PropType::String,
             [](Instance* instance) -> PropValue {
-                return static_cast<Script*>(instance)->Path;
+                const auto* script = static_cast<Script*>(instance);
+                return script->IsEmbedded ? std::string{} : script->Path;
             },
             [](Instance* instance, const PropValue& value) {
                 setScriptPath(*static_cast<Script*>(instance), std::get<std::string>(value));
@@ -70,6 +82,7 @@ const bool s_scriptRegistered = [] {
                    dst->Source = src->Source;
                    dst->Path = src->Path;
                    dst->isPrecompiled = src->isPrecompiled;
+                   dst->IsEmbedded = src->IsEmbedded;
                }),
         // Pathの後ろに置く: 保存時はPath→言語の順で書かれ、読込時に明示値がPathからの追従を上書きする
         enumProp<&Script::ScriptExt>("ScriptExtension", {{"Luau", 0}, {"Luar", 1}}, /*yamlAsString*/true),
@@ -89,7 +102,9 @@ const char* scriptExtensionSuffix(ScriptExtension extension) {
 Script::Script(string path) : Instance("Script"), Coroutine(nullptr), Path(path) {
     followPathExtension(*this);
     if (!path.empty()) {
-        Source = FileLoader::readText(path);
+        const std::string resolved = AssetPath::toStored(AssetPath::resolveAgainst(
+            path, AssetPath::sceneAssetBaseDirectory()));
+        Source = FileLoader::readText(resolved);
         if (Source.empty()) {
             RCBN_WARN("Failed to load script source: " << path);
             Source = "print('Error: Failed to load script source')";
@@ -101,6 +116,21 @@ Script::Script(string path) : Instance("Script"), Coroutine(nullptr), Path(path)
 
 void Script::setProperty(const std::string& name, const YAML::Node& value) {
     if (PropertyRegistry::loadProperty(this, "Script", name, value)) return;
+
+    if (name == "Embedded") {
+        IsEmbedded = value.as<bool>();
+        if (IsEmbedded) {
+            Path.clear();
+            Source.clear();
+            isPrecompiled = false;
+        }
+        return;
+    }
+    if (name == "EmbeddedSource") {
+        Source = value.as<std::string>();
+        isPrecompiled = false;
+        return;
+    }
 
     // Path と Source は旧YAMLの別名。ContentPathは上のスキーマ定義が受け持つ。
     if (name == "Source" || name == "Path") {

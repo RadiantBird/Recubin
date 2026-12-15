@@ -20,6 +20,10 @@ public:
 
     struct SceneDocumentMetadata {
         int version = 0;
+        // External asset reference base. Relative values are portable; absolute
+        // values are accepted by the temporary absolute-path storage mode.
+        // Empty preserves legacy cwd-based resolution.
+        std::string assetRoot;
         int characterAnimationBindingsVersion = 0;
         // Read-only compatibility data from the retired default_r6_animations
         // header. New saves never emit these fields.

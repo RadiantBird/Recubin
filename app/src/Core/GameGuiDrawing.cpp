@@ -50,11 +50,8 @@ static FontFile* findFontFile(Instance* node, const std::string& reference) {
 }
 
 static std::filesystem::path resolveStoredFontPath(const std::string& storedPath) {
-    const auto path = AssetPath::fromStored(storedPath);
-    if (path.is_absolute()) return path;
-    std::error_code error;
-    const auto current = std::filesystem::current_path(error);
-    return error ? path : current / path;
+    return AssetPath::resolveAgainst(
+        storedPath, AssetPath::sceneAssetBaseDirectory()).lexically_normal();
 }
 static void drawGuiText(ImDrawList* dl, ScreenGuiObject* sgo, const TextContent& content,
                         float px, float py, float sw, float sh,
@@ -587,6 +584,17 @@ void drawContent(ImDrawList* drawList, ScreenGuiObject* element,
         return;
     }
     drawGuiContent(drawList, element, x, y, width, height, nullptr, resources);
+}
+
+void drawNoSignal(const GameGuiRenderContext& context) {
+    const ImVec2 origin(context.viewportX, context.viewportY);
+    const ImVec2 end(origin.x + context.viewportWidth, origin.y + context.viewportHeight);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(origin, end, IM_COL32(30, 70, 170, 255));
+    const char* label = "No Signal";
+    const ImVec2 size = ImGui::CalcTextSize(label);
+    draw->AddText(ImVec2((origin.x + end.x - size.x) * 0.5f,
+                         (origin.y + end.y - size.y) * 0.5f), IM_COL32_WHITE, label);
 }
 
 void setDrawDataViewport(ImDrawData& drawData, float x, float y,

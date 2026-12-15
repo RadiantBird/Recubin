@@ -14,6 +14,8 @@
 #include <Instances/ScreenGuiObject.hpp>
 #include <Editor/GuiToolbarActions.hpp>
 #include <Core/SystemState.hpp>
+#include <Util/AssetPath.hpp>
+#include <Core/PropertyRegistry.hpp>
 #include <Instances/Cylinder.hpp>
 #include <Instances/TriangularPrism.hpp>
 #include <Instances/Wedge.hpp>
@@ -43,6 +45,8 @@
 #include <Instances/PathfindingService.hpp>
 #include <Core/CharacterRig.hpp>
 #include <Core/SceneLoader.hpp>
+#include <Core/AssetDependencies.hpp>
+#include <Core/SceneAssetCopy.hpp>
 #include <Core/RbxlxConverter.hpp>
 #include <Instances/System.hpp>
 #include <include/imgui/imgui.h>
@@ -51,13 +55,37 @@
 #include <string>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <unordered_set>
 #include <Util/AssetPath.hpp>
 #include <Util/Logger.hpp>
 #include <Util/Platform.hpp>
 #include <Util/IPlatform.hpp>
+
+static bool filesHaveSameBytes(const std::filesystem::path& first,
+                               const std::filesystem::path& second) {
+    std::error_code ec;
+    const auto firstSize = std::filesystem::file_size(first, ec);
+    if (ec) return false;
+    const auto secondSize = std::filesystem::file_size(second, ec);
+    if (ec || firstSize != secondSize) return false;
+    std::ifstream left(first, std::ios::binary);
+    std::ifstream right(second, std::ios::binary);
+    if (!left || !right) return false;
+    std::array<char, 64 * 1024> leftBuffer{};
+    std::array<char, 64 * 1024> rightBuffer{};
+    while (left && right) {
+        left.read(leftBuffer.data(), static_cast<std::streamsize>(leftBuffer.size()));
+        right.read(rightBuffer.data(), static_cast<std::streamsize>(rightBuffer.size()));
+        if (left.gcount() != right.gcount()) return false;
+        if (!std::equal(leftBuffer.begin(), leftBuffer.begin() + left.gcount(), rightBuffer.begin()))
+            return false;
+    }
+    return true;
+}
 
 static bool treeContainsInstance(Instance* root, Instance* target) {
     if (!root || !target) return false;
@@ -69,6 +97,16 @@ static bool treeContainsInstance(Instance* root, Instance* target) {
 }
 
 namespace {
+void cleanupCopiedAssets(const std::vector<std::filesystem::path>& files) {
+    for (auto it = files.rbegin(); it != files.rend(); ++it) {
+        std::error_code error;
+        std::filesystem::remove(*it, error);
+        if (error) {
+            RCBN_WARN("Save As cleanup failed: " << AssetPath::toStored(*it)
+                      << " (" << error.message() << ")");
+        }
+    }
+}
 
 struct EditorThemeColors {
     ImVec4 toolbarActive;
@@ -155,18 +193,24 @@ R6AnimationBindingTarget findR6AnimationBindingTarget(Instance* system) {
 }
 
 std::shared_ptr<Animation> addDefaultR6Walk(const R6AnimationBindingTarget& target,
-                                             const std::string& contentPath) {
+                                             const std::string& contentPath,
+                                             bool builtIn = false) {
     if (!target.character || !target.humanoid) return nullptr;
     auto animation = std::make_shared<Animation>();
     animation->Name = "R6Walk";
-    YAML::Node pathNode;
-    pathNode = contentPath;
-    animation->setProperty("ContentPath", pathNode);
+    if (builtIn) {
+        animation->setBuiltInClip(AnimationClip::defaultR6Walk());
+    } else {
+        YAML::Node pathNode;
+        pathNode = contentPath;
+        animation->setProperty("ContentPath", pathNode);
+    }
     target.character->addChild(animation);
     target.humanoid->setWalkAnimation(animation);
     if (target.humanoid->getWalkAnimation() != animation ||
         target.humanoid->getWalkAnimationPath() != "R6Walk" ||
-        animation->ContentPath != contentPath ||
+        animation->ContentPath != (builtIn ? "" : contentPath) ||
+        (builtIn && animation->getSource() != AnimationSource::BuiltIn) ||
         target.character->getChild("R6Walk") != animation.get()) {
         RCBN_ERROR("R6 Walk migration produced an incomplete binding: character="
                    << target.character->getFullPath()
@@ -212,7 +256,7 @@ EditorManager::EditorManager(Workspace* workspace, User* user, Instance* system,
                              const std::filesystem::path& autosaveRoot,
                              ImFont* codeEditorFont,
                              RuntimeFileSystem* runtimeFileSystem)
-    : m_autosave(autosaveRoot) {
+    : m_autosave(autosaveRoot), m_embeddedScripts(m_autosave.storageRoot()) {
     m_workspace = workspace;
     m_system    = system;
     m_user      = user;
@@ -250,6 +294,12 @@ EditorManager::EditorManager(Workspace* workspace, User* user, Instance* system,
     profilerPanel->isOpen = false;
     audioDebugPanel     = std::make_unique<AudioDebugPanel>();
     audioDebugPanel->isOpen = false;
+    collisionGroupsPanel = std::make_unique<CollisionGroupsPanel>();
+    collisionGroupsPanel->isOpen = false;
+    collisionGroupsPanel->setSystem(dynamic_cast<System*>(m_system));
+    collisionGroupsPanel->setOnChanged([this]() {
+        markDirty();
+    });
 
     hierarchyPanel->workspace   = workspace;
     hierarchyPanel->systemRoot  = system;
@@ -290,6 +340,23 @@ EditorManager::EditorManager(Workspace* workspace, User* user, Instance* system,
     hierarchyPanel->onOpenEditor = [this](const std::shared_ptr<Instance>& target) {
         openCodeEditor(target);
     };
+    hierarchyPanel->onMoveViewToCamera = [this](Camera* source) {
+        if (!source) return;
+        ViewportPanel* target = GetFocusedViewport();
+        if (!target) target = GetLastFocusedViewport();
+        if (!target) target = viewportPanel.get();
+        if (!target) return;
+        if (target == viewportPanel.get() && m_user) {
+            m_user->setControlMode(User::ControlMode::Free);
+            m_user->setFreeCameraFrom(*source);
+            return;
+        }
+        target->initOwnCameraFrom(*source, source->getReferencedWorkspace());
+    };
+    hierarchyPanel->onCreateEmbeddedScript =
+        [this](const std::shared_ptr<Script>& script, std::string& error) {
+            return m_embeddedScripts.ensureWorkingFile(script, error);
+        };
 
     propertiesPanel->m_terrainBrush = &m_terrainBrush;
     viewportPanel->m_terrainBrush   = &m_terrainBrush;
@@ -321,7 +388,83 @@ bool EditorManager::beginAutosaveSession() {
 void EditorManager::updateAutosave() {
     if (!isEditMode()) return;
     m_autosave.setSceneMetadata(m_sceneMetadata);
-    m_autosave.update();
+    const auto now = std::chrono::steady_clock::now();
+    constexpr auto embeddedScriptPollInterval = std::chrono::seconds(1);
+    if (m_lastEmbeddedScriptPoll == std::chrono::steady_clock::time_point{} ||
+        now - m_lastEmbeddedScriptPoll >= embeddedScriptPollInterval) {
+        m_lastEmbeddedScriptPoll = now;
+        bool externalChanges = false;
+        std::string error;
+        Instance* root = m_system ? static_cast<Instance*>(m_system)
+                                  : static_cast<Instance*>(m_workspace);
+        if (root &&
+            !m_embeddedScripts.hasExternalChanges(root, externalChanges, error)) {
+            if (error != m_lastEmbeddedSyncError) {
+                RCBN_ERROR("Embedded Script change detection failed: " << error);
+                m_lastEmbeddedSyncError = error;
+            }
+        } else if (root && externalChanges) {
+            synchronizeEmbeddedScripts(false);
+        }
+    }
+    m_autosave.update([this] { return synchronizeEmbeddedScripts(false); });
+}
+
+bool EditorManager::synchronizeEmbeddedScripts(bool showError) {
+    Instance* root = m_system ? static_cast<Instance*>(m_system)
+                              : static_cast<Instance*>(m_workspace);
+    if (!root) return true;
+
+    auto findEditor = [this](Script* script) -> CodeEditorPanel* {
+        for (auto& panel : m_codeEditors) {
+            if (panel && panel->target().get() == script) return panel.get();
+        }
+        return nullptr;
+    };
+    bool changed = false;
+    std::string error;
+    const bool success = m_embeddedScripts.synchronize(
+        root, findEditor, changed, error);
+    if (changed) markDirty();
+    if (!success) {
+        if (error != m_lastEmbeddedSyncError) {
+            RCBN_ERROR("Embedded Script synchronization failed: " << error);
+            m_lastEmbeddedSyncError = error;
+        }
+        if (showError)
+            getPlatform().showErrorDialog("Embedded Script Synchronization Failed", error);
+        return false;
+    }
+    m_lastEmbeddedSyncError.clear();
+    return true;
+}
+
+bool EditorManager::prepareForExit() {
+    if (m_exitWithoutSavingRequested) return true;
+    if (!synchronizeEmbeddedScripts(true)) return false;
+    Instance* root = m_system ? static_cast<Instance*>(m_system)
+                              : static_cast<Instance*>(m_workspace);
+    if (!m_exitSaveSucceeded && !m_isDirty && !hasDirtyCodeEditors() &&
+        root && m_embeddedScripts.hasTrackedFiles() && !scenePath.empty()) {
+        if (!saveCurrentScene()) {
+            getPlatform().showErrorDialog(
+                "Scene Save Failed",
+                "The Scene could not be saved. Embedded Script working files were retained.");
+            return false;
+        }
+    }
+    return true;
+}
+
+bool EditorManager::cleanupEmbeddedScriptsAfterNormalExit() {
+    std::string error;
+    if (m_exitSaveSucceeded &&
+        !m_embeddedScripts.cleanupAfterNormalExit(error)) {
+        RCBN_ERROR("Embedded Script cleanup failed: " << error);
+        getPlatform().showErrorDialog("Embedded Script Cleanup Failed", error);
+        return false;
+    }
+    return true;
 }
 
 bool EditorManager::flushAutosaveRecovery() {
@@ -400,6 +543,8 @@ void EditorManager::render() {
 
     // ---- 未保存ダイアログ ----
     renderSaveDialog();
+    renderPlaySaveConfirmDialog();
+    renderSaveAsAssetDialog();
     renderPlaySaveBlockedDialog();
     renderCodeEditorSaveDialog();
     // ---- テストプレイ中のシーン読み込み確認ダイアログ ----
@@ -437,8 +582,28 @@ void EditorManager::render() {
                 if (!isEditMode()) m_showPlaySaveBlocked = true;
                 else if (!saveActiveCodeEditor()) saveCurrentScene();
             }
+            if (ImGui::MenuItem(Loc::t(Loc::LocKey::MenuSaveSceneAs))) {
+                if (isEditMode()) saveSceneAs();
+            }
             if (ImGui::MenuItem(Loc::t(Loc::LocKey::MenuOpenScene), "Ctrl+O")) openSceneDialog();
             ImGui::BeginDisabled(!isEditMode());
+#if !RCBN_STORE_ABSOLUTE_ASSET_PATHS
+            if (ImGui::MenuItem("Set Asset Directory...")) {
+                if (scenePath.empty()) {
+                    if (saveCurrentScene()) chooseAssetRootDirectory();
+                } else {
+                    chooseAssetRootDirectory();
+                }
+            }
+            if (ImGui::MenuItem("Repair Asset Paths...")) {
+                if (scenePath.empty()) {
+                    if (saveCurrentScene()) repairAssetRootDirectory();
+                } else {
+                    repairAssetRootDirectory();
+                }
+            }
+#endif
+            ImGui::Separator();
             if (ImGui::MenuItem(Loc::t(Loc::LocKey::MenuRestoreDefaultR6Animations)))
                 m_showRestoreR6Confirm = true;
             ImGui::EndDisabled();
@@ -465,6 +630,7 @@ void EditorManager::render() {
             ImGui::MenuItem(Loc::t(Loc::LocKey::PanelWelcome),        nullptr, &welcomePanel->isOpen);
             ImGui::MenuItem(Loc::t(Loc::LocKey::PanelProfiler),       nullptr, &profilerPanel->isOpen);
             ImGui::MenuItem(Loc::t(Loc::LocKey::PanelAudioDebug),     nullptr, &audioDebugPanel->isOpen);
+            ImGui::MenuItem(Loc::t(Loc::LocKey::PanelCollisionGroups), nullptr, &collisionGroupsPanel->isOpen);
             ImGui::Separator();
             ImGui::MenuItem(Loc::t(Loc::LocKey::MenuPhysicsDebug),    nullptr, &viewportPanel->showPhysicsDebug);
             ImGui::MenuItem(Loc::t(Loc::LocKey::MenuRenderingDebug), nullptr, &viewportPanel->showRenderingDebug);
@@ -477,6 +643,10 @@ void EditorManager::render() {
                 Loc::setLanguage(Loc::Lang::JA);
             if (ImGui::MenuItem(Loc::t(Loc::LocKey::LanguageEnglish), nullptr, isEn))
                 Loc::setLanguage(Loc::Lang::EN);
+            if (ImGui::MenuItem(Loc::t(Loc::LocKey::SettingsSelectProcessCompiler)) &&
+                m_processCompilerSelectionAction) {
+                m_processCompilerSelectionAction();
+            }
             ImGui::Separator();
             if (ImGui::BeginMenu(Loc::t(Loc::LocKey::SettingsTheme))) {
                 if (ImGui::MenuItem(Loc::t(Loc::LocKey::ThemeClassic), nullptr,
@@ -503,6 +673,7 @@ void EditorManager::render() {
     welcomePanel->dockspaceId = dockId;
     profilerPanel->dockspaceId = dockId;
     audioDebugPanel->dockspaceId = dockId;
+    collisionGroupsPanel->dockspaceId = dockId;
     ImGui::DockSpace(dockId, ImVec2(0, 0), ImGuiDockNodeFlags_None);
 
     ImGui::End(); // DockSpaceHost
@@ -526,6 +697,7 @@ void EditorManager::render() {
     welcomePanel->title        = std::string(Loc::t(Loc::LocKey::PanelWelcome)) + "###Welcome";
     profilerPanel->title       = std::string(Loc::t(Loc::LocKey::PanelProfiler)) + "###Profiler";
     audioDebugPanel->title     = std::string(Loc::t(Loc::LocKey::PanelAudioDebug)) + "###AudioDebug";
+    collisionGroupsPanel->title = std::string(Loc::t(Loc::LocKey::PanelCollisionGroups)) + "###CollisionGroups";
 
     // プロファイラーのEditor UI Breakdown用に、パネルごとのCPU時間を計測する。
     auto renderPanel = [](const char* sectionName, auto& panel) {
@@ -544,6 +716,10 @@ void EditorManager::render() {
     // 診断の計測は、パネルが開いている間だけ行う。
     AudioDiagnostics::get().setEnabled(audioDebugPanel->isOpen);
     renderPanel("ui.audioDebug", audioDebugPanel);
+    if (collisionGroupsPanel) {
+        collisionGroupsPanel->setSystem(dynamic_cast<System*>(m_system));
+    }
+    renderPanel("ui.collisionGroups", collisionGroupsPanel);
 
     // ようこそを閉じた直後、ImGuiのフォールバックは最後に描画されたウィンドウ
     // (プロファイラー等)へフォーカスし、そのドックの選択タブを奪ってしまう。
@@ -590,7 +766,6 @@ void EditorManager::openSecondaryViewport(Workspace* ws) {
     auto panel = std::make_unique<ViewportPanel>();
     panel->isOpen = true;
     panel->setSceneRenderer(viewportPanel ? viewportPanel->sceneRenderer() : nullptr);
-    panel->workspace = ws;
     panel->user = m_user;
     panel->selectedInstance = &hierarchyPanel->selectedInstance;
     panel->selectedInstances = &hierarchyPanel->selectedInstances;
@@ -603,6 +778,7 @@ void EditorManager::openSecondaryViewport(Workspace* ws) {
     panel->title = std::string(Loc::t(Loc::LocKey::PanelViewport)) + ": " + ws->Name +
                    "###SecVP_" + std::to_string(m_nextSecondaryViewportId++);
     panel->m_useOwnCamera = true;
+    panel->onSceneWorkspaceChanged(ws);
     panel->initOwnCameraFrom(*m_user);
     secondaryViewports.push_back(std::move(panel));
 }
@@ -707,8 +883,9 @@ void EditorManager::handleEditorShortcuts() {
 
         // Ctrl+F: 選択中インスタンスをエクスプローラーで自動展開・スクロール
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) {
-            if (hierarchyPanel->selectedInstance)
+            if (hierarchyPanel->selectedInstance) {
                 hierarchyPanel->requestReveal(hierarchyPanel->selectedInstance);
+            }
         }
 
         // F2: 選択中インスタンスをアウトライナー上でインラインリネーム開始
@@ -808,14 +985,145 @@ void EditorManager::handleEditorShortcuts() {
     }
 }
 
+bool EditorManager::saveSceneAs() {
+    const std::string target = getPlatform().saveFileDialog(
+        {{"Scene (*.rcbn;*.yaml;*.yml)", "*.rcbn;*.yaml;*.yml"}}, "rcbn");
+    if (target.empty()) return false;
+    m_pendingSaveAsPath = target;
+    m_showSaveAsAssetDialog = true;
+    return true;
+}
+
+bool EditorManager::saveSceneAsToPath(const std::string& target, bool copyAssets) {
+    if (!m_system && !m_workspace) return false;
+    if (!synchronizeEmbeddedScripts(true)) return false;
+
+    const std::filesystem::path targetPath = std::filesystem::absolute(
+        AssetPath::fromStored(target)).lexically_normal();
+    const std::filesystem::path newBase = targetPath.parent_path();
+    const std::filesystem::path oldBase = m_assetRootAbsolute.empty()
+        ? AssetPath::sceneAssetBaseDirectory(scenePath, m_sceneMetadata.assetRoot)
+        : m_assetRootAbsolute;
+    const auto serialized = SceneLoader::serializeSceneResult(
+        m_system ? static_cast<Instance*>(m_system) : static_cast<Instance*>(m_workspace),
+        m_sceneMetadata);
+    if (!serialized) return false;
+
+    std::unordered_map<std::string, std::string> rewrites;
+    std::vector<std::filesystem::path> createdCopies;
+    if (copyAssets) {
+        YAML::Node document;
+        try { document = YAML::Load(serialized.yaml); }
+        catch (const std::exception& error) {
+            RCBN_ERROR("Save As serialization parse failed: " << error.what());
+            return false;
+        }
+        auto copied = SceneAssetCopy::copyDependencies(document, oldBase, newBase);
+        if (!copied.success) {
+            cleanupCopiedAssets(copied.createdFiles);
+            RCBN_ERROR("Save As asset copy failed: " << copied.error);
+            return false;
+        }
+        rewrites = std::move(copied.rewrites);
+        createdCopies = std::move(copied.createdFiles);
+    }
+
+    std::vector<std::string> unresolved;
+    std::vector<std::tuple<Instance*, const PropertyDesc*, std::string,
+                           Skybox*, int, std::string>> originalReferences;
+    if (copyAssets && !rewriteAssetReferences(rewrites, unresolved, newBase,
+                                              &originalReferences)) return false;
+    if (copyAssets && !unresolved.empty()) {
+        AssetPath::ScopedSceneAssetBaseDirectory scope(oldBase);
+        for (const auto& original : originalReferences) {
+            if (std::get<3>(original)) {
+                std::get<3>(original)->setSkyboxPath(std::get<4>(original),
+                                                     std::get<5>(original));
+            } else {
+                std::get<1>(original)->set(std::get<0>(original),
+                                           PropValue(std::get<2>(original)));
+            }
+        }
+        cleanupCopiedAssets(createdCopies);
+        RCBN_ERROR("Save As could not rewrite asset references; refusing to save.");
+        return false;
+    }
+    const std::string previousScenePath = scenePath;
+    const auto previousMetadata = m_sceneMetadata;
+    const auto previousAssetRoot = m_assetRootAbsolute;
+    scenePath = AssetPath::toStored(targetPath);
+    if (copyAssets) {
+        m_assetRootAbsolute = newBase;
+        m_sceneMetadata.assetRoot = ".";
+        AssetPath::setSceneAssetBaseDirectory(newBase);
+    } else {
+        // Legacy scenes have no recorded root. Keep their old CWD-based
+        // references explicit while Save As changes only the scene filename.
+        m_assetRootAbsolute = oldBase;
+        AssetPath::setSceneAssetBaseDirectory(oldBase);
+    }
+    const bool scenePathChanged = previousScenePath != scenePath;
+    if (!saveCurrentScene()) {
+        if (copyAssets) {
+            AssetPath::ScopedSceneAssetBaseDirectory scope(oldBase);
+            for (const auto& original : originalReferences) {
+                if (std::get<3>(original)) {
+                    std::get<3>(original)->setSkyboxPath(std::get<4>(original),
+                                                         std::get<5>(original));
+                } else {
+                    std::get<1>(original)->set(std::get<0>(original),
+                                               PropValue(std::get<2>(original)));
+                }
+            }
+        }
+        scenePath = previousScenePath;
+        m_sceneMetadata = previousMetadata;
+        m_assetRootAbsolute = previousAssetRoot;
+        syncAssetRootDirectory(scenePath);
+        cleanupCopiedAssets(createdCopies);
+        return false;
+    }
+    if (scenePathChanged) {
+        endAutosaveSessionNormally();
+        if (auto stale = m_autosave.findCrashRecoveryForScene(scenePath))
+            m_autosave.discardRecovery(*stale);
+        beginAutosaveSession();
+    }
+    if (!unresolved.empty()) {
+        std::string message = "Unresolved asset references:";
+        for (const auto& path : unresolved) message += "\n" + path;
+        showSceneLoadError(message);
+    }
+    return true;
+}
+
+bool EditorManager::saveSceneAsForAutomation(const std::string& target, bool copyAssets) {
+    return saveSceneAsToPath(target, copyAssets);
+}
+
 bool EditorManager::saveCurrentScene() {
     if (!m_system && !m_workspace) return false;
+    if (!synchronizeEmbeddedScripts(true)) return false;
     std::string targetPath = scenePath;
     // 無題シーン: 保存先を決める（キャンセルなら何もしない = dirty維持）
     if (targetPath.empty()) {
         std::string path = getPlatform().saveFileDialog({{"Scene (*.rcbn;*.yaml;*.yml)", "*.rcbn;*.yaml;*.yml"}}, "rcbn");
         if (path.empty()) return false;
         targetPath = path;
+    }
+    // Keep the asset directory portable when a new scene receives its first
+    // filename.  The metadata stores a path relative to the scene directory;
+    // the importer uses the absolute directory held by AssetDialogs.
+    if (!m_assetRootAbsolute.empty()) {
+        const std::filesystem::path sceneDirectory =
+            std::filesystem::absolute(AssetPath::fromStored(targetPath)).parent_path();
+        const auto relative = AssetPath::relativeTo(m_assetRootAbsolute, sceneDirectory);
+        if (!relative) {
+            RCBN_ERROR("Failed to represent asset directory relative to scene: "
+                       << m_assetRootAbsolute.string());
+            return false;
+        }
+        m_sceneMetadata.assetRoot = *relative;
     }
     // System とその全ての子（Workspace, Lighting など）を保存
     Instance* saveRoot = m_system ? m_system : static_cast<Instance*>(m_workspace);
@@ -824,12 +1132,222 @@ bool EditorManager::saveCurrentScene() {
         return false;
     }
     m_isDirty = false;
+    m_exitSaveSucceeded = true;
+    m_embeddedScripts.markSceneSaved(saveRoot);
     if (targetPath != scenePath) {
         endAutosaveSessionNormally();
         if (auto stale = m_autosave.findCrashRecoveryForScene(targetPath))
             m_autosave.discardRecovery(*stale);
         scenePath = targetPath;
         beginAutosaveSession();
+    }
+    return true;
+}
+
+void EditorManager::setSceneMetadata(const SceneLoader::SceneDocumentMetadata& metadata) {
+    m_sceneMetadata = metadata;
+    m_autosave.setSceneMetadata(metadata);
+    syncAssetRootDirectory(scenePath);
+}
+
+void EditorManager::syncAssetRootDirectory(const std::string& sceneFilePath) {
+    if (m_sceneMetadata.assetRoot.empty()) {
+        m_assetRootAbsolute.clear();
+        m_assetDialogs.assetExtractRoot.clear();
+        AssetPath::setSceneAssetBaseDirectory(std::filesystem::current_path());
+        return;
+    }
+    std::filesystem::path sceneDirectory;
+    if (!sceneFilePath.empty())
+        sceneDirectory = std::filesystem::absolute(AssetPath::fromStored(sceneFilePath)).parent_path();
+    else
+        sceneDirectory = std::filesystem::current_path();
+    m_assetRootAbsolute = (sceneDirectory / AssetPath::fromStored(m_sceneMetadata.assetRoot)).lexically_normal();
+    m_assetDialogs.assetExtractRoot = AssetPath::toStored(m_assetRootAbsolute);
+    AssetPath::setSceneAssetBaseDirectory(m_assetRootAbsolute);
+}
+
+bool EditorManager::chooseAssetRootDirectory() {
+    const std::string selected = getPlatform().openFolderDialog();
+    if (selected.empty()) return false;
+    const std::filesystem::path chosen = std::filesystem::absolute(AssetPath::fromStored(selected)).lexically_normal();
+    std::filesystem::path sceneDirectory = scenePath.empty()
+        ? std::filesystem::current_path()
+        : std::filesystem::absolute(AssetPath::fromStored(scenePath)).parent_path();
+    if (chosen.root_name() != sceneDirectory.root_name()) {
+        showSceneLoadError("Asset directory must be on the same drive as the scene.");
+        return false;
+    }
+    const auto relative = AssetPath::relativeTo(chosen, sceneDirectory);
+    if (!relative) {
+        showSceneLoadError("Asset directory cannot be represented relative to the scene.");
+        return false;
+    }
+    const std::filesystem::path oldBase = m_assetRootAbsolute.empty()
+        ? AssetPath::sceneAssetBaseDirectory(scenePath, m_sceneMetadata.assetRoot)
+        : m_assetRootAbsolute;
+    std::vector<std::string> unresolved;
+    if (!rebaseAssetReferences(oldBase, chosen, unresolved)) return false;
+    m_assetRootAbsolute = chosen;
+    m_sceneMetadata.assetRoot = *relative;
+    m_assetDialogs.assetExtractRoot = AssetPath::toStored(chosen);
+    AssetPath::setSceneAssetBaseDirectory(chosen);
+    markDirty();
+    if (!unresolved.empty()) {
+        std::string message = "Unresolved asset references:";
+        for (const auto& path : unresolved) message += "\n" + path;
+        showSceneLoadError(message);
+    }
+    return true;
+}
+
+bool EditorManager::repairAssetRootDirectory() {
+    const std::string selected = getPlatform().openFolderDialog();
+    if (selected.empty()) return false;
+    const std::filesystem::path oldBase = std::filesystem::absolute(AssetPath::fromStored(selected)).lexically_normal();
+    const std::filesystem::path sceneDirectory = std::filesystem::absolute(
+        AssetPath::fromStored(scenePath)).parent_path();
+    const std::filesystem::path newBase = m_assetRootAbsolute.empty()
+        ? sceneDirectory : m_assetRootAbsolute;
+    const auto relative = AssetPath::relativeTo(newBase, sceneDirectory);
+    if (!relative) {
+        showSceneLoadError("Repaired asset directory cannot be represented relative to the scene.");
+        return false;
+    }
+    std::vector<std::string> unresolved;
+    if (!rebaseAssetReferences(oldBase, newBase, unresolved)) return false;
+    m_assetRootAbsolute = newBase;
+    m_sceneMetadata.assetRoot = *relative;
+    m_assetDialogs.assetExtractRoot = AssetPath::toStored(newBase);
+    AssetPath::setSceneAssetBaseDirectory(newBase);
+    markDirty();
+    if (!unresolved.empty()) {
+        std::string message = "Unresolved asset references after repair:";
+        for (const auto& path : unresolved) message += "\n" + path;
+        showSceneLoadError(message);
+    }
+    return true;
+}
+
+bool EditorManager::rebaseAssetReferences(const std::filesystem::path& oldBase,
+                                          const std::filesystem::path& newBase,
+                                          std::vector<std::string>& unresolved) {
+    auto recordUnresolved = [&](const std::string& source) {
+        if (std::find(unresolved.begin(), unresolved.end(), source) == unresolved.end()) {
+            unresolved.push_back(source);
+        }
+    };
+    struct Change { Instance* object; const PropertyDesc* property; std::string value; };
+    std::vector<Change> changes;
+    struct SkyboxChange { Skybox* object; int face; std::string value; };
+    std::vector<SkyboxChange> skyboxChanges;
+    std::function<void(Instance&)> visit = [&](Instance& object) {
+        if (object.IsA("Skybox")) {
+            auto& skybox = static_cast<Skybox&>(object);
+            for (std::size_t faceIndex = 0; faceIndex < 6; ++faceIndex) {
+                const std::string source = skybox.skyboxPaths[faceIndex];
+                if (source.empty()) continue;
+                const auto resolved = AssetPath::resolveForRepair(source, oldBase, false);
+                if (!resolved) {
+                    recordUnresolved(source);
+                    continue;
+                }
+                const auto stored = AssetPath::relativeTo(*resolved, newBase);
+                if (!stored) { recordUnresolved(source); continue; }
+                skyboxChanges.push_back({&skybox, static_cast<int>(faceIndex), *stored});
+            }
+        }
+        for (const PropertyDesc* property : PropertyRegistry::collectApplicableSchema(&object)) {
+            if (!property || property->type != PropType::String || !property->get || !property->set) continue;
+            const bool isFileReference = property->editorWidget == EditorWidget::FilePath ||
+                                         property->name == "DataPath";
+            if (!isFileReference) continue;
+            const auto value = property->get(&object);
+            const std::string source = std::get<std::string>(value);
+            if (source.empty()) continue;
+            const bool expectDirectory = property->name == "DataPath";
+            const auto resolved = AssetPath::resolveForRepair(source, oldBase, expectDirectory);
+            if (!resolved) {
+                recordUnresolved(source);
+                continue;
+            }
+            const auto stored = AssetPath::relativeTo(*resolved, newBase);
+            if (!stored) {
+                recordUnresolved(source);
+                continue;
+            }
+            changes.push_back({&object, property, *stored});
+        }
+        for (const auto& [name, child] : object.getChildren())
+            if (child) visit(*child);
+    };
+    if (m_system) visit(*m_system);
+    if (changes.empty() && skyboxChanges.empty()) return true;
+    AssetPath::ScopedSceneAssetBaseDirectory scope(newBase);
+    for (const Change& change : changes)
+        change.property->set(change.object, PropValue(change.value));
+    for (const SkyboxChange& change : skyboxChanges)
+        change.object->setSkyboxPath(change.face, change.value);
+    return true;
+}
+
+bool EditorManager::rewriteAssetReferences(
+    const std::unordered_map<std::string, std::string>& rewrites,
+    std::vector<std::string>& unresolved,
+    const std::filesystem::path& baseDirectory,
+    std::vector<std::tuple<Instance*, const PropertyDesc*, std::string,
+                           Skybox*, int, std::string>>* originals) {
+    struct Change { Instance* object; const PropertyDesc* property; std::string value; };
+    struct SkyboxChange { Skybox* object; int face; std::string value; };
+    std::vector<Change> changes;
+    std::vector<SkyboxChange> skyboxChanges;
+    std::unordered_set<std::string> matched;
+    std::function<void(Instance&)> visit = [&](Instance& object) {
+        if (object.IsA("Skybox")) {
+            auto& skybox = static_cast<Skybox&>(object);
+            for (std::size_t face = 0; face < 6; ++face) {
+                const auto found = rewrites.find(skybox.skyboxPaths[face]);
+                if (found != rewrites.end()) {
+                    matched.insert(found->first);
+                    skyboxChanges.push_back({&skybox, static_cast<int>(face), found->second});
+                }
+            }
+        }
+        for (const PropertyDesc* property : PropertyRegistry::collectApplicableSchema(&object)) {
+            if (!property || property->type != PropType::String || !property->get || !property->set)
+                continue;
+            const bool isFileReference = property->editorWidget == EditorWidget::FilePath ||
+                                         property->name == "DataPath";
+            if (!isFileReference) continue;
+            const std::string source = std::get<std::string>(property->get(&object));
+            const auto found = rewrites.find(source);
+            if (found != rewrites.end()) {
+                matched.insert(found->first);
+                changes.push_back({&object, property, found->second});
+            }
+        }
+        for (const auto& [name, child] : object.getChildren())
+            if (child) visit(*child);
+    };
+    if (m_system) visit(*m_system);
+    else if (m_workspace) visit(*m_workspace);
+    for (const auto& [source, destination] : rewrites) {
+        (void)destination;
+        if (!matched.contains(source)) unresolved.push_back(source);
+    }
+    if (changes.empty() && skyboxChanges.empty()) return true;
+    AssetPath::ScopedSceneAssetBaseDirectory scope(baseDirectory);
+    for (const Change& change : changes) {
+        if (originals) originals->emplace_back(change.object, change.property,
+                                                std::get<std::string>(change.property->get(change.object)),
+                                                nullptr, 0, std::string{});
+        change.property->set(change.object, PropValue(change.value));
+    }
+    for (const SkyboxChange& change : skyboxChanges) {
+        if (originals) originals->emplace_back(nullptr, nullptr, std::string{},
+                                                change.object, change.face,
+                                                change.object->skyboxPaths[change.face]);
+        change.object->setSkyboxPath(change.face, change.value);
     }
     return true;
 }
@@ -874,10 +1392,13 @@ EditorManager::migrateCharacterAnimationBindings(
             metadata.characterAnimationBindingsVersion = 1;
             return CharacterAnimationMigrationResult::RecordedOnly;
         }
-        const std::string contentPath = metadata.legacyWalkContentPath.empty()
-            ? "assets/anims/r6_walk.rcanim"
-            : migrateLegacyWalkContentPath(scenePath, metadata.legacyWalkContentPath);
-        insertedWalk = addDefaultR6Walk(target, contentPath) != nullptr;
+        if (metadata.legacyWalkContentPath.empty()) {
+            insertedWalk = addDefaultR6Walk(target, {}, true) != nullptr;
+        } else {
+            const std::string contentPath = migrateLegacyWalkContentPath(
+                scenePath, metadata.legacyWalkContentPath);
+            insertedWalk = addDefaultR6Walk(target, contentPath, false) != nullptr;
+        }
         if (!insertedWalk) {
             // Do not mark a failed migration as complete; the next load must
             // be able to retry after the malformed rig is repaired.
@@ -891,7 +1412,7 @@ EditorManager::migrateCharacterAnimationBindings(
 
 bool EditorManager::restoreDefaultR6Bindings(Instance* system) {
     const auto target = findR6AnimationBindingTarget(system);
-    return addDefaultR6Walk(target, "assets/anims/r6_walk.rcanim") != nullptr;
+    return addDefaultR6Walk(target, {}, true) != nullptr;
 }
 
 void EditorManager::restoreDefaultR6Animations() {
@@ -1117,7 +1638,8 @@ void EditorManager::renderCrashRecoveryDialog() {
         if (m_autosave.discardRecovery(candidate)) {
             pendingScene = {true, candidate.untitled ? PendingSceneKind::New : PendingSceneKind::Formal,
                             candidate.untitled ? std::string() : candidate.logicalScenePath,
-                            candidate.untitled ? std::string() : candidate.logicalScenePath, false};
+                            candidate.untitled ? std::string() : candidate.logicalScenePath,
+                            false, true};
             m_recoveryCandidate.reset();
             ImGui::CloseCurrentPopup();
         } else {
@@ -1175,6 +1697,75 @@ bool EditorManager::consumeConfirmedClose() {
     const bool confirmed = m_confirmedClose;
     m_confirmedClose = false;
     return confirmed;
+}
+
+void EditorManager::requestPlaySaveConfirmation() {
+    if (m_playSaveConfirmationPending) return;
+    m_playSaveDecision.reset();
+    m_playSaveConfirmationPending = true;
+    m_showPlaySaveConfirm = true;
+}
+
+std::optional<bool> EditorManager::takePlaySaveDecision() {
+    if (!m_playSaveDecision) return std::nullopt;
+    const auto decision = m_playSaveDecision;
+    m_playSaveDecision.reset();
+    m_playSaveConfirmationPending = false;
+    return decision;
+}
+
+bool EditorManager::isPlaySaveConfirmationPending() const {
+    return m_playSaveConfirmationPending;
+}
+
+void EditorManager::cancelPlaySaveConfirmation() {
+    m_showPlaySaveConfirm = false;
+    m_playSaveConfirmationPending = false;
+    m_playSaveDecision.reset();
+}
+
+void EditorManager::renderPlaySaveConfirmDialog() {
+    if (m_showPlaySaveConfirm) {
+        ImGui::OpenPopup("###PlaySaveConfirm");
+        m_showPlaySaveConfirm = false;
+    }
+
+    if (!ImGui::BeginPopupModal("Save before Play?###PlaySaveConfirm", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize)) {
+        // Escape or another modal can close the popup without selecting an
+        // action. Treat that as cancellation so Play cannot proceed on a
+        // stale pending request.
+        if (m_playSaveConfirmationPending && !m_showPlaySaveConfirm) {
+            m_playSaveDecision = false;
+            m_playSaveConfirmationPending = false;
+        }
+        return;
+    }
+
+    ImGui::TextUnformatted("The scene has unsaved changes.");
+    ImGui::TextUnformatted("Save it before starting test play?");
+    ImGui::Separator();
+    if (ImGui::Button("Save and Play")) {
+        if (saveCurrentScene()) {
+            m_playSaveDecision = true;
+            ImGui::CloseCurrentPopup();
+        } else {
+            // A cancelled Save As dialog or an I/O failure must not start Play.
+            m_playSaveDecision = false;
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Play without Saving")) {
+        m_playSaveDecision = true;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) {
+        m_playSaveDecision = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
 }
 
 bool EditorManager::hasDirtyCodeEditors() const {
@@ -1266,6 +1857,7 @@ void EditorManager::renderSaveDialog() {
         const bool quitWithoutSavingReady = ImGui::GetTime() - m_saveDialogOpenedAt >= quitCooldown;
         if (EditorUi::dangerButton(Loc::t(Loc::LocKey::QuitWithoutSaving), m_saveDialogOpenedAt, quitCooldown)) {
             m_isDirty = false;
+            requestExitWithoutSaving();
             hierarchyPanel->selectedInstance = nullptr;
             hierarchyPanel->selectedInstances.clear();
             m_history.clear();
@@ -1281,6 +1873,36 @@ void EditorManager::renderSaveDialog() {
         }
         ImGui::EndPopup();
     }
+}
+
+void EditorManager::renderSaveAsAssetDialog() {
+    if (m_showSaveAsAssetDialog) {
+        ImGui::OpenPopup("###SaveAsAssets");
+        m_showSaveAsAssetDialog = false;
+    }
+    if (!ImGui::BeginPopupModal("Save scene assets?###SaveAsAssets", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::TextUnformatted("Copy referenced assets beside the new scene?");
+    ImGui::TextUnformatted("Choosing reference keeps the current asset directory.");
+    if (ImGui::Button("Copy assets")) {
+        const std::string path = m_pendingSaveAsPath;
+        m_pendingSaveAsPath.clear();
+        if (!saveSceneAsToPath(path, true)) showSceneLoadError("Save As failed while copying assets.");
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Keep references")) {
+        const std::string path = m_pendingSaveAsPath;
+        m_pendingSaveAsPath.clear();
+        if (!saveSceneAsToPath(path, false)) showSceneLoadError("Save As failed.");
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) {
+        m_pendingSaveAsPath.clear();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
 }
 
 void EditorManager::renderPackageDialog() {
@@ -2024,7 +2646,8 @@ void EditorManager::cleanupOrphanedSelection() {
 }
 
 void EditorManager::openCodeEditor(const std::shared_ptr<Instance>& target) {
-    if (!target || (!target->IsA("Script") && !target->IsA("TextFile"))) {
+    if (!target || (!target->IsA("Script") && !target->IsA("TextFile") &&
+                    !target->IsA("Process"))) {
         RCBN_WARN("Editor: attempted to open an unsupported auxiliary editor target");
         return;
     }
@@ -2034,15 +2657,34 @@ void EditorManager::openCodeEditor(const std::shared_ptr<Instance>& target) {
         auto openedTarget = panel->target();
         if (openedTarget && openedTarget.get() == target.get()) {
             panel->setOpen(true);
-            const std::string windowId = "###CodeEditor_" +
-                std::to_string(reinterpret_cast<std::uintptr_t>(target.get()));
-            ImGui::SetWindowFocus(windowId.c_str());
+            ImGui::SetWindowFocus(panel->windowId().c_str());
+            return;
+        }
+    }
+
+    if (auto script = std::dynamic_pointer_cast<Script>(target);
+        script && script->IsEmbedded) {
+        std::string error;
+        if (!m_embeddedScripts.ensureWorkingFile(script, error)) {
+            RCBN_ERROR("Editor: failed to prepare embedded Script '" << script->getFullPath()
+                       << "': " << error);
+            getPlatform().showErrorDialog(
+                "Embedded Script Error",
+                "Unable to prepare the working file for '" + script->getFullPath() +
+                    "':\n" + error);
             return;
         }
     }
 
     auto panel = std::make_unique<CodeEditorPanel>(target, 0, m_codeEditorFont,
                                                     m_runtimeFileSystem);
+    panel->setOnEmbeddedSourceChanged(
+        [this](const std::shared_ptr<Script>& script, const std::string& source,
+               std::string& error) {
+            if (!m_embeddedScripts.saveEditorBuffer(script, source, error)) return false;
+            markDirty();
+            return true;
+        });
     m_codeEditors.push_back(std::move(panel));
 }
 
@@ -2062,15 +2704,60 @@ void EditorManager::closeCodeEditors() {
     m_codeEditors.clear();
 }
 
-void EditorManager::setWorkspace(Workspace* ws) {
-    closeCodeEditors();
+void EditorManager::captureCodeEditorTargets() {
+    m_embeddedScripts.captureSceneIdentities(m_system);
+    for (auto& panel : m_codeEditors) {
+        if (panel && !panel->captureTargetIdentity()) {
+            RCBN_WARN("Editor: unable to capture the target of an open Code Editor panel");
+        }
+    }
+}
+
+void EditorManager::setWorkspace(Workspace* ws, bool preserveCodeEditors) {
+    if (!preserveCodeEditors) {
+        closeCodeEditors();
+    }
     m_workspace                  = ws;
     hierarchyPanel->workspace    = ws;
-    viewportPanel->workspace     = ws;
+    viewportPanel->onSceneWorkspaceChanged(ws);
+    for (auto& secondary : secondaryViewports) {
+        if (secondary) secondary->onSceneWorkspaceChanged(ws);
+    }
     hierarchyPanel->selectedInstance = nullptr;
     hierarchyPanel->selectedInstances.clear();
     m_history.clear();
     m_isDirty = false;
+
+    if (!preserveCodeEditors) return;
+
+    m_embeddedScripts.rebindAfterSceneReload(m_system);
+    for (auto& panel : m_codeEditors) {
+        if (!panel) continue;
+        panel->setRuntimeFileSystem(m_runtimeFileSystem);
+
+        std::shared_ptr<Instance> target;
+        std::function<void(Instance*)> findTarget = [&](Instance* parent) {
+            if (!parent || target) return;
+            for (const auto& [name, child] : parent->getChildren()) {
+                (void)name;
+                if (!child) continue;
+                if (child->getFullPath() == panel->targetPath() &&
+                    child->getClassName() == panel->targetClassName()) {
+                    target = child;
+                    return;
+                }
+                findTarget(child.get());
+                if (target) return;
+            }
+        };
+        findTarget(m_system);
+
+        if (!panel->rebindTarget(target)) {
+            RCBN_WARN("Editor: closing Code Editor panel because its target was not restored: "
+                      << panel->targetPath());
+            panel->setOpen(false);
+        }
+    }
 }
 
 Instance* EditorManager::getSelectedInstance() {

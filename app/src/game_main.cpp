@@ -19,6 +19,9 @@
 #include <Instances/PathfindingService.hpp>
 
 #include <Core/Physics.hpp>
+#include <Core/ProcessInstanceBridge.hpp>
+#include <Core/ProcessRuntimeManager.hpp>
+#include <atomic>
 #include <Core/LuauEngine.hpp>
 #include <Core/SceneLoader.hpp>
 #include <Core/SceneRuntime.hpp>
@@ -556,9 +559,13 @@ int main(int argc, char* argv[]) {
     // System flags are authoritative), but before network/physics/scripts.
     if (!runtimeArgs.editorTest) {
         SystemExtensionPermissions permissions{
-            system->EnableIOAPI, system->EnableIPCAPI, system->EnableExternalFileAccess};
+            system->EnableIOAPI,
+            system->EnableIPCAPI,
+            system->EnableExternalFileAccess,
+            system->EnableExecutingProcess};
         const auto applicationRoot = runtimeFs->root();
-        const bool anyEnabled = permissions.io || permissions.ipc || permissions.external;
+        const bool anyEnabled = permissions.io || permissions.ipc || permissions.external ||
+                                permissions.executingProcess;
         if (!anyEnabled) {
             if (!SystemExtensionConsent::write(applicationRoot, permissions))
                 RCBN_WARN("System extension receipt could not be written; it will be retried.");
@@ -574,6 +581,7 @@ int main(int argc, char* argv[]) {
                 if (permissions.io) message += "\nI/O API: read and write game data files.";
                 if (permissions.ipc) message += "\nIPC API: communicate with external processes.";
                 if (permissions.external) message += "\nExternal File Access: access files outside the game data directory.";
+                if (permissions.executingProcess) message += "\nNative C++ Process: execute packaged native code.";
                 const SDL_MessageBoxButtonData buttons[] = {
                     {0, 1, "Continue"},
                     {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Quit"}
@@ -592,20 +600,6 @@ int main(int argc, char* argv[]) {
                 }
                 continueRuntime = selected == 1;
             }
-            /*
-                ImGui::Begin("System extensions###SystemExtensionConsent", nullptr,
-                    ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
-                    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
-                ImGui::TextWrapped("This game requests the following system extensions:");
-                if (permissions.io) ImGui::BulletText("I/O API - read and write game data files.");
-                if (permissions.ipc) ImGui::BulletText("IPC API - communicate with external processes.");
-                if (permissions.external) ImGui::BulletText("External File Access - access files outside the game data directory.");
-                ImGui::Spacing();
-                ImGui::TextWrapped("These permissions may read, modify, or communicate outside the game sandbox.");
-                if (ImGui::Button("Continue", ImVec2(120, 0))) continueRuntime = true;
-                ImGui::SameLine();
-                if (ImGui::Button("Quit", ImVec2(120, 0))) continueRuntime = false;
-                ImGui::End(); */
             if (!continueRuntime) {
                 return 0;
             }
@@ -789,6 +783,35 @@ int main(int argc, char* argv[]) {
     luauEngine->executeWorkspaceScripts(*workspace);
     luauEngine->executeSystemScripts();
 
+    std::vector<std::shared_ptr<Process>> processInstances;
+    collectProcessInstances(system, processInstances);
+    ProcessInstanceBridge processBridge(system);
+    std::atomic_bool processStopRequested{false};
+    ProcessRuntimeManager processRuntime;
+    if (!processInstances.empty() && system->EnableExecutingProcess) {
+        ProcessRuntimeManager::Config processConfig;
+        processConfig.assetBase = AssetPath::sceneAssetBaseDirectory();
+        processConfig.allowBuild = false;
+        processConfig.watchdogTimeout = std::chrono::milliseconds(
+            static_cast<int64_t>(system->ProcessWatchdogTimeoutSeconds * 1000.0f));
+        processConfig.instanceCallbacks = processBridge.callbacks();
+        processConfig.reportError = [](const std::string& message) {
+            RCBN_ERROR("Process: " << message);
+        };
+        processConfig.requestEngineStop = [&processStopRequested] {
+            processStopRequested.store(true);
+        };
+        if (!processRuntime.prepare(processInstances, *system, processConfig) ||
+            !processRuntime.start()) {
+            RCBN_ERROR("Process runtime failed: " << processRuntime.lastError());
+            return -1;
+        }
+    } else if (!processInstances.empty()) {
+        RCBN_WARN(system->UseNetwork
+            ? "Native Process instances are disabled while networking is enabled."
+            : "Native Process instances are disabled by System.EnableExecutingProcess.");
+    }
+
     // その後にキャラクターをスポーンする
     if (system->AutoSpawnPlayerCharacter) {
         user->spawnCharacter(system.get(), workspace.get());
@@ -842,7 +865,8 @@ int main(int argc, char* argv[]) {
             int height = 0;
             int pixelWidth = 0;
             int pixelHeight = 0;
-            if (SDL_GetWindowSize(nativeWindow, &width, &height) && width > 0 && height > 0 &&
+            if (sdlScene->resolveCameraWorkspace(*user) &&
+                SDL_GetWindowSize(nativeWindow, &width, &height) && width > 0 && height > 0 &&
                 SDL_GetWindowSizeInPixels(nativeWindow, &pixelWidth, &pixelHeight) &&
                 pixelWidth > 0 && pixelHeight > 0) {
                 ScreenGuiLayout::Rect physicalArea{
@@ -865,6 +889,14 @@ int main(int argc, char* argv[]) {
             }
         }
         syncCharacterWorkspace();
+        if (processRuntime.isRunning()) {
+            processRuntime.pump(deltaTime);
+            if (processStopRequested.load()) break;
+            if (processRuntime.hasFatalError()) {
+                RCBN_ERROR("Process runtime stopped: " << processRuntime.lastError());
+                break;
+            }
+        }
 
         // ---- ネットワークポーリング（物理更新より前＝受信内容を反映してからシミュレートする） ----
         NetworkManager::get().update(deltaTime);
@@ -960,15 +992,19 @@ int main(int argc, char* argv[]) {
         if (selfCheck) user->setCameraCFrame(selfCheckCamera());
         if (sdlWindow) {
             std::string error;
-            if (selfCheck && selfCheckFrame + 1 >= SELF_CHECK_FRAMES) {
+            Workspace* renderWorkspace = sdlScene->resolveCameraWorkspace(*user);
+            if (renderWorkspace && renderWorkspace != workspace.get()) {
+                RuntimeFrame::updateTerrainForUser(*user, *renderWorkspace);
+            }
+            if (renderWorkspace && selfCheck && selfCheckFrame + 1 >= SELF_CHECK_FRAMES) {
                 const auto terrainDeadline = FrameClock::now() + std::chrono::seconds(30);
                 const auto terrainSettled = [](const Terrain* terrain) {
                     return !terrain || !terrain->Enabled || terrain->DataPath.empty() ||
                            (terrain->streamer && terrain->streamer->isSettled());
                 };
                 // Finish async geometry without advancing the fixed simulation frames.
-                while (!std::ranges::all_of(workspace->getRenderTerrains(), terrainSettled)) {
-                    RuntimeFrame::updateTerrainForUser(*user, *workspace);
+                while (!std::ranges::all_of(renderWorkspace->getRenderTerrains(), terrainSettled)) {
+                    RuntimeFrame::updateTerrainForUser(*user, *renderWorkspace);
                     if (FrameClock::now() >= terrainDeadline) {
                         RCBN_ERROR("SDL GPU runtime capture timed out waiting for Terrain");
                         networkExitCode = -1;
@@ -978,7 +1014,7 @@ int main(int argc, char* argv[]) {
                 }
                 if (networkExitCode != 0) break;
             }
-            if (!sdlScene->sync(*workspace, error)) {
+            if (renderWorkspace && !sdlScene->sync(*renderWorkspace, error)) {
                 RCBN_ERROR("SDL GPU scene update failed: " << error);
                 networkExitCode = -1;
                 break;
@@ -1006,9 +1042,9 @@ int main(int argc, char* argv[]) {
                     networkExitCode = -1;
                     break;
                 }
-                sdlGuiResources->prepareFonts(*workspace);
+                if (renderWorkspace) sdlGuiResources->prepareFonts(*renderWorkspace);
                 ImGui::NewFrame();
-                if (!sdlSurfaceGui->bake(*workspace, *frame.command, *sdlImGui,
+                if (renderWorkspace && !sdlSurfaceGui->bake(*renderWorkspace, *frame.command, *sdlImGui,
                                          sdlGuiResources->drawing(), error)) {
                     RCBN_ERROR("SDL GPU runtime SurfaceGui bake failed: " << error);
                     ImGui::EndFrame();
@@ -1028,9 +1064,10 @@ int main(int argc, char* argv[]) {
             const unsigned drawHeight = static_cast<unsigned>(std::max(1.0f, lockedArea.h));
             const Matrix4 projection = sdlSceneViewProjection(
                 *user, static_cast<float>(drawWidth) / drawHeight);
-            if (!sdlScene->draw(*workspace, projection, user->cpos, user->forward, user->up,
+            if (!(renderWorkspace ? sdlScene->draw(*renderWorkspace, projection, user->cpos, user->forward, user->up,
                                 SDL_SCENE_FOV_Y_DEGREES, effectTime, *frame.command, drawWidth, drawHeight,
-                                error, {}, &sdlSurfaceGui->layers())) {
+                                error, {}, &sdlSurfaceGui->layers())
+                                  : sdlScene->prepareNoSignal(drawWidth, drawHeight, error))) {
                 RCBN_ERROR("SDL GPU scene draw failed: " << error);
                 if (sdlImGui) ImGui::EndFrame();
                 if (!sdlWindow->submit(frame, nullptr, &error)) RCBN_ERROR(error);
@@ -1066,18 +1103,22 @@ int main(int argc, char* argv[]) {
                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
                     ImGuiWindowFlags_NoBackground);
                 bool activated = false;
-                GameGuiDrawing::draw(*workspace, user.get(), context, sdlGuiResources->drawing(),
-                    [&](GuiButton* button) {
-                        activated = true;
-                        luauEngine->onGuiButtonActivated(button);
-                    },
-                    inputEnabled);
-                if (inputEnabled && !activated && (!aspectLocked ||
-                    ScreenGuiLayout::Rect{logicalAreaX, logicalAreaY,
-                        logicalAreaWidth, logicalAreaHeight}.contains(ImGui::GetMousePos().x,
-                                                                       ImGui::GetMousePos().y))) {
-                    if (auto* button = sdlSurfaceGui->clickedButton(*workspace, context)) {
-                        luauEngine->onGuiButtonActivated(button);
+                if (!renderWorkspace) {
+                    GameGuiDrawing::drawNoSignal(context);
+                } else {
+                    GameGuiDrawing::draw(*renderWorkspace, user.get(), context, sdlGuiResources->drawing(),
+                        [&](GuiButton* button) {
+                            activated = true;
+                            luauEngine->onGuiButtonActivated(button);
+                        },
+                        inputEnabled);
+                    if (inputEnabled && !activated && (!aspectLocked ||
+                        ScreenGuiLayout::Rect{logicalAreaX, logicalAreaY,
+                            logicalAreaWidth, logicalAreaHeight}.contains(ImGui::GetMousePos().x,
+                                                                           ImGui::GetMousePos().y))) {
+                        if (auto* button = sdlSurfaceGui->clickedButton(*renderWorkspace, context)) {
+                            luauEngine->onGuiButtonActivated(button);
+                        }
                     }
                 }
                 if (chatService && system->UseNetwork) {
@@ -1092,7 +1133,7 @@ int main(int argc, char* argv[]) {
                     *drawData, logicalAreaX, logicalAreaY,
                     logicalAreaWidth, logicalAreaHeight);
                 if (!sdlImGui->render(*drawData, *frame.command,
-                                      *sdlScene->colorTarget(), error, true)) {
+                                      *sdlScene->colorTarget(), error, renderWorkspace != nullptr)) {
                     RCBN_ERROR("SDL GPU runtime ImGui render failed: " << error);
                     if (!sdlWindow->submit(frame, nullptr, &error)) RCBN_ERROR(error);
                     networkExitCode = -1;
@@ -1138,6 +1179,7 @@ int main(int argc, char* argv[]) {
     }
 
     // ---- クリーンアップ ----
+    processRuntime.stop();
     NetworkManager::get().shutdown();
     NetworkManager::get().onRoleChanged = nullptr;
     NetworkManager::get().onGameMessage = nullptr;

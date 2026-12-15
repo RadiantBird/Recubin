@@ -78,7 +78,10 @@ bool SdlImagePreviewCache::imagePreview(const std::string& storedPath, ImTexture
     error.clear();
     if (!m_device || storedPath.empty()) return false;
 
-    const std::string key = AssetPath::normalize(storedPath);
+    const std::string key = AssetPath::toStored(
+        AssetPath::resolveAgainst(storedPath,
+                                  AssetPath::sceneAssetBaseDirectory())
+            .lexically_normal());
     Entry& entry = m_entries[key];
     entry.lastUsedFrame = m_frame;
     const auto now = std::chrono::steady_clock::now();

@@ -12,7 +12,9 @@
 #include <Editor/WelcomePanel.hpp>
 #include <Editor/ProfilerPanel.hpp>
 #include <Editor/AudioDebugPanel.hpp>
+#include <Editor/CollisionGroupsPanel.hpp>
 #include <Editor/CodeEditorPanel.hpp>
+#include <Editor/EmbeddedScriptWorkspace.hpp>
 #include <Editor/ViewportFocusManager.hpp>
 #include <Instances/Workspace.hpp>
 #include <Core/User.hpp>
@@ -23,6 +25,12 @@
 #include <string>
 #include <vector>
 #include <filesystem>
+#include <unordered_map>
+#include <tuple>
+#include <utility>
+#include <unordered_set>
+#include <optional>
+#include <chrono>
 #include <Util/RuntimeFileSystem.hpp>
 #include <include/imgui/imgui.h>
 
@@ -79,9 +87,13 @@ public:
     std::unique_ptr<WelcomePanel>        welcomePanel;
     std::unique_ptr<ProfilerPanel>       profilerPanel;
     std::unique_ptr<AudioDebugPanel>     audioDebugPanel;
+    std::unique_ptr<CollisionGroupsPanel> collisionGroupsPanel;
 
     // アセット(.rcaet)の書き出しダイアログと取り込みフロー
     AssetDialogs                         m_assetDialogs;
+
+    // GUI automation hook; uses the same Save As implementation as the File menu.
+    bool saveSceneAsForAutomation(const std::string& target, bool copyAssets);
 
     // セカンダリビューポート（複数可）
     std::vector<std::unique_ptr<ViewportPanel>> secondaryViewports;
@@ -101,6 +113,7 @@ public:
         std::string sourcePath;
         std::string logicalPath;
         bool markDirty = false;
+        bool preserveWelcome = false;
     };
     PendingSceneRequest pendingScene;
 
@@ -113,11 +126,12 @@ public:
     void render();
 
     // Stop 後の workspace リロード時に全パネルのポインタを一括更新する
-    void setWorkspace(Workspace* ws);
+    void setWorkspace(Workspace* ws, bool preserveCodeEditors = false);
     // Host-owned renderer shared by primary and secondary viewports.
     void setViewportSceneRenderer(ViewportSceneRenderer* renderer);
     void setImagePreviewProvider(ImagePreviewProvider* provider);
     bool consumeConfirmedClose();
+    void captureCodeEditorTargets();
     // Runtime TextFile overlay service is owned by LuauEngine and may be
     // replaced when a scene is loaded; the code editor keeps only a borrow.
     void setRuntimeFileSystem(RuntimeFileSystem* runtimeFileSystem) {
@@ -157,9 +171,17 @@ public:
     // 開始失敗を次の ImGui フレームでローカライズ済みモーダルとして表示する。
     void showPlayStartError(const std::string& detail = {});
     void showLocalServerNetworkRequiredError();
+    void setProcessCompilerSelectionAction(std::function<void()> action) {
+        m_processCompilerSelectionAction = std::move(action);
+    }
 
     bool isDirty()  const { return m_isDirty; }
-    void markDirty()      { m_isDirty = true; if (m_autosave.isActive()) m_autosave.markSceneChanged(); }
+    void markDirty() {
+        m_isDirty = true;
+        m_exitSaveSucceeded = false;
+        m_embeddedScripts.markSceneDirty();
+        if (m_autosave.isActive()) m_autosave.markSceneChanged();
+    }
     void updateAutosave();
     bool flushAutosaveRecovery();
     bool beginAutosaveSession();
@@ -170,13 +192,26 @@ public:
     void requestSaveDialog();
     bool hasDirtyCodeEditors() const;
     void requestCodeEditorSaveDialog();
+    // Play開始前の未保存確認。毎回のPlay遷移で呼び出し、結果を次フレーム以降に取得する。
+    void requestPlaySaveConfirmation();
+    std::optional<bool> takePlaySaveDecision();
+    bool isPlaySaveConfirmationPending() const;
+    void cancelPlaySaveConfirmation();
+    bool prepareForExit();
+    void requestExitWithoutSaving() {
+        m_exitWithoutSavingRequested = true;
+        m_exitSaveSucceeded = false;
+    }
+    bool exitWithoutSavingRequested() const { return m_exitWithoutSavingRequested; }
+    bool cleanupEmbeddedScriptsAfterNormalExit();
 
     // シーンファイルの読み込み要求（Open Scene / Load ボタン共通の入口）
     // Edit モード中は即座に pendingLoadPath へ反映。Play/Pause 中は終了確認ポップアップを挟む
     void requestSceneLoad(const std::string& path);
     void requestNewScene();
 
-    void setSceneMetadata(const SceneLoader::SceneDocumentMetadata& metadata) { m_sceneMetadata = metadata; m_autosave.setSceneMetadata(metadata); }
+    void setSceneMetadata(const SceneLoader::SceneDocumentMetadata& metadata);
+    void refreshAssetRootDirectory() { syncAssetRootDirectory(scenePath); }
     enum class CharacterAnimationMigrationResult {
         NotApplicable,
         AlreadyMigrated,
@@ -190,6 +225,7 @@ public:
     void evaluateSceneMigration();
     void showSceneLoadError(const std::string& message);
     const SceneLoader::SceneDocumentMetadata& sceneMetadata() const { return m_sceneMetadata; }
+    const std::filesystem::path& assetRootDirectory() const { return m_assetRootAbsolute; }
 
     CommandHistory m_history;
     PickerState    m_picker;          // PickerState は PropertiesPanel.hpp で定義
@@ -209,7 +245,13 @@ private:
     User*      m_user      = nullptr;
     bool       m_isDirty   = false;
     AutosaveManager m_autosave;
+    EmbeddedScriptWorkspace m_embeddedScripts;
+    bool m_exitSaveSucceeded = false;
+    bool m_exitWithoutSavingRequested = false;
+    std::string m_lastEmbeddedSyncError;
+    std::chrono::steady_clock::time_point m_lastEmbeddedScriptPoll{};
     SceneLoader::SceneDocumentMetadata m_sceneMetadata;
+    std::filesystem::path m_assetRootAbsolute;
     bool m_showLoadError = false;
     std::string m_loadError;
     bool m_showRestoreR6Confirm = false;
@@ -229,6 +271,11 @@ private:
     void confirmClose();
     bool m_confirmedClose = false;
     bool        m_showSaveDialog   = false;
+    bool        m_showPlaySaveConfirm = false;
+    bool        m_playSaveConfirmationPending = false;
+    std::optional<bool> m_playSaveDecision;
+    bool        m_showSaveAsAssetDialog = false;
+    std::string m_pendingSaveAsPath;
     double      m_saveDialogOpenedAt = 0.0;
     bool        m_showCodeEditorSaveDialog = false;
     double      m_codeEditorSaveDialogOpenedAt = 0.0;
@@ -255,6 +302,7 @@ private:
     bool m_showPlayStartError = false;
     PlayStartErrorKind m_playStartErrorKind = PlayStartErrorKind::Generic;
     std::string m_playStartErrorDetail;
+    std::function<void()> m_processCompilerSelectionAction;
 
     // パッケージダイアログ関連
     bool        m_showPackageDialog = false;
@@ -290,6 +338,8 @@ private:
     void updateResponsiveScale();
     void handleEditorShortcuts();
     void renderSaveDialog();
+    void renderPlaySaveConfirmDialog();
+    void renderSaveAsAssetDialog();
     void renderCodeEditorSaveDialog();
     void renderPlayLoadConfirmDialog();
     void renderPlaySaveBlockedDialog();
@@ -297,6 +347,20 @@ private:
     void renderPlayStartErrorDialog();
     void renderPackageDialog();
     bool saveCurrentScene();
+    bool synchronizeEmbeddedScripts(bool showError);
+    bool saveSceneAs();
+    bool saveSceneAsToPath(const std::string& target, bool copyAssets);
+    bool chooseAssetRootDirectory();
+    bool repairAssetRootDirectory();
+    bool rebaseAssetReferences(const std::filesystem::path& oldBase,
+                               const std::filesystem::path& newBase,
+                               std::vector<std::string>& unresolved);
+    bool rewriteAssetReferences(const std::unordered_map<std::string, std::string>& rewrites,
+                                std::vector<std::string>& unresolved,
+                                const std::filesystem::path& baseDirectory,
+                                std::vector<std::tuple<Instance*, const PropertyDesc*, std::string,
+                                                       Skybox*, int, std::string>>* originals = nullptr);
+    void syncAssetRootDirectory(const std::string& sceneFilePath = {});
     bool saveDirtyCodeEditors();
     void openCodeEditor(const std::shared_ptr<Instance>& target);
     bool saveActiveCodeEditor();

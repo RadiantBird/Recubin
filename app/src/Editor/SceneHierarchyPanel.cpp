@@ -103,6 +103,7 @@ static bool hierarchyContainsInstance(Instance* root, Instance* target) {
 static std::string pickFile() {
     return getPlatform().openFileDialog({
         {"Luau Script (*.luau)", "*.luau"},
+        {"Lua Script (*.lua)", "*.lua"},
         {"Luar Script (*.luar)", "*.luar"},
     });
 }
@@ -176,7 +177,25 @@ void SceneHierarchyPanel::onRender() {
         m_selectionAnchor = nullptr;
 
     m_visibleNodes.clear();
+    m_instancesWithAssetRepairInSubtree.clear();
+    const auto collectAssetRepairSubtree = [&](const auto& self, Instance* node) -> bool {
+        if (!node) return false;
+
+        bool hasAssetRepair = node->needsAssetRepair();
+        for (const auto& [_, child] : node->children) {
+            if (child && self(self, child.get())) {
+                hasAssetRepair = true;
+            }
+        }
+
+        if (hasAssetRepair) {
+            m_instancesWithAssetRepairInSubtree.insert(node);
+        }
+        return hasAssetRepair;
+    };
+    collectAssetRepairSubtree(collectAssetRepairSubtree, root);
     drawNode(root);
+    renderAssetWarningsDialog();
 
     if (m_pendingRangeTarget) {
         const bool anchorVisible =
@@ -252,7 +271,7 @@ const ClassIconEntry kClassIcons[] = {
     {ICON_FILE,             {"FileRef"}},
     {ICON_TEXTFILE,         {"TextFile"}},
     {ICON_TEXT,             {"FontFile"}},
-    {ICON_PROGRAM,          {"Program"}},
+    {ICON_PROGRAM,          {"Program", "Process"}},
     {ICON_APPIMAGE,         {"AppImage"}},
     // パーツ
     {ICON_CUBE,             {"Cube"}},
@@ -376,10 +395,59 @@ void SceneHierarchyPanel::drawNode(
         renameFocusPending = false;
     }
     bool renaming = !readOnly && !inst->isRuntimeNameLocked() && (inst == renamingInstance);
+    const bool needsAssetRepair = inst->needsAssetRepair();
+    const bool hasAssetRepairInSubtree =
+        m_instancesWithAssetRepairInSubtree.contains(inst);
+    bool hasAssetRepairDescendant = false;
+    if (hasAssetRepairInSubtree) {
+        for (const auto& [_, child] : inst->children) {
+            if (child && m_instancesWithAssetRepairInSubtree.contains(child.get())) {
+                hasAssetRepairDescendant = true;
+                break;
+            }
+        }
+    }
+    if (hasAssetRepairInSubtree) {
+        flags |= ImGuiTreeNodeFlags_Framed;
+        const float highlightAlpha = needsAssetRepair ? 0.24f : 0.12f;
+        ImGui::PushStyleColor(ImGuiCol_Header,
+                              ImVec4(0.78f, 0.64f, 0.18f, highlightAlpha));
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered,
+                              ImVec4(0.84f, 0.69f, 0.20f, highlightAlpha + 0.10f));
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive,
+                              ImVec4(0.90f, 0.74f, 0.22f, highlightAlpha + 0.20f));
+    }
+    const char* warningPrefix = hasAssetRepairDescendant ? ICON_WARNING " " : "";
     bool open = renaming
-        ? ImGui::TreeNodeEx(inst, flags, "%s", getClassIcon(inst->getClassName()))
-        : ImGui::TreeNodeEx(inst, flags, "%s %s", getClassIcon(inst->getClassName()), inst->Name.c_str());
+        ? ImGui::TreeNodeEx(inst, flags, "%s%s",
+                            warningPrefix, getClassIcon(inst->getClassName()))
+        : ImGui::TreeNodeEx(inst, flags, "%s%s %s",
+                            warningPrefix, getClassIcon(inst->getClassName()),
+                            inst->Name.c_str());
+    if (hasAssetRepairInSubtree) {
+        ImGui::PopStyleColor(3);
+    }
     GuiAutomation::registerLastItem(std::string("Explorer/Node/") + inst->getFullPath());
+    if (hasAssetRepairInSubtree && ImGui::IsItemHovered()) {
+        const float maxTooltipHeight = ImGui::GetIO().DisplaySize.y * 0.8f;
+        ImGui::SetNextWindowSizeConstraints(
+            ImVec2(320.0f, 0.0f),
+            ImVec2(560.0f, maxTooltipHeight));
+        ImGui::BeginTooltip();
+        const std::vector<std::string> warnings = collectAssetWarningMessages(inst);
+        std::size_t warningCharacterCount = 0;
+        for (const std::string& warning : warnings)
+            warningCharacterCount += warning.size();
+
+        const bool warningIsLong = warnings.size() > 3 || warningCharacterCount > 240;
+        if (warningIsLong) {
+            ImGui::TextWrapped("%s", Loc::t(Loc::LocKey::AssetWarningsDialogHint));
+        } else {
+            for (const std::string& warning : warnings)
+                ImGui::TextWrapped("%s", warning.c_str());
+        }
+        ImGui::EndTooltip();
+    }
 
     if (inst == m_revealRequest) {
         ImGui::SetScrollHereY(0.5f);
@@ -652,6 +720,104 @@ void SceneHierarchyPanel::requestNewTextFile(const std::shared_ptr<Instance>& pa
     m_textFileDialogError.clear();
 }
 
+std::vector<std::string> SceneHierarchyPanel::collectAssetWarningMessages(
+    Instance* root) const {
+    std::vector<std::string> messages;
+    const auto collect = [&](const auto& self, Instance* node) -> void {
+        if (!node) return;
+
+        if (node->needsAssetRepair()) {
+            const std::string source = node->getClassName() + " \"" + node->Name
+                + "\" (" + node->getFullPath() + ")";
+            bool hasDetail = false;
+            for (const std::string& warning : node->assetRepairWarnings()) {
+                messages.push_back(source + ": " + warning);
+                hasDetail = true;
+            }
+            for (const std::string& reference : node->missingAssetReferences()) {
+                messages.push_back(source + ": " + reference);
+                hasDetail = true;
+            }
+            if (!hasDetail) {
+                messages.push_back(source + ": Asset repair required.");
+            }
+        }
+
+        for (const auto& [_, child] : node->children) {
+            if (child) self(self, child.get());
+        }
+    };
+
+    collect(collect, root);
+    return messages;
+}
+
+bool SceneHierarchyPanel::hasAssetRepairLabelInSubtree(Instance* root) const {
+    if (!root) return false;
+    if (root->isAssetRepairRequired()) return true;
+    for (const auto& [_, child] : root->children) {
+        if (child && hasAssetRepairLabelInSubtree(child.get())) return true;
+    }
+    return false;
+}
+
+bool SceneHierarchyPanel::hasMissingAssetReferenceInSubtree(Instance* root) const {
+    if (!root) return false;
+    if (root->hasMissingAssetReference()) return true;
+    for (const auto& [_, child] : root->children) {
+        if (child && hasMissingAssetReferenceInSubtree(child.get())) return true;
+    }
+    return false;
+}
+
+void SceneHierarchyPanel::acknowledgeAssetRepairLabelsInSubtree(Instance* root) {
+    if (!root) return;
+    root->clearAssetRepairWarnings();
+    for (const auto& [_, child] : root->children) {
+        if (child) acknowledgeAssetRepairLabelsInSubtree(child.get());
+    }
+}
+
+void SceneHierarchyPanel::renderAssetWarningsDialog() {
+    if (m_openAssetWarningsDialog) {
+        ImGui::OpenPopup("###AssetWarningsDialog");
+        const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+        const float width = std::min(760.0f, displaySize.x * 0.82f);
+        const float height = std::min(600.0f, displaySize.y * 0.78f);
+        ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Appearing);
+        m_openAssetWarningsDialog = false;
+    }
+
+    const std::string title = std::string(Loc::t(Loc::LocKey::AssetWarningsDialogTitle))
+        + "###AssetWarningsDialog";
+    if (!ImGui::BeginPopupModal(title.c_str(), nullptr)) return;
+
+    ImGui::Text(Loc::t(Loc::LocKey::AssetWarningsInstanceHeader),
+                m_assetWarningsDialogInstance.c_str());
+    ImGui::Separator();
+
+    const float reservedHeight = ImGui::GetFrameHeightWithSpacing()
+        + ImGui::GetStyle().ItemSpacing.y;
+    const float messagesHeight = std::max(
+        120.0f, ImGui::GetContentRegionAvail().y - reservedHeight);
+    if (ImGui::BeginChild("##AssetWarningMessages", ImVec2(0.0f, messagesHeight), true)) {
+        for (std::size_t index = 0; index < m_assetWarningsDialogMessages.size(); ++index) {
+            if (index > 0) ImGui::Separator();
+            ImGui::TextWrapped("%s", m_assetWarningsDialogMessages[index].c_str());
+        }
+    }
+    ImGui::EndChild();
+
+    if (ImGui::Button(Loc::t(Loc::LocKey::OK))) {
+        m_assetWarningsDialogMessages.clear();
+        m_assetWarningsDialogInstance.clear();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SetItemDefaultFocus();
+    GuiAutomation::registerLastItem("Explorer/Warnings/OK");
+    ImGui::EndPopup();
+}
+
 void SceneHierarchyPanel::renderTextFileDialog() {
     if (m_openTextFileDialog) {
         ImGui::OpenPopup("###TextFile");
@@ -750,6 +916,7 @@ void SceneHierarchyPanel::renderNewScriptDialog() {
         static char s_name[128] = "NewScript";
         static int  s_mode = 0; // 0=新規作成, 1=既存ファイル
         static int  s_extension = static_cast<int>(ScriptExtension::Luau);
+        static int  s_storage = 1; // 0=embedded, 1=external
 
         if (ImGui::RadioButton(Loc::t(Loc::LocKey::ScriptModeNew), &s_mode, 0)) {
             m_scriptDialogError.clear();
@@ -759,6 +926,14 @@ void SceneHierarchyPanel::renderNewScriptDialog() {
             m_scriptDialogError.clear();
         }
         ImGui::Separator();
+
+        ImGui::Text("%s", Loc::t(Loc::LocKey::ScriptStorageLabel));
+        ImGui::RadioButton(Loc::t(Loc::LocKey::ScriptStorageEmbedded), &s_storage, 0);
+        ImGui::SameLine();
+        ImGui::RadioButton(Loc::t(Loc::LocKey::ScriptStorageExternal), &s_storage, 1);
+        if (s_mode == 1 && s_storage == 0) {
+            ImGui::TextDisabled("%s", Loc::t(Loc::LocKey::ScriptImportHint));
+        }
 
         if (s_mode == 0) {
             ImGui::Text("%s", Loc::t(Loc::LocKey::ScriptNameLabel));
@@ -787,6 +962,7 @@ void SceneHierarchyPanel::renderNewScriptDialog() {
                 m_pickExtension = static_cast<ScriptExtension>(s_extension);
                 m_pickParent   = m_pendingScriptParent;
                 m_pickExisting = (s_mode == 1);
+                m_pickEmbedded = (s_storage == 0);
                 m_doPick       = true;
                 m_pendingScriptParent.reset();
                 ImGui::CloseCurrentPopup();
@@ -824,7 +1000,7 @@ void SceneHierarchyPanel::renderNewScriptDialog() {
                     std::filesystem::absolute(std::filesystem::path(filePath), ec);
                 if (!ec) filePath = absolutePath.string();
             }
-        } else {
+        } else if (!m_pickEmbedded) {
             std::string folder = pickFolder();
             if (!folder.empty()) {
                 std::error_code ec;
@@ -869,8 +1045,26 @@ void SceneHierarchyPanel::renderNewScriptDialog() {
             }
         }
 
-        if (!filePath.empty() && m_pickParent && m_history) {
-            getPlatform().revealInFileManager(filePath);
+        std::string importedSource;
+        if (m_pickEmbedded && m_pickExisting && !filePath.empty()) {
+            std::ifstream input(filePath, std::ios::binary);
+            if (!input.is_open()) {
+                filePath.clear();
+                reopenWithError("Unable to read the selected script file.");
+            } else {
+                importedSource.assign(std::istreambuf_iterator<char>(input),
+                                      std::istreambuf_iterator<char>());
+                if (input.bad()) {
+                    filePath.clear();
+                    reopenWithError("Unable to read the selected script file.");
+                }
+            }
+        }
+
+        const bool hasSource =
+            m_pickEmbedded ? (!m_pickExisting || !filePath.empty()) : !filePath.empty();
+        if (hasSource && m_pickParent && m_history) {
+            if (!m_pickEmbedded) getPlatform().revealInFileManager(filePath);
 
             // 既存選択時はファイル名をスクリプト名にする
             if (m_pickExisting) {
@@ -891,6 +1085,31 @@ void SceneHierarchyPanel::renderNewScriptDialog() {
             script->Name = m_pickName;
             // 新規作成は選択した拡張子、既存ファイルはコンストラクタがPathの拡張子から決めた値を使う
             if (!m_pickExisting) script->ScriptExt = m_pickExtension;
+            if (m_pickEmbedded) {
+                if (!m_pickExisting) {
+                    if (m_pendingScriptClass == ScriptInsertClass::ModuleScript) {
+                        script->Source = "-- " + m_pickName +
+                            "\nlocal M = {}\n\nreturn M\n";
+                    } else {
+                        script->Source = "-- " + m_pickName + "\n";
+                    }
+                } else {
+                    script->Source = std::move(importedSource);
+                }
+                script->IsEmbedded = true;
+                script->Path.clear();
+                std::string error;
+                if (!onCreateEmbeddedScript ||
+                    !onCreateEmbeddedScript(script, error)) {
+                    m_scriptDialogError = error.empty()
+                        ? "Unable to create the embedded script working file."
+                        : error;
+                    m_pendingScriptParent = m_pickParent;
+                    m_openScriptDialog = true;
+                    m_pickParent.reset();
+                    return;
+                }
+            }
             if (!m_pendingGroupTargets.empty()) {
                 auto groupParent = m_pendingGroupTargets.front()->Parent.lock();
                 if (groupParent) {
@@ -1488,6 +1707,35 @@ void SceneHierarchyPanel::renderInsertMenu(Instance* inst) {
 
 void SceneHierarchyPanel::renderContextMenu(Instance* inst) {
     if (!inst) return;
+
+    if (inst->IsA("Camera")) {
+        if (ImGui::MenuItem(Loc::t(Loc::LocKey::MoveViewToCamera)) && onMoveViewToCamera) {
+            onMoveViewToCamera(static_cast<Camera*>(inst));
+        }
+        ImGui::Separator();
+    }
+
+    if (m_instancesWithAssetRepairInSubtree.contains(inst)) {
+        if (ImGui::MenuItem(Loc::t(Loc::LocKey::AssetWarningsContextMenu))) {
+            m_assetWarningsDialogInstance = inst->getFullPath();
+            m_assetWarningsDialogMessages = collectAssetWarningMessages(inst);
+            m_openAssetWarningsDialog = true;
+        }
+        GuiAutomation::registerLastItem("Explorer/Context/AssetWarnings");
+
+        if (hasAssetRepairLabelInSubtree(inst) &&
+            ImGui::MenuItem(Loc::t(Loc::LocKey::AssetWarningsAcknowledge))) {
+            acknowledgeAssetRepairLabelsInSubtree(inst);
+        }
+        GuiAutomation::registerLastItem("Explorer/Context/AcknowledgeAssetWarnings");
+
+        if (hasMissingAssetReferenceInSubtree(inst)) {
+            ImGui::BeginDisabled();
+            ImGui::MenuItem(Loc::t(Loc::LocKey::AssetWarningsFileReferenceHint));
+            ImGui::EndDisabled();
+        }
+        ImGui::Separator();
+    }
 
     // ---- Workspace 専用ボタン ----
     if (inst->IsA("Workspace")) {

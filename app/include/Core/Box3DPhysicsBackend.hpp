@@ -127,6 +127,7 @@ private:
     std::vector<NoCollisionEntry> m_noCollisionEntries;
     bool m_batchCreatingConstraints = false;
     std::shared_ptr<const std::set<CubePair>> m_noCollisionSnapshot;
+    std::shared_ptr<const CollisionGroupSnapshot> m_collisionGroupSnapshot;
     std::vector<TerrainEntry> m_terrains;
     std::unordered_map<const BaseCube*, BuoyancyProxy> m_buoyancyProxyCache;
     // LiquidCube references are maintained when physics bodies are created
@@ -243,11 +244,17 @@ public:
     Vector3 getAngularVelocity(const BaseCube& cube) const override;
     float consumeContactImpact(const BaseCube& cube) override;
     std::optional<float> getBodyMass(const BaseCube& cube) const override;
+    std::optional<float> getPointInverseMass(
+        const BaseCube& cube, const Vector3& worldPoint,
+        const Vector3& direction) const override;
     void setLinearVelocity(BaseCube& cube, const Vector3& velocity) override;
     void setAngularVelocity(BaseCube& cube, const Vector3& velocity) override;
     void setGravityEnabled(BaseCube& cube, bool enabled) override;
     void applyLockFlags(BaseCube& cube) override;
     void refreshCollisionFilter(BaseCube& cube) override;
+    void setCollisionGroupSnapshot(
+        std::shared_ptr<const CollisionGroupSnapshot> snapshot) override;
+    void refreshAllCollisionFilters() override;
     std::size_t getTouchSensorShapeCount() const override;
     bool isTouchActive(const BaseCube& first, const BaseCube& second) const override;
     bool hasSupportContact(const BaseCube& rider, const BaseCube& support) const override;

@@ -7,6 +7,8 @@
 #include <Core/AudioService.hpp>
 #include <Core/LuauEngine.hpp>
 #include <Core/Physics.hpp>
+#include <Core/ProcessInstanceBridge.hpp>
+#include <Core/ProcessRuntimeManager.hpp>
 #include <Core/SdlGpuWindow.hpp>
 #include <Core/SdlImGuiBackend.hpp>
 #include <Core/SdlScenePreview.hpp>
@@ -105,6 +107,8 @@ public:
     void savePanelVisibility(EditorManager* editor);
     void loadEditorPreferences(EditorManager* editor, User* user);
     void saveEditorPreferences(EditorManager* editor, User* user);
+    std::string loadProcessCompilerPath();
+    void saveProcessCompilerPath(const std::string& path);
 
 private:
     YAML::Node loadEditorSettings();
@@ -183,6 +187,24 @@ std::string EditorSettings::loadLastScenePath() {
 void EditorSettings::saveLastScenePath(const std::string& path) {
     YAML::Node root = loadEditorSettings();
     root["LastScenePath"] = path;
+    writeEditorSettings(root);
+}
+
+std::string EditorSettings::loadProcessCompilerPath() {
+    YAML::Node root = loadEditorSettings();
+    try {
+        if (root && root["Process"] && root["Process"]["CompilerPath"])
+            return root["Process"]["CompilerPath"].as<std::string>();
+    } catch (const std::exception& error) {
+        m_loadFailed = true;
+        RCBN_ERROR("Invalid Process compiler setting: " << error.what());
+    }
+    return {};
+}
+
+void EditorSettings::saveProcessCompilerPath(const std::string& path) {
+    YAML::Node root = loadEditorSettings();
+    root["Process"]["CompilerPath"] = path;
     writeEditorSettings(root);
 }
 
@@ -582,6 +604,17 @@ private:
         m_editor->initializeAutosaveRecovery();
         m_settings.loadPanelVisibility(m_editor);
         m_settings.loadEditorPreferences(m_editor, m_user.get());
+        m_editor->refreshAssetRootDirectory();
+        GuiAutomation::registerSaveAsHandler([this](const std::string& target, bool copyAssets) {
+            return m_editor && m_editor->saveSceneAsForAutomation(target, copyAssets);
+        });
+        m_editor->initializeAutosaveRecovery();
+        m_settings.loadPanelVisibility(m_editor);
+        m_settings.loadEditorPreferences(m_editor, m_user.get());
+        m_processCompilerPath = m_settings.loadProcessCompilerPath();
+        m_editor->setProcessCompilerSelectionAction([this] {
+            selectProcessCompiler(false);
+        });
         m_editor->welcomePanel->lastScenePath = lastScenePath;
 
         m_editor->hierarchyPanel->onSwitchWorkspace = [this](Workspace* workspace) {
@@ -603,7 +636,8 @@ private:
         return true;
     }
 
-    bool installScene(SceneRuntime::Bound bound, bool markDirty)
+    bool installScene(SceneRuntime::Bound bound, bool markDirty,
+                      bool preserveCodeEditors = false)
     {
         if (!bound.workspace) {
             RCBN_ERROR("Scene binding did not provide a Workspace.");
@@ -612,12 +646,17 @@ private:
 
         m_workspace = std::move(bound.workspace);
         m_workspaces = std::move(bound.workspaces);
+        // Scene binding restores the saved gameplay mode. Editing always starts
+        // with the internal FreeCamera, including the initial load before Editor exists.
+        if (!m_editor || m_editor->isEditMode()) {
+            m_user->setControlMode(User::ControlMode::Free);
+        }
         m_luau->setRuntimeFileSystem(std::make_shared<RuntimeFileSystem>(
             m_system->EnableExternalFileAccess));
         if (m_editor) {
             m_editor->setRuntimeFileSystem(m_luau->runtimeFileSystem());
             m_editor->setSceneMetadata(bound.metadata);
-            m_editor->setWorkspace(m_workspace.get());
+            m_editor->setWorkspace(m_workspace.get(), preserveCodeEditors);
             if (markDirty) {
                 m_editor->markDirty();
             }
@@ -645,6 +684,7 @@ private:
 
     void releaseSceneRuntime()
     {
+        if (m_processRuntime) m_processRuntime->stop();
         m_workspaces = SceneRuntime::collectWorkspaces(m_system);
         m_luau->cancelAllTasks();
         SceneRuntime::releaseTerrainStreamers(m_workspaces);
@@ -679,7 +719,11 @@ private:
                 std::move(staged), m_system, m_user, *m_luau), false)) {
             return false;
         }
+        if (!request.preserveWelcome && m_editor->welcomePanel) {
+            m_editor->welcomePanel->isOpen = false;
+        }
         m_editor->scenePath = request.logicalPath;
+        m_editor->refreshAssetRootDirectory();
         m_editor->beginAutosaveSession();
         if (request.markDirty) {
             m_editor->markDirty();
@@ -761,6 +805,13 @@ private:
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
                 m_sdlImGui.processEvent(event);
+#ifdef RCBN_ENABLE_CRASH_TEST
+                if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+                    event.key.windowID == m_sdlMainWindowId && event.key.key == SDLK_F12) {
+                    std::cerr << "F12 crash test: aborting Studio" << std::endl;
+                    std::abort();
+                }
+#endif
                 if (event.type == SDL_EVENT_QUIT ||
                     (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
                      event.window.windowID == m_sdlMainWindowId)) {
@@ -824,6 +875,13 @@ private:
 
     bool checkExit()
     {
+        if (m_editor->exitWithoutSavingRequested()) {
+            return true;
+        }
+        if (!m_editor->prepareForExit()) {
+            m_sdlShouldClose = false;
+            return false;
+        }
         if (m_editor->isDirty()) {
             m_editor->requestSaveDialog();
         } else if (m_editor->hasDirtyCodeEditors()) {
@@ -867,6 +925,9 @@ private:
 
     bool updateInput(const FrameState& frame)
     {
+        if (!frame.runtimeFrameOk) {
+            return false;
+        }
         auto& state = SystemState::get();
         const auto* viewport = GetFocusedViewport();
         state.viewportFocused = !frame.windowInactive && viewport &&
@@ -945,7 +1006,7 @@ private:
 
     void updateWorkspaceEffects(const FrameState& frame)
     {
-        if (frame.navMeshBusy) {
+        if (!frame.runtimeFrameOk || frame.navMeshBusy) {
             return;
         }
         {
@@ -978,6 +1039,13 @@ private:
 
     void updateRuntime(FrameState& frame)
     {
+        if (frame.isPlaying && m_processRuntime && m_processRuntime->isRunning()) {
+            if (!m_processRuntime->pump(frame.deltaTime) && m_processRuntime->hasFatalError()) {
+                RCBN_ERROR("Process runtime stopped: " << m_processRuntime->lastError());
+                returnToEdit();
+                frame.runtimeFrameOk = false;
+            }
+        }
         if (!frame.isPlaying || !frame.runtimeFrameOk || frame.isPaused ||
             frame.navMeshBusy) {
             return;
@@ -1039,9 +1107,29 @@ private:
     void updatePlayTransition(FrameState& frame)
     {
         if (frame.isPlaying && !m_wasPlaying) {
-            frame.playTransitionAccepted = startPlay();
-        } else if (!frame.isPlaying && m_wasPlaying) {
-            stopPlay();
+            // A dirty scene must be explicitly handled before any runtime or
+            // Process state is started.  The modal result is consumed on a
+            // later frame so the ImGui dialog can render without blocking the
+            // engine loop.
+            const auto decision = m_editor->takePlaySaveDecision();
+            if (m_editor->isDirty() && !decision) {
+                if (!m_editor->isPlaySaveConfirmationPending()) {
+                    m_editor->requestPlaySaveConfirmation();
+                }
+                frame.playTransitionAccepted = false;
+            } else if (decision && !*decision) {
+                returnToEdit();
+                frame.playTransitionAccepted = false;
+            } else {
+                frame.playTransitionAccepted = startPlay();
+            }
+        } else if (!frame.isPlaying) {
+            if (m_editor->isPlaySaveConfirmationPending()) {
+                m_editor->cancelPlaySaveConfirmation();
+            }
+            if (m_wasPlaying) {
+                stopPlay();
+            }
         }
         m_wasPlaying = frame.isPlaying && frame.playTransitionAccepted;
     }
@@ -1076,6 +1164,14 @@ private:
             return false;
         }
 
+        if (!startProcessRuntime()) {
+            beginNetworkClientCleanup();
+            clearEditorNetwork();
+            restorePlaySnapshot();
+            returnToEdit();
+            return false;
+        }
+
         // LocalServer の NetworkRole では LocalScript が除外される。
         for (auto& [name, child] : m_system->getChildren()) {
             if (child->IsA("Workspace")) {
@@ -1099,6 +1195,7 @@ private:
 
     void savePlaySnapshot()
     {
+        m_editor->captureCodeEditorTargets();
         // Play 開始時に Inventory の実体から Slots を再構築し、System Script も再実行可能にする。
         m_user->syncToolsFromInventory();
         m_luau->resetSystemScripts();
@@ -1109,7 +1206,15 @@ private:
             m_editor->animationPanel->endEditSession();
         }
         m_editor->flushAutosaveRecovery();
-        SceneLoader::saveSceneResult(m_system.get(), SNAPSHOT_PATH, m_editor->sceneMetadata());
+        SceneLoader::SceneDocumentMetadata snapshotMetadata = m_editor->sceneMetadata();
+        if (!m_editor->assetRootDirectory().empty()) {
+            const auto snapshotDirectory = std::filesystem::absolute(
+                std::filesystem::path(SNAPSHOT_PATH)).parent_path();
+            const auto relative = AssetPath::relativeTo(
+                m_editor->assetRootDirectory(), snapshotDirectory);
+            if (relative) snapshotMetadata.assetRoot = *relative;
+        }
+        SceneLoader::saveSceneResult(m_system.get(), SNAPSHOT_PATH, snapshotMetadata);
         SceneLoader::resolveConstraintRefs(m_system.get());
 
         for (auto& [name, child] : m_system->getChildren()) {
@@ -1124,11 +1229,145 @@ private:
 
     void stopPlay()
     {
+        if (m_processRuntime) m_processRuntime->stop();
         if (m_editor->activePlayMode() == EditorPlayMode::LocalServer) {
             beginNetworkClientCleanup();
             clearEditorNetwork();
         }
         restorePlaySnapshot();
+    }
+
+    bool selectProcessCompiler(bool reportCancellation)
+    {
+        const std::string selected = getPlatform().openFileDialog(
+            {{Loc::t(Loc::LocKey::ProcessCompilerFileFilter), "*.exe"}});
+        if (selected.empty()) {
+            if (reportCancellation) {
+                m_editor->showPlayStartError(
+                    Loc::t(Loc::LocKey::ProcessCompilerRequired));
+            }
+            return false;
+        }
+        const std::filesystem::path selectedPath = AssetPath::fromStored(selected);
+        if (!ProcessBuilder::compilerKindForPath(selectedPath)) {
+            m_editor->showPlayStartError(
+                Loc::t(Loc::LocKey::ProcessCompilerUnsupported));
+            return false;
+        }
+        m_processCompilerPath = AssetPath::toStored(selectedPath);
+        m_settings.saveProcessCompilerPath(m_processCompilerPath);
+        return true;
+    }
+
+    bool startProcessRuntime()
+    {
+        std::vector<std::shared_ptr<Process>> processes;
+        collectProcessInstances(m_system, processes);
+        const bool hasEnabledProcess = std::any_of(processes.begin(), processes.end(),
+            [](const auto& process) { return process && process->Enabled; });
+        if (!hasEnabledProcess) return true;
+        if (m_system->UseNetwork) {
+            m_editor->showPlayStartError(Loc::t(Loc::LocKey::ProcessNetworkUnavailable));
+            return false;
+        }
+        if (!m_system->EnableExecutingProcess) {
+            m_editor->showPlayStartError(Loc::t(Loc::LocKey::ProcessExecutionDisabled));
+            return false;
+        }
+        bool compilerRequired = false;
+        for (const auto& process : processes) {
+            if (!process || !process->Enabled) {
+                continue;
+            }
+            if (process->DllPath.empty() || process->Path.empty()) {
+                const std::string missing = process->Path.empty() ? "ContentPath" : "DllPath";
+                m_editor->showPlayStartError(std::string(Loc::t(Loc::LocKey::ProcessMissingPathPrefix)) +
+                    process->getFullPath() + Loc::t(Loc::LocKey::ProcessMissingPathMiddle) +
+                    missing + Loc::t(Loc::LocKey::ProcessMissingPathSuffix));
+                return false;
+            }
+            std::error_code timestampError;
+            const auto dll = AssetPath::resolveAgainst(process->DllPath,
+                                                       AssetPath::sceneAssetBaseDirectory());
+            const auto source = AssetPath::resolveAgainst(process->Path,
+                                                          AssetPath::sceneAssetBaseDirectory());
+            if (!std::filesystem::is_regular_file(dll, timestampError) || timestampError) {
+                compilerRequired = true;
+                break;
+            }
+            const auto dllTime = std::filesystem::last_write_time(dll, timestampError);
+            const auto sourceTime = std::filesystem::last_write_time(source, timestampError);
+            if (timestampError || !std::filesystem::is_regular_file(source, timestampError) ||
+                timestampError || sourceTime > dllTime) {
+                compilerRequired = true;
+                break;
+            }
+        }
+        if (compilerRequired && m_processCompilerPath.empty()) {
+            if (!selectProcessCompiler(true)) return false;
+        }
+        const auto executableDirectory =
+            std::filesystem::absolute(m_options.executablePath).parent_path();
+        const auto packagedSdk = executableDirectory / "sdk" / "include";
+        const auto sourceSdk = std::filesystem::current_path() / "app" / "include";
+        const auto sdkDirectory = std::filesystem::is_directory(packagedSdk)
+            ? packagedSdk : sourceSdk;
+        const auto publicHeader = sdkDirectory / "recubin.h";
+        const auto processHeader = sdkDirectory / "recubin_process.h";
+        const auto apiHeader = sdkDirectory / "recubin_process_api.h";
+        if (!std::filesystem::is_regular_file(publicHeader) ||
+            !std::filesystem::is_regular_file(processHeader) ||
+            !std::filesystem::is_regular_file(apiHeader)) {
+            RCBN_ERROR("Process SDK headers are unavailable near the Studio executable or source tree.");
+            m_editor->showPlayStartError(Loc::t(Loc::LocKey::ProcessSdkUnavailable));
+            return false;
+        }
+        std::vector<std::filesystem::path> sdkHeaders;
+        std::error_code sdkScanError;
+        std::filesystem::recursive_directory_iterator sdkIterator(
+            sdkDirectory, std::filesystem::directory_options::skip_permission_denied,
+            sdkScanError);
+        const std::filesystem::recursive_directory_iterator sdkEnd;
+        while (!sdkScanError && sdkIterator != sdkEnd) {
+            if (sdkIterator->is_regular_file(sdkScanError)) {
+                const std::string extension = sdkIterator->path().extension().string();
+                if (extension == ".h" || extension == ".hpp" ||
+                    extension == ".inl" || extension == ".tpp") {
+                    sdkHeaders.push_back(sdkIterator->path());
+                }
+            }
+            sdkIterator.increment(sdkScanError);
+        }
+        if (sdkScanError) {
+            RCBN_ERROR("Failed to enumerate Process SDK headers under "
+                << AssetPath::toStored(sdkDirectory) << ": " << sdkScanError.message());
+            m_editor->showPlayStartError(Loc::t(Loc::LocKey::ProcessSdkUnavailable));
+            return false;
+        }
+        std::sort(sdkHeaders.begin(), sdkHeaders.end());
+        if (!m_processBridge) m_processBridge =
+            std::make_unique<ProcessInstanceBridge>(m_system);
+        if (!m_processRuntime) m_processRuntime = std::make_unique<ProcessRuntimeManager>();
+        ProcessRuntimeManager::Config config;
+        config.assetBase = AssetPath::sceneAssetBaseDirectory();
+        config.sdkHeaders = std::move(sdkHeaders);
+        config.includeDirectories = {sdkDirectory, executableDirectory};
+        config.compilerPath = AssetPath::fromStored(m_processCompilerPath);
+        config.watchdogTimeout = std::chrono::milliseconds(
+            static_cast<int64_t>(m_system->ProcessWatchdogTimeoutSeconds * 1000.0f));
+        config.instanceCallbacks = m_processBridge->callbacks();
+        config.reportError = [](const std::string& message) { RCBN_ERROR("Process: " << message); };
+        config.requestEngineStop = [this] { m_sdlShouldClose = true; };
+        if (!m_processRuntime->prepare(processes, *m_system, config) ||
+            !m_processRuntime->start()) {
+            RCBN_ERROR("Process runtime failed: " << m_processRuntime->lastError());
+            m_editor->showPlayStartError(
+                std::string(Loc::t(Loc::LocKey::ProcessStartFailed)) +
+                m_processRuntime->lastError());
+            m_processRuntime->stop();
+            return false;
+        }
+        return true;
     }
 
     bool startLocalServer()
@@ -1577,11 +1816,13 @@ private:
             m_settings.saveEditorPreferences(m_editor, m_user.get());
             stopLocalServerForExit();
             m_editor->endAutosaveSessionNormally();
+            m_editor->cleanupEmbeddedScriptsAfterNormalExit();
             releaseEditorSceneReferences();
         }
 
         m_editorOwner.reset();
         m_editor = nullptr;
+        GuiAutomation::registerSaveAsHandler({});
 
         if (m_luau && m_system) {
             releaseSceneRuntime();
@@ -1649,6 +1890,9 @@ private:
     SDLInputBackend* m_sdlInputBackend = nullptr;
     std::unique_ptr<AudioService> m_audio;
     std::shared_ptr<System> m_system;
+    std::unique_ptr<ProcessInstanceBridge> m_processBridge;
+    std::unique_ptr<ProcessRuntimeManager> m_processRuntime;
+    std::string m_processCompilerPath;
     std::unique_ptr<LuauEngine> m_luau;
     std::shared_ptr<User> m_user;
     std::shared_ptr<Workspace> m_workspace;

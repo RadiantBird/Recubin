@@ -1,4 +1,4 @@
-#include <recubin.h>
+#include "../../../archive/sdk-static/include/recubin.h"
 
 #include <Core/AudioService.hpp>
 #include <Core/LuauEngine.hpp>
@@ -292,7 +292,11 @@ bool Engine::step(float deltaSeconds) {
                                          m_impl->workspace->getPhysicsEngine());
     }
     std::string renderError;
-    if (!m_impl->sdlScene->sync(*m_impl->workspace, renderError)) {
+    Workspace* renderWorkspace = m_impl->sdlScene->resolveCameraWorkspace(*m_impl->user);
+    if (renderWorkspace && renderWorkspace != m_impl->workspace.get()) {
+        RuntimeFrame::updateTerrainForUser(*m_impl->user, *renderWorkspace);
+    }
+    if (renderWorkspace && !m_impl->sdlScene->sync(*renderWorkspace, renderError)) {
         m_impl->error = "SDL scene update failed: " + renderError;
         m_impl->stopRequested = true;
     } else {
@@ -322,22 +326,23 @@ bool Engine::step(float deltaSeconds) {
                 m_impl->error = "SDL ImGui frame failed: " + renderError;
                 m_impl->stopRequested = true;
             } else {
-                m_impl->sdlGuiResources->prepareFonts(*m_impl->workspace);
+                if (renderWorkspace) m_impl->sdlGuiResources->prepareFonts(*renderWorkspace);
                 ImGui::NewFrame();
                 imguiFrameActive = true;
-                if (!m_impl->sdlSurfaceGui->bake(
-                        *m_impl->workspace, *frame.command, *m_impl->sdlImGui,
+                if (renderWorkspace && !m_impl->sdlSurfaceGui->bake(
+                        *renderWorkspace, *frame.command, *m_impl->sdlImGui,
                         m_impl->sdlGuiResources->drawing(), renderError)) {
                     m_impl->error = "SDL SurfaceGui bake failed: " + renderError;
                     m_impl->stopRequested = true;
                 }
             }
             if (!m_impl->stopRequested &&
-                !m_impl->sdlScene->draw(*m_impl->workspace, projection,
+                !(renderWorkspace ? m_impl->sdlScene->draw(*renderWorkspace, projection,
                                         m_impl->user->cpos, m_impl->user->forward,
                                         m_impl->user->up, SDL_SCENE_FOV_Y_DEGREES, m_impl->effectTime, *frame.command,
                                         drawWidth, drawHeight, renderError, {},
-                                        &m_impl->sdlSurfaceGui->layers())) {
+                                        &m_impl->sdlSurfaceGui->layers())
+                                  : m_impl->sdlScene->prepareNoSignal(drawWidth, drawHeight, renderError))) {
                 m_impl->error = "SDL scene draw failed: " + renderError;
                 m_impl->stopRequested = true;
             }
@@ -376,21 +381,25 @@ bool Engine::step(float deltaSeconds) {
                 ImGui::Begin("##RecubinRuntimeGui", nullptr,
                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
-                GameGuiDrawing::draw(*m_impl->workspace, m_impl->user.get(), context,
-                    m_impl->sdlGuiResources->drawing(),
-                    [this, &activated](GuiButton* button) {
-                        if (button) {
+                if (!renderWorkspace) {
+                    GameGuiDrawing::drawNoSignal(context);
+                } else {
+                    GameGuiDrawing::draw(*renderWorkspace, m_impl->user.get(), context,
+                        m_impl->sdlGuiResources->drawing(),
+                        [this, &activated](GuiButton* button) {
+                            if (button) {
+                                activated = true;
+                            }
+                            if (button && m_impl->luau) {
+                                m_impl->luau->onGuiButtonActivated(button);
+                            }
+                        }, SystemState::get().viewportFocused);
+                    if (SystemState::get().viewportFocused && !activated) {
+                        if (auto* button = m_impl->sdlSurfaceGui->clickedButton(
+                                *renderWorkspace, context)) {
                             activated = true;
+                            if (m_impl->luau) m_impl->luau->onGuiButtonActivated(button);
                         }
-                        if (button && m_impl->luau) {
-                            m_impl->luau->onGuiButtonActivated(button);
-                        }
-                    }, SystemState::get().viewportFocused);
-                if (SystemState::get().viewportFocused && !activated) {
-                    if (auto* button = m_impl->sdlSurfaceGui->clickedButton(
-                            *m_impl->workspace, context)) {
-                        activated = true;
-                        if (m_impl->luau) m_impl->luau->onGuiButtonActivated(button);
                     }
                 }
                 if (m_impl->chatService && m_impl->system->UseNetwork) {
@@ -406,7 +415,7 @@ bool Engine::step(float deltaSeconds) {
                     drawData, context.viewportX, context.viewportY,
                     context.viewportWidth, context.viewportHeight);
                 if (!m_impl->sdlImGui->render(drawData, *frame.command,
-                                             *colorTarget, renderError, true)) {
+                                             *colorTarget, renderError, renderWorkspace != nullptr)) {
                     m_impl->error = "SDL ImGui render failed: " + renderError;
                     m_impl->stopRequested = true;
                 } else if (frame.swapchain) {

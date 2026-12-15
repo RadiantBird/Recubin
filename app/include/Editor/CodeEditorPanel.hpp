@@ -3,10 +3,12 @@
 #include <Editor/EditorPanel.hpp>
 
 #include <memory>
+#include <functional>
 #include <string>
 #include <vector>
 
 class Instance;
+class Script;
 class RuntimeFileSystem;
 struct ImFont;
 struct ImGuiInputTextCallbackData;
@@ -27,7 +29,18 @@ public:
     void clearCloseRequest();
     void setDockspaceId(ImGuiID dockspaceId);
     void setOpen(bool open);
+    const std::string& windowId() const;
+    const std::string& targetPath() const;
+    const std::string& targetClassName() const;
+    bool captureTargetIdentity();
+    bool rebindTarget(const std::shared_ptr<Instance>& target);
+    void setRuntimeFileSystem(RuntimeFileSystem* runtimeFileSystem);
     bool save();
+    void setOnEmbeddedSourceChanged(
+        std::function<bool(const std::shared_ptr<Script>&, const std::string&,
+                           std::string&)> callback);
+    const std::string& editorText() const { return m_text; }
+    void reloadEmbeddedSource();
 
     struct HighlightSpan {
         int begin = 0;
@@ -37,6 +50,9 @@ public:
 
 private:
     std::weak_ptr<Instance> m_target;
+    std::string m_targetPath;
+    std::string m_targetClassName;
+    std::string m_windowId;
     ImGuiID m_dockspaceId = 0;
     ImFont* m_codeFont = nullptr;
     float m_codeFontSize = 17.0f;
@@ -52,6 +68,8 @@ private:
     bool m_focused = false;
     bool m_loaded = false;
     bool m_highlightLuar = false; // ハイライトキャッシュ構築時のScriptExtension==Luar
+    std::function<bool(const std::shared_ptr<Script>&, const std::string&,
+                       std::string&)> m_onEmbeddedSourceChanged;
 
     static int resizeInputCallback(ImGuiInputTextCallbackData* data);
     void loadTarget();

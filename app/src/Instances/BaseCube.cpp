@@ -183,6 +183,18 @@ static const bool s_baseCubeRegistered = []{
         custom("CanTouch", PropType::Bool,
             [](Instance* o) { return PropValue(static_cast<BaseCube*>(o)->CanTouch); },
             [](Instance* o, const PropValue& v) { static_cast<BaseCube*>(o)->setCanTouch(std::get<bool>(v)); }),
+        []() {
+            PropertyDesc collisionGroup = custom("CollisionGroup", PropType::String,
+                [](Instance* o) { return PropValue(static_cast<BaseCube*>(o)->CollisionGroup); },
+                [](Instance* o, const PropValue& v) {
+                    static_cast<BaseCube*>(o)->setCollisionGroup(std::get<std::string>(v));
+                });
+            collisionGroup.group("Physics");
+            collisionGroup.serializeIf([](const Instance* o) {
+                return static_cast<const BaseCube*>(o)->CollisionGroup != "Default";
+            });
+            return collisionGroup;
+        }(),
         massDensity,
         ccdMode,
         materialType,
@@ -215,6 +227,7 @@ void BaseCube::init() {
     Anchored = false;
     CanCollide = true;
     CanTouch = true;
+    CollisionGroup = "Default";
     CastShadow = true;
     ShadowMode = ::ShadowMode::Normal;
     Unlit = false;
@@ -235,6 +248,7 @@ void BaseCube::init() {
 void BaseCube::refreshTouchObservation() {
     const bool observed =
         m_nativeTouchObserved ||
+        !m_nativeTouchListeners.empty() ||
         (Touched && Touched->hasListeners()) ||
         (TouchEnded && TouchEnded->hasListeners());
     if (m_touchObservationActive == observed) return;
@@ -247,6 +261,39 @@ void BaseCube::setNativeTouchObserved(bool observed) {
     if (m_nativeTouchObserved == observed) return;
     m_nativeTouchObserved = observed;
     refreshTouchObservation();
+}
+
+std::uint64_t BaseCube::connectNativeTouch(bool ended,
+    std::function<void(const std::shared_ptr<BaseCube>&)> callback) {
+    if (!callback) return 0;
+    const std::uint64_t id = m_nextNativeTouchListenerId++;
+    m_nativeTouchListeners.push_back(NativeTouchListener{id, ended, std::move(callback)});
+    refreshTouchObservation();
+    return id;
+}
+
+bool BaseCube::disconnectNativeTouch(std::uint64_t connectionId) {
+    const auto found = std::find_if(m_nativeTouchListeners.begin(), m_nativeTouchListeners.end(),
+        [connectionId](const NativeTouchListener& listener) { return listener.id == connectionId; });
+    if (found == m_nativeTouchListeners.end()) return false;
+    m_nativeTouchListeners.erase(found);
+    refreshTouchObservation();
+    return true;
+}
+
+void BaseCube::fireNativeTouch(bool ended, const std::shared_ptr<BaseCube>& other) {
+    if (!other) return;
+    std::vector<std::uint64_t> ids;
+    for (const NativeTouchListener& listener : m_nativeTouchListeners) {
+        if (listener.ended == ended) ids.push_back(listener.id);
+    }
+    for (const std::uint64_t id : ids) {
+        const auto found = std::find_if(m_nativeTouchListeners.begin(), m_nativeTouchListeners.end(),
+            [id](const NativeTouchListener& listener) { return listener.id == id; });
+        if (found == m_nativeTouchListeners.end()) continue;
+        std::function<void(const std::shared_ptr<BaseCube>&)> callback = found->callback;
+        callback(other);
+    }
 }
 
 void BaseCube::onNativeTouched(BaseCube&) {}
@@ -400,6 +447,19 @@ void BaseCube::setCanTouch(bool canTouch) {
     CanTouch = canTouch;
     if (m_physicsOwner && m_physicsOwner->hasBody(*this))
         m_physicsOwner->refreshCollisionFilter(*this);
+}
+
+void BaseCube::setCollisionGroup(const std::string& group) {
+    std::string normalized = group;
+    if (normalized.empty()) {
+        RCBN_WARN("Empty CollisionGroup for " << Name << "; falling back to Default");
+        normalized = "Default";
+    }
+    if (CollisionGroup == normalized) return;
+    CollisionGroup = std::move(normalized);
+    if (m_physicsOwner && m_physicsOwner->hasBody(*this)) {
+        m_physicsOwner->refreshCollisionFilter(*this);
+    }
 }
 
 void BaseCube::setLocked(bool locked) {

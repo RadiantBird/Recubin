@@ -22,10 +22,13 @@ void applyAppIcon(SDL_Window* window, Instance* root) {
     if (iconPath.empty()) {
         return;
     }
-    if (!AssetGuard::allow(iconPath)) return;
+    const std::string normalizedPath = AssetPath::toStored(
+        AssetPath::resolveAgainst(iconPath,
+                                  AssetPath::sceneAssetBaseDirectory())
+            .lexically_normal());
+    if (!AssetGuard::allow(normalizedPath)) return;
     RgbaImage image;
     std::string error;
-    const auto normalizedPath = AssetPath::normalize(iconPath);
     if (!decodeRgbaImage(normalizedPath, image, error)) {
         RCBN_WARN("Failed to decode SDL application icon: " << normalizedPath << ": " << error);
         return;

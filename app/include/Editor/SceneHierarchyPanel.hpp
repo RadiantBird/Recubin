@@ -8,6 +8,7 @@
 #include <Instances/Instance.hpp>
 #include <Instances/Script.hpp>
 #include <Core/User.hpp>
+#include <Instances/Camera.hpp>
 #include <cctype>
 #include <functional>
 #include <iterator>
@@ -44,8 +45,11 @@ public:
     // Workspace 操作コールバック（main.cpp が設定）
     std::function<void(Workspace*)> onSwitchWorkspace;
     std::function<void(Workspace*)> onOpenSecondaryViewport;
+    std::function<void(Camera*)> onMoveViewToCamera;
     // Script/TextFile のダブルクリックを中央の補助エディタへ転送する。
     std::function<void(const std::shared_ptr<Instance>&)> onOpenEditor;
+    std::function<bool(const std::shared_ptr<Script>&, std::string&)>
+        onCreateEmbeddedScript;
 
     SceneHierarchyPanel();
     void onRender() override;
@@ -111,10 +115,15 @@ private:
     };
     std::vector<PendingReparent> m_pendingReparents;
     Instance*                    m_pendingSelect = nullptr;
+    std::unordered_set<Instance*> m_instancesWithAssetRepairInSubtree;
+    bool m_openAssetWarningsDialog = false;
+    std::string m_assetWarningsDialogInstance;
+    std::vector<std::string> m_assetWarningsDialogMessages;
 
     // フォルダ/ファイル選択待ち（ピッカーはポップアップ外で実行）
     bool                      m_doPick      = false;
     bool                      m_pickExisting = false; // true=既存ファイル選択
+    bool                      m_pickEmbedded = false;
     std::string               m_pickName;
     ScriptExtension           m_pickExtension = ScriptExtension::Luau; // 新規作成するファイルの拡張子
     std::shared_ptr<Instance> m_pickParent;
@@ -161,6 +170,11 @@ private:
         Instance* inst,
         bool registerVisible = true,
         bool renderChildren = true);
+    std::vector<std::string> collectAssetWarningMessages(Instance* root) const;
+    bool hasAssetRepairLabelInSubtree(Instance* root) const;
+    bool hasMissingAssetReferenceInSubtree(Instance* root) const;
+    void acknowledgeAssetRepairLabelsInSubtree(Instance* root);
+    void renderAssetWarningsDialog();
     void renderTextFileDialog();
     void renderContextMenu(Instance* inst);
     void renderNewScriptDialog();

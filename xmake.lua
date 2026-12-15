@@ -8,6 +8,11 @@ if is_plat("windows") then
     add_cxxflags("/permissive-", {tools = "cl"})
 end
 
+option("enable-crash-test")
+    set_default(false)
+    set_showmenu(true)
+option_end()
+
 option("depdir")
     set_default("lib")
     set_showmenu(true)
@@ -97,6 +102,9 @@ for _, source in ipairs(os.files("app/src/**/*.c")) do
 end
 
 local per_target = {
+    [path.normalize("app/src/ProcessInfiniteFixture.cpp")] = true,
+    [path.normalize("app/src/ProcessWatchdogProbe.cpp")] = true,
+    [path.normalize("app/src/ProcessRuntimeProbe.cpp")] = true,
     [path.normalize("app/src/main.cpp")] = true,
     [path.normalize("app/src/Studio/StudioLaunch.cpp")] = true,
     [path.normalize("app/src/Studio/StudioApplication.cpp")] = true,
@@ -160,6 +168,8 @@ local include_dirs = {
     "external/nanosvg/src",
     "external/stb",
     "external/yaml-cpp/include",
+    "external/luau/Ast/include",
+    "external/luau/Common/include",
     external_dir,
     "app",
     "app/include",
@@ -322,6 +332,70 @@ target("RecubinPostEffectGlslCheck")
     add_undefines("NDEBUG")
 target_end()
 
+rule("recubin.studio_runtime_assets")
+    after_buildcmd(function(target, batchcmds)
+        local project_dir = os.projectdir()
+        local target_dir = target:targetdir()
+
+        local shader_sources = os.files(path.join(project_dir, "shaders", "*.glsl"))
+        if #shader_sources == 0 then
+            raise("No runtime GLSL shaders found in " .. path.join(project_dir, "shaders"))
+        end
+        local shader_dir = path.join(target_dir, "shaders")
+        batchcmds:mkdir(shader_dir)
+        batchcmds:cp(path.join(project_dir, "shaders", "*.glsl"), shader_dir)
+
+        local fonts_dir = path.join(project_dir, "assets", "fonts")
+        local font_sources = os.files(path.join(fonts_dir, "**"))
+        if #font_sources == 0 then
+            raise("Studio font assets are missing from " .. fonts_dir)
+        end
+        local fonts_target_dir = path.join(target_dir, "assets", "fonts")
+        batchcmds:mkdir(fonts_target_dir)
+        batchcmds:cp(path.join(fonts_dir, "**"), fonts_target_dir, {rootdir = fonts_dir})
+
+        local logo_source = path.join(project_dir, "assets", "image", "rcbnstudio.png")
+        if not os.isfile(logo_source) then
+            raise("Studio logo asset is missing: " .. logo_source)
+        end
+        local image_dir = path.join(target_dir, "assets", "image")
+        batchcmds:mkdir(image_dir)
+        batchcmds:cp(logo_source, path.join(image_dir, "rcbnstudio.png"))
+
+        -- Process compilation runs from the Studio output directory, so keep
+        -- its public SDK headers beside the executable instead of relying on
+        -- the source tree as the current working directory.
+        local sdk_source_dir = path.join(project_dir, "app", "include")
+        local sdk_include_dir = path.join(target_dir, "sdk", "include")
+        local sdk_headers = {
+            {"recubin.h", "recubin.h"},
+            {"recubin_process.h", "recubin_process.h"},
+            {"recubin_process_api.h", "recubin_process_api.h"},
+            {"Math/Vector3.hpp", "Math/Vector3.hpp"},
+            {"Math/CFrame.hpp", "Math/CFrame.hpp"},
+            {"Math/Quaternion.hpp", "Math/Quaternion.hpp"},
+            {"Math/Matrix4.hpp", "Math/Matrix4.hpp"},
+            {"Util/Color4.hpp", "Util/Color4.hpp"},
+            {"Util/Logger.hpp", "Util/Logger.hpp"},
+        }
+        for _, header in ipairs(sdk_headers) do
+            local source = path.join(sdk_source_dir, header[1])
+            if not os.isfile(source) then
+                raise("Process SDK header is missing: " .. source)
+            end
+        end
+        batchcmds:mkdir(sdk_include_dir)
+        batchcmds:mkdir(path.join(sdk_include_dir, "Math"))
+        batchcmds:mkdir(path.join(sdk_include_dir, "Util"))
+        for _, header in ipairs(sdk_headers) do
+            batchcmds:cp(path.join(sdk_source_dir, header[1]),
+                         path.join(sdk_include_dir, header[2]))
+        end
+
+        batchcmds:mkdir(path.join(target_dir, "assets", "scenes"))
+    end)
+rule_end()
+
 target("RecubinCore")
     set_kind("object")
     set_policy("build.fence", true)
@@ -389,6 +463,13 @@ local function configure_sdl_gpu(target_name)
 end
 
 target("Recubin")
+    if has_config("enable-crash-test") then
+        add_defines("RCBN_ENABLE_CRASH_TEST")
+        set_targetdir("$(builddir)/$(plat)/$(arch)/$(mode)/crash-test")
+        after_link(function(target)
+            os.cp(target:dep("Watcher"):targetfile(), target:targetdir())
+        end)
+    end
     set_kind("binary")
     add_files("app/src/main.cpp", "app/src/Studio/StudioLaunch.cpp", "app/src/Studio/StudioApplication.cpp",
               "app/src/Core/User.cpp")
@@ -398,6 +479,8 @@ target("Recubin")
                   "app/src/Core/SdlImagePreviewCache.cpp")
     end
     configure_binary(false)
+    set_rundir("$(builddir)/$(plat)/$(arch)/$(mode)")
+    add_rules("recubin.studio_runtime_assets")
     if is_plat("windows") then
         add_deps("Watcher", "launcher", {inherit = false})
     end
@@ -415,6 +498,54 @@ target_end()
 target("RecubinTest")
     set_kind("binary")
     add_files("app/src/test_main.cpp", "app/src/Core/User.cpp")
+    configure_binary(true)
+target_end()
+
+target("RecubinProcessWatchdogProbe")
+    set_kind("binary")
+    add_files("app/src/ProcessWatchdogProbe.cpp", "app/src/Core/ProcessWatchdog.cpp")
+    add_includedirs("app/include", "app")
+    if is_plat("windows") then
+        set_runtimes("MD")
+        add_cxxflags("/utf-8", {tools = "cl"})
+    end
+target_end()
+
+target("RecubinProcessWaitFixture")
+    set_kind("shared")
+    add_includedirs("app/include", "app")
+    if is_plat("windows") then
+        set_runtimes("MD")
+        add_cxxflags("/utf-8", {tools = "cl"})
+    end
+    add_files("scripts/ProcessWaitFixture.cpp")
+target_end()
+
+target("RecubinProcessShowcase")
+    set_kind("shared")
+    set_languages("c++23")
+    add_includedirs("app/include")
+    add_files("scripts/ProcessShowcase.cpp")
+    add_includedirs("app/include", "app")
+    if is_plat("windows") then
+        set_runtimes("MD")
+        add_cxxflags("/utf-8", {tools = "cl"})
+    end
+target_end()
+
+target("RecubinProcessInfiniteFixture")
+    set_kind("shared")
+    add_files("app/src/ProcessInfiniteFixture.cpp")
+    add_includedirs("app/include", "app")
+    if is_plat("windows") then
+        set_runtimes("MD")
+        add_cxxflags("/utf-8", {tools = "cl"})
+    end
+target_end()
+
+target("RecubinProcessRuntimeProbe")
+    set_kind("binary")
+    add_files("app/src/ProcessRuntimeProbe.cpp", "app/src/Core/User.cpp")
     configure_binary(true)
 target_end()
 

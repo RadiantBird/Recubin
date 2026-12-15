@@ -36,6 +36,8 @@ void draw(Workspace& workspace, User* user, const GameGuiRenderContext& context,
           const std::function<void(GuiButton*)>& onButtonActivated,
           bool inputEnabled = true);
 
+void drawNoSignal(const GameGuiRenderContext& context);
+
 void drawContent(ImDrawList* drawList, ScreenGuiObject* element,
                  float x, float y, float width, float height,
                  const Resources& resources = {});

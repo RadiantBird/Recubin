@@ -1174,3 +1174,301 @@
 - Studio の検証時に SDL_TEXT_INPUT をイベントキューへ渡し、SDL のイベント処理と ImGui を経て Console の入力欄に日本語 UTF-8 が届くことを確認した。通常起動では実行しない。
 - Windows xmake Release の Studio、Engine、Test、Runtime ビルドが成功。`validate-studio.ps1` は Vulkan/D3D12 の両方で入力値とシーン操作の抑止を確認した。
 - 合成イベントは OS IME の変換・候補表示・確定を検証しない。現端末はモニター1台。異なる DPI 間の移動、実フォーカス、相対マウス操作、OS IME は手動確認が必要。
+## 2026-11-27 シーン単位アセット基準（未完了）
+
+- Scene の `recubin.assetRoot`、シーン読み込み時の基準の適用、描画・スクリプト等の読み込み経路、AssetImporter/Exporter、Packager、Autosave/Play snapshot に対する途中実装を追加した。基準なしの旧シーンは従来の CWD 基準。
+- 未完了: エディターの基準ディレクトリ指定と旧基準指定による修復は UI 非公開。名前を付けて保存時の確認付きアセットコピーは未実装。既存シーンの実修復は未実施。ユーザー指定の計画は未達。
+- 既定 R6 Animation は新しい基準に標準ファイルがないと NotFound になり、組み込み歩行 Clip にフォールバックする。標準参照を文字列から推測せずに扱う設計が必要。アセット参照全種、Play snapshot の GUI 実動作、配布パッケージの新基準による実行も未検証。
+- `xmake build RecubinTest`、`xmake build Recubin RecubinEngine` は途中段階で成功。`--asset-regression`、`--asset-path-regression`、`--scene-load-transaction-regression`、`--autosave-regression` は成功。ただし最後の変更を含む再ビルドと全対象テストの最終再確認が必要。
+- `the_last.rcbn` の検証用コピーに assetRoot を設定して Engine self-check を実行し、草の画像4枚の読み込みを確認。元のシーンとアセットは変更していない。
+- 次: 未公開の EditorManager 基準設定・修復コードを完全実装・検証し、別名保存のコピー／拒否／失敗時の参照と metadata の整合性を実装。標準 Animation の基準を設計し、全アセット種・UTF-8 パス・複数基準のキャッシュ・パッケージ・Play/Autosave を検証してから完了報告する。
+- 最終再確認: Windows xmake で Recubin / RecubinEngine / RecubinTest をビルドし、asset、asset-path、scene-load-transaction、autosave の各回帰を再実行して成功。既知の APIENTRY 再定義警告あり。
+- EditorManager File メニューへ `Set Asset Directory...` と `Repair Asset Paths...` を再接続。未保存シーンは先に保存し、同一ドライブ・相対化可能性・全依存の実在確認後にだけ基準と参照を更新する。既存の rebase は失敗時に全変更を適用しない。RecubinTest Release ビルド成功。
+## 2026-11-27 シーン単位アセット基準の継続
+
+- Scene の `recubin.assetRoot`、旧シーンの CWD 基準互換、読込・保存・自動保存・Play snapshot・Packager・`.rcaet`・画像/スクリプト等の参照解決を実装。Editor の File メニューに `Set Asset Directory...`、`Repair Asset Paths...`、`Save Scene As...` を追加。別名保存はコピー、元参照維持、キャンセルを選択できる。未解決参照は一覧表示し、コピー時の欠落や異内容の衝突は失敗を報告する。
+- 組み込み R6 Walk は Source を明示して保存・再読込・clone する。旧移行で外部パスが明示される場合は維持。日本語パスの画像読み込み、Scene 名のタイトル、ようこそ画面の存在確認を修正。
+- xmake で Recubin / RecubinEngine / RecubinTest をビルドし、asset、asset-path、scene-load-transaction、autosave、scene-asset-copy、animation-clip、gui-automation の各回帰が成功。`git diff --check` は CRLF 警告のみ。
+- 非表示 Studio の検証用シーンでコピー・元参照維持・保存失敗時の復旧・異内容衝突を確認。コピー後に元画像を一時移動して再読込し、新しい画像から読み込むことを確認。日本語名保存後の終了と再起動、Play / Stop も成功。実際の `the_last.rcbn` は変更していない。
+- 未検証: 基準設定／旧基準修復の OS フォルダ選択を含む実画面操作、macOS、実際の配布パッケージの起動。ランタイムの AssetGuard により、外部基準を使う場合は配布前のパッケージングが必要。GUI 操作の多様なシーンでの確認を継続する。
+- 最終追加検証: 日本語フォルダへ Save As 後の画像読み込みと正常終了、日本語 Scene を最後に開いた状態での再起動、非表示 Studio の Play / Stop、保存失敗後の元参照での再保存を確認。Recubin / RecubinEngine / RecubinTest の最新 xmake ビルドと上記7回帰を再実行し成功。
+
+## 2026-11-27 C++ Process SDK 再設計（未完了）
+
+- Process Instance、DLL/Fiber 実行、基本 Instance API・Heartbeat、System 実行許可・同意、Play 前の dirty 保存確認、watchdog、配布依存収集、旧静的 SDK の archive/sdk-static 保存を途中実装した。
+- 最重要の未完了: DLL が存在しない状態の自動ビルドは MSVC 環境抽出に失敗する。ProcessBuilder の cmd/vcvars 環境抽出と Unicode 環境を修正し、通常・日本語・%PATH%・& パスで DLL 不在から実ビルドし、Studio Play まで確認する。環境抽出は10秒タイムアウトで失敗する。
+- --process-regression は既存 DLL fixture を用いており、自動ビルド成功の証拠にはならない。欠落 DLL の実ビルド検証へ修正する。Heartbeat と API の実運用、SDK の主要プロパティ・イベント全体、Play 前保存確認の GUI 分岐、実パッケージゲーム起動は未検証／一部未実装。spec.md・Process.md と実装の整合も最終確認が必要。
+- Windows xmake で Recubin / RecubinEngine / RecubinTest ビルド成功。--process-regression と --process-packager-regression 成功、ただし前者の自動ビルド検証は上記の通り不十分。--system-extension-regression は watchdog 設定の対象項目が通ったが、default file system uses construction-time current directory が失敗。git diff --check --ignore-submodules は CRLF 警告のみ。
+- 次: ProcessBuilder::msvcEnvironment で vcvars の stderr と exit code を正確に取得し引用・環境抽出を修正。新しい DLL 出力先でテストし、その後 Studio 配布 SDK と UI 操作・ゲーム配布を統合検証する。Process 実行基盤の未完成部分やユーザーの変更を削除しない。
+
+## 2026-11-27 埋め込みLuau/Luarスクリプト対応
+
+- `Script` / `LocalScript` / `ModuleScript` にScene内の`Embedded` / `EmbeddedSource`形式を追加。従来の外部`ContentPath`と旧`Properties.Source`のPath別名を維持し、埋め込みの作業パスはSceneへ出力しない。
+- 新規スクリプトで埋め込み／外部参照を選択でき、既存Luau/Luarファイルを埋め込みとして取り込める。埋め込みScriptはストレージルートの`temp/embedded-scripts/`へ排他的な`__Recubin_<一意ID>.<拡張子>`作業ファイルを生成し、Code Editorから既定アプリで開ける。Code Editorの保存も競合確認後に同作業ファイルへ反映する。
+- 手動Save / Save As / Autosave期限到来時 / 終了前に作業ファイルを同期。外部変更はEdit中に1秒間隔で検出してSceneをdirty化し、Autosave recovery/snapshotにも反映する。内部バッファとの外部編集競合、同期失敗、Scene保存失敗では保存／終了を止め、データと作業ファイルを保持する。Play開始前の同期は追加していない。「保存せず終了」は同期や一時ファイル削除を行わない。今回の作業ファイルはScene保存成功後の正常終了時のみ削除し、Sceneに保存されなかったファイルは残す。
+- spec・Script / SceneLoader / CodeEditor / Autosave文書と`.gitignore`を更新。`--embedded-script-regression`で3クラスのScene round-trip、Temp名・上書き回避、外部同期、競合、欠落ファイル、Autosave前同期、保存後cleanupを確認。`--script-extension-regression`と`--autosave-regression`も成功。Windows xmake ReleaseのStudio / Test buildと`git diff --check`成功（既知のAPIENTRY・CRLF警告のみ）。
+- 未検証: GUIでの新規作成・既存ファイル取り込み・既定エディター起動と終了分岐の実操作、macOS。次はStudioで一連のGUI操作と競合後の復旧を確認する。
+
+## 2026-11-28 Process コンパイラ選択（未完了）
+
+- サブエージェントの途中変更を引き継ぎ、Config::compilerPath の重複定義を修正。Process 入口ラッパーが通常の停止要求のみを捕捉し、他の例外を reportError に渡すよう変更。Play 前確認では Disabled Process をコンパイラ選択対象から除外し、prepare/start 失敗を手動ビルド案内付きポップアップへ表示する。
+- Recubin / RecubinEngine / RecubinTest の Windows xmake ビルドは上記変更途中で成功。最終変更後の再検証が必要。
+- DLL がない一時ディレクトリと実在の MSVC 14.52.37025 を指定した ProcessRuntimeProbe は失敗: vcvars の cmd 構文エラー、exitCode=1、INCLUDE/LIB 未取得。引数分割の試行後も失敗。自動ビルドは未完成。
+- 未完了: Studio のコンパイラ再選択設定 UI、MSVC 環境の取得と初回ビルド、手動 DLL のビルド手順・ABI の実検証、例外境界とイベントの寿命レビュー、特殊パス、配布ゲーム、GUI 保存確認。生成ラッパーは stop/bindHost の存在をソース文字列検索で推測しており、誤検出するため正しい設計への変更が必要。
+- 次: ProcessBuilder の cmd.exe 引数・引用を実プロセスで修正し、一時の新規 DLL をビルドするテストを追加。コンパイラ未選択・失敗の表示、手動ビルド後の再試行、DLL ABI を検証してから完成とする。
+
+## 2026-11-28 型付き Process API（作業途中）
+
+- ProcessInstanceBridge::setParent が拒否された親設定でも生成直後の所有を解除する不具合を修正。親設定後に実際の Parent を確認し、失敗時は所有を維持する。循環参照拒否後も有効で、正しい親へ追加できる回帰を追加。
+- Windows xmake RecubinTest ビルド、--process-regression 成功。循環参照エラーログは意図した失敗検証。
+- 未完了: InstanceRef<T>、Instance::New<T>()、Parent / Name プロパティ、Cube 値・イベント、DLL 境界と生存期間、自動ビルドと実 DLL 検証。次はホスト API の寿命を解決し型付き参照の設計と ABI を実装する。既存ユーザー変更は保持。
+
+## 2026-11-28 C++ Process SDK 実装・検証
+
+- 型付き `InstanceRef<T>`、`Instance::New<T>()`、`GetSelfProcess()` / `GetSystem()`、`Parent` / `Name` と各 Instance プロパティ、厳密クラス検索、Heartbeat / Touched / TouchEnded 接続を実装。C ABI の世代付き参照、プロパティ転送、イベント寿命管理、Process 停止時のコールバック解放を追加。
+- `cl.exe` / `clang-cl.exe` / `g++.exe` / `gcc.exe` の選択と Settings からの変更、自動ビルド、失敗時の手動ビルド案内を実装。Process の実行拒否・SDK 欠落・パス不足・コンパイラ選択の案内を日英ローカライズ。C++ SDK、Process の説明、Scene 仕様も更新。
+- Windows xmake Release の Recubin / RecubinEngine / RecubinTest / RecubinProcessWaitFixture / RecubinProcessRuntimeProbe ビルド成功。`RecubinTest.exe --process-regression` 成功。
+- DLL がない新しい出力先から、MSVC 14.52.37025 で実ソースを自動ビルドし、SDK の Instance / event 処理と停止まで ProcessRuntimeProbe で確認。終了コード 0、生成 DLL 372224 bytes、`.exp` / `.lib` / `.pdb` sidecar なし。検証 DLL は削除済み。
+- 確認中に古い Probe バイナリが廃止済み `task::StopRequested` を参照して失敗することを確認。ソース側には該当参照がなく、最新ソースから対象を再ビルド後に同じ自動ビルド検証が成功した。xmake は `C:\Program Files\xmake\xmake.exe` から実行。
+- 未検証: clang-cl / GNU コンパイラの実環境ビルド、Studio GUI でのコンパイラ変更・dirty 保存確認・実画面エラー表示、配布ゲームの初回許可、macOS。次は GUI で Play 前保存・コンパイラ選択・エラー文言を確認し、必要なら各非 MSVC toolchain で DLL を手動検証する。
+- 追加: 回帰 fixture を `scripts/ProcessWaitFixture.cpp` へ移動。`scripts/ProcessShowcase.cpp` に Workspace 上で12個のCubeを色変化・軌道移動させるデモを追加し、`RecubinProcessShowcase.dll` と回帰 fixture DLL を Windows xmake Release でビルド。
+
+## 2026-11-28 Roblox スクリプトトランスパイラ実装
+
+- `RobloxScriptTranspiler`（`app/include/Core/RobloxScriptTranspiler.hpp` / `app/src/Core/RobloxScriptTranspiler.cpp`）を新規実装。Luau の AST パーサー（`Luau::Parser::parse`）で構文解析し、`AstVisitor` で該当ノードの `Location` を収集、スパン置換する方式。コメント・文字列リテラル内を誤置換しない。
+- 変換対象 API:
+  - `Instance.new("Part")` → `Instance.new("Cube")` 等（`instanceClassMap` テーブル: Part/MeshPart/UnionOperation/IntersectOperation/CornerWedgePart→Cube、WedgePart→Wedge、TrussPart→Truss、VehicleSeat→Seat、RemoteEvent/BindableEvent→Event）
+  - `:FindFirstChild(...)` → `:FindChild(...)`、`:WaitForChild(...)` → `:WaitChild(...)`
+  - `Color3.new(...)` → `Color4.new(...)`、`Color3.fromRGB(...)` → `Color4.fromRGBA(...)`
+  - `game.Workspace` → `workspace`、`game.Lighting` → `workspace:FindChild("Lighting")`
+  - `game:GetService("Workspace")` → `workspace`、`"RunService"` → `System`、`"Lighting"` → `workspace:FindChild("Lighting")`、`"Chat"` → `ChatService`
+  - 未対応 API はサイレントではなく `Result::warnings` に記録する
+  - 引用符スタイル（`'` / `"`）はソース位置の先頭文字を参照して保持する
+- `RbxlxConverter::mapScriptAs` を変更: `Script` / `LocalScript` / `ModuleScript` のソースをトランスパイルし、外部 `_scripts/*.luau` ファイルへの書き出しをやめて `Embedded: true` / `EmbeddedSource` として埋め込み出力するよう変更。`ctx.scriptDir` / `ctx.scriptIndex` フィールドは不要になり除去。
+- `xmake.lua` の `include_dirs` に `external/luau/Ast/include` / `external/luau/Common/include` を追加。
+- `--rbxlx-convert-regression` にトランスパイラ単体テスト（コメント・文字列非破壊、各変換、警告）と埋め込み変換の統合テスト（`HelloScript` が `Embedded=true`・`Path` 空・ソース変換済みでロードされる）を追加。
+- Windows xmake Release RecubinCore / RecubinTest ビルド成功。`--rbxlx-convert-regression` 全 PASS（failures=0）。`--embedded-script-regression` も全 PASS。`git diff --check` 警告のみ（CRLF）。
+- 未検証: LocalScript / ModuleScript の埋め込みが実 GUI で正常に動くか、変換後スクリプトの実行動作。
+- 次: 実際の Roblox プロジェクトを変換してスクリプトの挙動を確認し、必要なら変換対象 API を追加する。
+
+## 2026-11-28 RCBN シリアライズ順の決定性
+
+- `codex/deterministic-rcbn-serialization` の変更を `e4d27c1` として確定し、`master` に `11b3c73` でマージ。
+- `RbxlxConverter.cpp` の競合では既存の埋め込みスクリプト出力を保持し、ordered children の出力を統合。
+- Windows xmake Release の `RecubinTest` ビルド成功。`--deterministic-rcbn-serialization-regression` 全 PASS（failures=0）。マージ差分の `git diff --check` 成功。
+- 未完了: なし。既存の RobloxScriptTranspiler 変更を含む `750bc5a` は保持。
+
+## 2026-11-28 欠落アセットの Explorer ハイライト
+
+- `codex/missing-asset-highlights` の6ファイルを `959b0d1` として確定し、`master` にマージ。SceneLoader の deterministic ordering 変更とも競合なく統合。
+- Instance ごとに明示修復ラベルと AssetDependencies の欠損／種別不一致状態を保持し、Explorer の該当行を黄色で表示する。
+- Windows xmake Release `RecubinTest` build 成功。`--asset-repair-highlight-regression` 全 PASS（failures=0）。欠落・誤種別 fixture に伴う Script 読込警告あり。
+- 未検証: Studio の Explorer 実画面でハイライト表示と、正常・空任意参照が非強調であること。次: ユーザーが Studio で表示を確認する。
+
+## 2026-11-28 Explorer ハイライトの描画修正
+
+- 原因: `SceneHierarchyPanel::drawNode` は Header 色を push していたが、通常の TreeNode は hover または Selected 時だけ背景を描画する。修復対象へ `ImGuiTreeNodeFlags_Framed` を付け、非 hover 時も黄色フレームを表示するよう修正。
+- `doc/Editor/SceneHierarchyPanel.md` に常時背景表示を記録。`Recubin` / `RecubinTest` の Windows xmake Release ビルドと `--asset-repair-highlight-regression` 成功。`git diff --check` 成功。
+- 未検証: Studio 実画面で黄色フレームが見えること。次: 修復対象、正常参照、空任意参照を Explorer で確認。
+
+## 2026-11-28 Roblox インポート警告のハイライト
+
+- `_rbxPlace1.rcbn` には `AssetRepairRequired` がなく、RBX asset URL を落とした後の `ContentPath` も空。SceneLoader の動的依存検査ではこの情報を復元できず、空パスを欠損扱いしない仕様のため警告・強調の対象にならなかった。提供シーンは変更していない。
+- RBXLX 変換で Roblox アセット欠落・未対応 Script API・損失変換を行った出力 Instance に `AssetRepairRequired` を記録。完全に破棄した子がある場合は最寄りの残存親へ記録。SceneLoader は動的な欠落／種別不一致を Instance 名と参照パス付きで警告する。
+- tie-break で `YAML::Node` の浅いコピーをソートしていたため元プロパティ値が壊れる問題も修正。プロパティキーだけをソートし値は元 map から読む。
+- Windows xmake Release の `Recubin` / `RecubinTest` ビルド成功。`--rbxlx-convert-regression` と `--asset-repair-highlight-regression` が全 PASS。`git diff --check` 成功。
+- 未検証: Studio での実表示。古い `.rcbn` に欠落情報は残っていないため、次は元 `.rbxlx` を再インポートして修復対象の黄色表示を確認する。
+
+## 2026-11-28 Roblox 欠損理由の表示
+
+- `AssetRepairWarnings` をScene nodeに保存し、Explorerの黄色行をhoverした際に警告詳細をtooltip表示するよう変更。SceneLoaderで検出する動的欠損参照もtooltipに表示するが、実行時のみ保持しScene YAMLには保存しない。
+- Roblox `Texture` / `Decal` の空Textureを警告・修復対象とし、利用不能なRoblox asset、Script API変換警告、損失変換を理由付きで保持。変換時に子を破棄した場合はplaceholderを生成せず、最寄りの残存親の詳細へ元ClassNameとNameを記録する。
+- `--rbxlx-convert-regression` と `--asset-repair-highlight-regression` 成功。Windows xmake Release `RecubinTest` build成功。
+- 未検証: Studioで再インポート後のtooltipと黄色表示。次: 元RBXLXを再インポートし、黄色のTexture/Decalと親行をhoverして詳細を確認する。
+
+## 2026-11-28 Explorer 警告の祖先伝搬
+
+- Explorer描画前にInstance階層を走査し、修復対象を含む祖先行も警告表示するよう変更。直接対象より淡い背景にし、子孫に問題がある行はクラスアイコンより前に警告三角形を表示する。
+- `SceneHierarchyPanel` と `IconsDef.hpp` を変更し、SceneHierarchyPanel文書とspecへ表示仕様を追記。
+- 未検証: ビルドおよびStudio実画面の確認。次: Windows xmakeでStudioをビルドし、直接対象・親・祖先それぞれの表示濃度とマーカー位置を確認する。
+
+## 2026-11-28 長い警告の閲覧ダイアログ
+
+- 警告が3件超または本文が長い場合、Explorer tooltipを右クリックメニューへの案内に切り替える。警告行・警告子孫を含む祖先行のコンテキストメニューから詳細を開ける。
+- 警告ごとに対象クラス・名前・パスを付けたスクロール可能なモーダルを追加し、OKで閉じる。日本語・英語のメニューとダイアログ文言をLocalizationへ追加。
+- 未検証: ビルドおよびStudio実画面。次: 長文警告の行と祖先を右クリックし、案内、スクロール、OKでの終了を確認する。
+
+## 2026-11-28 警告の確認解除と参照修復
+
+- 右クリックメニューからノード以下の変換警告を確認済みにし、保存済みの修復ラベル／理由をクリア可能にした。動的な欠損ファイル参照はこの操作で消さず、無効な参照をプロパティから有効な参照へ変更するとPropertyRegistryがそのInstanceの依存を再検査して解除する。
+- PropertyRegistryのEditor/Luau共通setter後にAssetDependenciesを再評価し、以前と同じ無効参照の警告を重複ログしない。日本語・英語のメニュー文言とspec/docを更新。
+- 未検証: ビルド、回帰テスト、Studio上での確認。次: 変換警告を右クリックで確認解除し、別途欠落ファイルの参照を有効なファイルへ変更して対象行と祖先の表示が消えることを確認する。
+
+## 2026-11-28 Recovery後のWelcomeパネル
+
+- 原因: 起動時にWelcomeパネルを開き、Recovery要求をキューに入れる経路だけが通常のScene load requestと異なり、成功後にWelcomeを閉じていなかった。
+- `StudioApplication::loadPendingScene` でSceneのinstall成功後にWelcomeパネルを閉じるよう修正。Recoveryが失敗した場合はパネル状態を変更しない。
+- 未検証: ビルドと異常終了復旧の実画面確認。次: RecoveryダイアログからRecoverし、復旧Scene表示後にWelcomeパネルが閉じることを確認する。
+
+## 2026-11-28 ネットワーク CI/CD 一時停止
+
+- .github/workflows/network.yml を .github/workflows/network.yml.disabled へ変更し、GitHub Actions の自動検出対象から外した。必要なら拡張子を .yml に戻して再開できる。
+- 停止対象は rendezvous server の unittest、Windows/macOS Network Probe のビルド・loopback テスト・artifact package、v* tag時の GitHub Release への ZIP upload。
+- 未実施: 実行中 workflow のキャンセル確認（GitHub 接続なし）。
+
+## 2026-11-28 xmake Studio Release リソース配置
+
+- 原因: `Recubin` は Release 出力ディレクトリを作業ディレクトリとして起動するが、xmake のビルド後処理は `luar_compiler.dll` しか配置せず、Studioパッケージに含める `shaders/*.glsl`、`assets/fonts`、`assets/image/rcbnstudio.png` が欠けていた。
+- `Recubin` ターゲットだけに必要なシェーダー、フォント階層、Studioロゴのコピーを追加。必須ファイルが見つからない場合はビルド後処理を失敗させ、欠落をログに明示する。
+- 実機の `xmake run Recubin` でStudioリソース配置callback内の `os.mkdir` が nil として失敗した報告を受け、Studioリソース配置を `after_buildcmd` の `batchcmds:mkdir` / `batchcmds:cp` に移した。続いて `os.cp` も nil と報告されたため、xmakeのbatch command APIを使う専用ruleへ置換。既存の生成シェーダーとDLL配置処理は従来のscript APIのまま維持。run directoryの変数は `$(builddir)` に更新。
+- `RecubinEngine` / `RecubinTest` の配置処理は変更していない。Release build と実機起動は未実施。
+- 次: `xmake build Recubin` 後、Release出力に3種のリソースが存在し、`xmake run Recubin` でロゴと日本語フォントが読み込まれることを確認する。
+
+## 2026-11-28 Repair Asset Paths の旧ルート解決
+
+- 原因: 修復は選択フォルダを旧基準として参照文字列をそのまま解決していたため、プロジェクトルートを選んで `scripts/...` を直す場合と、`assets`ルートを選んで `assets/image/...` を直す場合を同時に扱えなかった。修復関数は未解決参照も表示していなかった。
+- `AssetPath::resolveForRepair` を追加し、選択ルート直下、`assets/`を除いた配置、または`assets/`を補う配置を順に照合。未解決ファイルは保持して一覧表示する。
+- スクリーンショットの保存ログはRelease CWDに`assets/scenes`がなく、Scene snapshotの一時ファイルを作れない状態を示す。xmake Studioリソースruleで同ディレクトリを生成する。
+- 構文検査・回帰実行・実機表示は未実施。
+- 次: Windows xmake Releaseで`Recubin`を再ビルドし、両方のフォルダ選択形態でテクスチャ／Script参照が修復され、欠損Scriptだけが未解決一覧へ出ること、およびPlay snapshot書込が成功することを確認する。
+
+## 2026-11-28 AppImage IconPath の画像Picker
+
+- 調査: ファイルを参照する編集可能な文字列プロパティの登録を確認。AppImage.IconPathだけ`.filePath()`がなく通常の文字列欄になっていた。Texture/Decal/SurfaceMark、GUI画像、Animation、Sound、Script、PostEffect、MeshCube、Process、WeatherおよびPhysicalFileInstance群にはPicker設定がある。FontFileやMaterialはInstance参照として別のPickerを使う。Skyboxの6面パスはYAML専用データで、編集可能なDecal.Texture側に画像Pickerがある。
+- `AppImage.IconPath`へ画像ファイルPickerを設定し、`omitEmpty()`の保存動作を維持。AppImageの仕様文書にも反映。
+- 未検証: Studioでボタン表示および選択後の保存・再読込。次: AppImageを選択し、IconPathの参照ボタンから画像を選んで保存・再読込する。
+
+## 2026-11-28 Sceneアセット参照の絶対パス保存
+
+- 原因調査: Scene YAMLは`ContentPath`、`Texture`、`SkyboxPaths`、`DataPath`等の参照をそのまま保存し、相対参照はasset base directoryに依存していた。`assetRoot`も相対形式のみを許可していた。
+- `AssetPath.hpp`に`RCBN_STORE_ABSOLUTE_ASSET_PATHS`（既定1）を追加。Scene YAMLの出力後、AssetDependenciesの依存キー集合を使って既存の相対参照を現在のasset base directoryから解決し、絶対パスへ書き換える。`assetRoot`も絶対パスで出力し、読み込み時に許可する。
+- 相対パスの既存シリアライズとassetRoot検証は条件付きで維持。マクロを0にすると従来形式へ戻る。spec、SceneLoader、EditorManager文書を更新。
+- 未検証: 構文検査、回帰テスト、Studio実画面。次: Releaseで相対参照を含むSceneを保存し、依存参照とassetRootが絶対パスになり、再起動後も解決することを確認する。
+
+## 2026-11-28 xmake Release のProcess SDK配置
+
+- 原因: Studioは実行ファイル隣の`sdk/include`を優先し、ソース側は`current_path()/app/include`を探す。xmakeはReleaseディレクトリでStudioを起動するのにProcess SDKヘッダーを配置していなかったため、両方の探索先が不成立だった。
+- `recubin.studio_runtime_assets`でProcess SDK公開ヘッダーと依存するMath/Color/Loggerヘッダーを`Release/sdk/include`へコピーし、ソースヘッダー欠落はビルド後処理で明示的に失敗させる。
+- `C:\Program Files\xmake\xmake.exe build Recubin` 成功。Release出力の`sdk/include`に公開SDK 3ヘッダーとMath/Color/Loggerの依存6ヘッダーが配置されたことを確認。`git diff --check`成功。
+- 未検証: Process付きSceneのTest Play。次: xmakeでStudioを起動し、該当SceneのPlayでProcess SDKヘッダー検出とDLLビルドへ進むことを確認する。
+
+## 2026-11-28 絶対パス暫定モードのFileメニュー
+
+- `RCBN_STORE_ABSOLUTE_ASSET_PATHS`有効時、Fileメニューの英語表記`Set Asset Directory...`と`Repair Asset Paths...`を非表示にする。マクロを0にした相対パスモードでは従来どおり表示する。
+- specとEditorManager文書を更新。
+- `C:\Program Files\xmake\xmake.exe build Recubin`成功。`git diff --check`成功。
+- 未検証: Studio実画面でのメニュー表示。次: Releaseを起動し、2項目が消え、Restore Default R6 Animationsなど隣接項目の表示・有効状態が変わらないことを確認する。
+
+## 2026-11-28 Save Scene As のローカライズ
+
+- Fileメニューにハードコードされていた`Save Scene As...`をLocalizationへ移し、日本語を「シーンを別名で保存...」、英語を従来どおり`Save Scene As...`にした。
+- `LocKey`とテーブルの宣言順を対応させ、EditorManagerから新しいキーを使う。
+- `C:\Program Files\xmake\xmake.exe build Recubin`成功。`git diff --check`成功。
+- 未検証: Studio実画面。次: 日本語／英語を切り替え、Fileメニューの表示を確認する。
+
+## 2026-11-28 Roblox Script 変換範囲の整理
+
+- Roblox runtime機能をLuauEngine / Instance / BaseCubeへ追加した差分を取り消し、変更範囲をRBXLX Luau AST変換器へ限定。
+- 既存対応のない`Players`サービス、`FindFirstChildOfClass`、`FindFirstChildWhichIsA`、`GetDescendants`、`DescendantAdded`、Attributes、`tick()`は元ソースを保ち、変換警告を出す方針に変更。`Players`を偽のグローバルへ変換しない。
+- `IsA("BasePart")`のみ、既存型に対応する`IsA("BaseCube")`へ変換。コメントや文字列を誤置換しないAST編集は維持。
+- 変換回帰テストを未対応APIの保持と警告確認へ変更。`Players`、クラス検索、子孫API、Attributes、`TakeDamage`、`tick()`を確認。
+- Windows `C:\Program Files\xmake\xmake.exe build RecubinTest`成功。`build/Release/RecubinTest.exe --rbxlx-convert-regression`成功。`git diff --check`成功。ビルドに既存の`APIENTRY`再定義warningあり。
+- 対象差分を再読し、LuauEngine / Instance / Vector3 / BaseCubeのランタイム変更が残っていないことを確認。
+- 未完了: この差分では未対応Roblox APIの実行機能は提供せず、変換警告に留めている。提示Obbyの全動作を実行するには、ランタイム互換レイヤーの追加設計と別範囲の実装が必要。次: ランタイム対応を独立した互換レイヤーとして切り出す設計を確定する。
+
+## 2026-11-28 Crash RecoveryのDiscard後にWelcomeを維持
+
+- 原因: Discardは通常のFormal/New pending loadを作り、`loadPendingScene`の成功後処理が全てのScene切替でWelcomeを閉じていた。
+- `PendingSceneRequest::preserveWelcome`を追加し、Discard時にだけ有効化。Recovery復元と通常のScene読込は成功後にWelcomeを閉じ、Discardは元の正式Sceneまたは空の新規Sceneを開いたままWelcomeを維持する。
+- specとEditorManager文書へ復元・破棄それぞれの状態を記録。
+- `C:\Program Files\xmake\xmake.exe build Recubin`成功。`git diff --check`成功。
+- 未検証: Studio実画面。次: RecoveryダイアログでRecover時にWelcomeが閉じ、Discard時には正式Scene／新規Scene表示後もWelcomeが残ることを確認する。
+## 2026-11-28 Camera Instance 導入
+
+- `Camera : Spatial`を追加。視点設定、Workspace参照、親階層非依存のワールドCFrameを実装し、User直下の既定Camera、Luau/Properties/SceneLoaderへ接続。
+- User旧形式プロパティを旧Sceneロード時に既定Cameraへ移行。SceneRuntimeのStage/CommitでCameraを保持しWorkspace参照を再結合。
+- Primary ViewportをCharacter/Program CameraとFreeCameraで切り替え、Ctrl+FのCamera選択で姿勢・WorkspaceをFreeCameraへコピー。参照欠落時は青背景の“No Signal”と状態変化時ログを表示し、編集入力を停止。
+- spec、User、Spatial、Workspace文書を更新。
+- Windows xmake Release `Recubin` build成功。最初のビルドでCameraのconst参照解決に失敗したため、読み取り専用のルート取得を修正後、再ビルド成功。`git diff --check`実行（SceneLoaderのCRLF警告のみ）。
+- 未検証: Camera専用回帰なし。Studio実画面でCtrl+F、Free/Character切替、No Signal、複数Workspaceの描画を確認する。次: Studioでこれらの手動確認を行う。
+
+## 2026-11-28 Camera追加後の起動クラッシュ修正
+
+- 原因: `User`コンストラクタ中に`addChild(Camera)`を呼び、`Instance::setParent()`が未初期化の`shared_from_this()`を使っていた。Userを`make_shared`で構築中に例外が発生し、プロセスが`-1073740791` (0xC0000409)で終了していた。
+- コンストラクタからCameraのツリー接続を外し、構築後の`initializeInventory()`で接続。SceneRuntime CommitではシーンにCamera子がない場合にlive既定CameraをUserへ接続する。
+- Windows xmake Release `Recubin` build成功。`xmake run Recubin`でEditor初期化・終了まで進み、終了コード0。`git diff --check`は最終確認予定。
+- 未確認: Studioの通常GUIをユーザー環境で表示し続けられること。次: ユーザーが再度`xmake run Recubin`を実行して確認。
+
+- 追加調査: scene reload後にもViewportPanelが`m_freeWorkspace`とWorkspaceを生ポインタで保持し、SceneRuntimeが旧Workspaceを解放した後にPrimary/Secondary Viewportから参照し得る。SceneのWorkspace変更時に全Viewportの自由カメラ状態を破棄し、新Scene Workspaceへ付け替えるよう修正。
+- Windows xmake Release `Recubin` build成功、`git diff --check`成功（CRLF警告のみ）。ユーザーの再現Scene `_rbxPlace1.rcbn` は作業環境にはなく同じscene reload経路の実画面再現は未確認。次: ユーザーが問題のSceneを再読込し、起動・scene replace後もViewportが動作するか確認。
+
+## 2026-11-28 FreeCameraの右ドラッグ回転修正
+
+- 原因: Studioの`User::processCameraRotation()`がViewportのFreeCamera入力より先に同じマウス捕捉カーソルを毎フレームアンカーへ戻し、Viewportが受け取る差分を0にしていた。
+- `m_externalDragActive`中はUser側カメラ回転を抑制し、外部Viewportの捕捉状態を維持。ViewportのFreeCameraがカーソル差分を単独で処理する。
+- Windows xmake Release `Recubin` build成功。`git diff --check`成功（CRLF警告のみ）。未確認: Studio実画面での右ドラッグ。
+
+## 2026-11-28 Camera入力と描画の二重管理修正
+
+- 原因: Userの旧姿勢からCameraへ書き戻す一方、Primary Viewportは別の位置・Yaw/PitchとWorkspaceキャッシュを使用していた。Characterの移動基底もCamera編集値を読んでいなかった。Camera.WorkspaceのLuau公開も文字列だった。
+- Userに内部FreeCameraとgetActiveCameraを追加し、入力前にactive Cameraから姿勢・基底を取得、入力後も同じCameraだけ更新。Programは姿勢を上書きしない。Primary描画もactive CameraとそのWorkspaceを使用し、独立入力はSecondaryだけに限定。
+- Free中は既定Cameraを更新しない。内部CameraはLuauのUser.FreeCameraで参照可能。Camera.WorkspaceはWorkspace/nilを受け、nilでweak参照と保存パスを両方クリア。Scene Commit後にFreeCameraを新Sceneへ同期。
+- レビュー時に委譲差分がコンストラクタ内addChildを再導入していたため除去し、構築後の既存接続を維持。
+- Windows xmake Release Recubin/RecubinTest build成功。--active-camera-regressionは7チェックPASS、--free-camera-stop-regressionもPASS。git diff --check成功（CRLF警告のみ）。
+- 未検証: Studio実画面のマウス操作、No Signalの画面表示、Luau実スクリプトからのnil代入。次: 対象画面で操作確認し、問題が残る場合はNo Signalログのactive Camera名とWorkspacePathを確認する。
+## 2026-11-28 Camera右クリック視点移動と錐台表示
+
+- Cameraの視点コピーをExplorerのCamera専用右クリックメニュー「このカメラの視点へ移動」へ移動。Ctrl+Fは全InstanceでExplorer Revealに戻し、Ctrl押下中は通常FのSpatialフォーカスを実行しない。
+- PrimaryはFreeへ切り替えてから選択Cameraをコピーし、Secondaryは独立視点へコピー。User.Camera参照は変更しない。日英ローカライズを追加。
+- Rendering Debugにシーン全体のCamera錐台表示を追加。参照Workspaceと表示Workspaceが一致したCameraを、水色の短い錐台（near .25 / far 4）、光軸、上方向で表示。FOV45度とViewport aspectを使用。User配下や他Workspace階層下のCameraも参照先で判定する。
+- Windows xmake Release Recubin build成功。レビューでWorkspaceポインタの誤ったaddress取得とラインシェーダー再設定漏れを修正。仕様/Explorer/Renderer文書を更新。
+- 未検証: Studio実画面のメニュー・錐台表示。次: Rendering DebugをONにし、異なるWorkspace参照を持つCameraの描画先、回転、メニューによるPrimary/Secondary視点移動を確認。
+## 2026-11-28 制約なしCubeのフリング調査
+
+- test_scene.yamlのCharacterをspawnし、同Workspaceの隔離床上に制約なし1kg Cubeを置いて通常歩行させる`--character-cube-fling-probe`を追加。Studioと同じPhysics→User入力→Humanoid更新順で360tick実行。
+- 再現: root最大16.0341 studs/s、Cube最大73.5628 studs/s、角速度48.5611 rad/s。tick142で速度が[0.813715,18.0492,17.5049]→[1.18611,16.1891,-71.7495]へ変化（dv89.2745）。記録された接触開始は床のみ。
+- opt-in `RCBN_TRACE_FLING=1`でbefore-solver / after-solver / after-maintainの速度・位置急変と、動的足場へのpoint forceを記録。tick142でHumanoid hover反作用が1kg Cubeへ[-263.856,-7770.3,-8758.79] kg*stud/s^2、Cube端付近の一点へ適用され、そのステップのafter-solverで急変。Humanoid::updateGroundHoverの集約力反作用経路が修正候補。時間倍率だけの問題ではない。
+- YawForceを試験内だけで除去してもCube最大47.2324 studs/s、root34.9867となったため、Yaw補正だけを原因と断定しない。
+- 診断用コードのみ追加、物理パラメータ・計算挙動・Sceneデータは変更していない。Recubin/RecubinTestのWindows xmake Release build実施、probe実行成功。SoundはheadlessでAudioService未初期化のためskip警告あり。
+- 未完了: 動的足場に対するhover反作用の安定な連成設計と修正。ユーザーの実画面ログとの照合。次: 同一probeで反作用と接触解決の整合を修正し、Cube速度とCharacter移動の回帰を比較する。診断ログは原因修正と検証完了後に削除する。
+## 2026-11-28 動的足場hover反作用のフリング修正
+
+- Humanoid::updateGroundHoverが固定床前提の全Character質量×加速度を軽い足場の端へ返していた問題を修正。支持点の並進・回転逆有効質量とCharacterの重複しないnative body質量を使い、連成有効質量で支持力・接線力を求める。反力自体は同じ支持点へ返し、速度clampや軽い物体の除外は追加していない。
+- Physics/IPhysicsBackend/Box3DへgetPointInverseMassを追加。native COMと慣性、meter変換を使用。静的/kinematic支持は逆有効質量0で固定床応答を維持。無効な必須状態はログを出す。native接触でhover加速度0になる正常系はgroundedを維持する。
+- 同一test_scene由来CharacterのCube接触probeで最大Cube速度73.5628→8.52525 studs/s、最大角速度48.5611→18.5628 rad/s。root最大24.4045 studs/s。probeに接触後速度、有限性、tick数、有効質量のCOM/端/Anchored検査を追加し全PASS。
+- --moving-platform-regression、--character-hover-regressionとも全PASS。Windows xmake Release Recubin/RecubinTest build成功。git diff --check成功（CRLF警告のみ）。再現後の一時FlingTrace/FlingSupportログとRCBN_TRACE_FLING処理は削除済み。
+- Humanoid文書とspec更新。ユーザーのSceneデータは変更していない。未検証: Studio実画面での接触・ロープの体感確認。次: ユーザーのtest_sceneテストプレイで改善を確認する。
+## 2026-11-28 a10b9f2導入の相対歩行力と支持荷重の分離
+
+- 指定コミットa10b9f2を確認。水平速度指定から支持点速度を含む力ベース歩行への切替、接線力と動的支持点への反力を導入した変更だった。現在ソースにもその経路が残る。
+- 前回の補正は重力支持まで有効質量で縮小していた。追加検査で単独Cube時にRoot高さ1.17515・2秒の直進距離5.09886、隣接Cube時に高さ1.82869・直進5.08186と沈み込み/停滞を再現（速度上限だけの既存probeでは検出できなかった）。
+- Humanoid::updateGroundHoverで重力支持を分離して維持し、有効質量は法線方向の高さPD補正と接線方向の相対速度補正に個別適用するよう修正。指定コミットの動く床・慣性機能は維持。速度clampや物体除外は追加しない。
+- 修正後: 単独Cube最大15.3285 studs/s、Root最低高さ2.95971、直進29.3495。隣接Cube最大0.66955、Root最低2.97233、直進29.1875。両ケースTorso up.y最低1。両方で動的支持をshape castで確認し、支持高さ/姿勢/通過もassertする回帰へ拡張。
+- --character-cube-fling-probe、--character-cube-gap-regression、--character-hover-regression、--moving-platform-regression全PASS。Windows xmake Release Recubin/RecubinTest build成功。spec/Humanoid文書を修正。headless probeのSound未初期化skipは既知。
+- 未検証: ユーザー画像と完全に同じ位置・形状でのStudio GUI操作。次: test_sceneのテストプレイでCube間の歩行とフリングを実画面確認。
+## 2026-11-28 Character慣性制御をベータ機能へ隔離
+
+- ユーザー指示によりa10b9f2のCharacter相対慣性/反作用制御と、その後の有効質量補正を`RCBN_BETA_CHARACTER_INERTIA`で囲んだ。`app/include/Instances/Humanoid.hpp`で既定0、コンパイル時に上書き可能。ベータの再設計・リグ変更は行わず停止扱い。
+- 通常側は導入前のRoot水平速度指定、world Y速度を使う鉛直hover、JumpPower、Free/Program・focus loss時の全身XZ/角速度停止（Y保持）を使用。動的支持点への反力、床速度由来の慣性/空中補正、有効質量補正は実行しない。既存の高速落下ragdoll判定は維持。
+- ベータ側の元コードと一般のkinematic target/物理問い合わせAPIは保持。Camera、Sceneデータ、一般物理制約はこの切替の変更対象外。
+- 回帰を通常/ベータの期待動作で分岐し、moving-platform回帰の登録はベータ時のみ。停止の瞬間の速度は物理step前に検査し、その後の接触による微小速度とは区別する。
+- Windows xmake Release Recubin/RecubinTest build成功。既定OFFで--character-hover-regression、--free-camera-stop-regression、--character-cube-fling-probe、--character-cube-gap-regression全PASS。通常側のCube最大速度0.00784251 studs/s、Root最低高さ2.97538、2秒直進29.3964。停止後drift0.000778273。
+- spec、Humanoid、Physics文書へ既定OFFと対象機能を記録。未検証: ベータONでの再ビルド/実行、ユーザー実画面。次: 通常ビルドで操作確認。ベータ機能を再開する場合のみ別途設計・検証する。
+
+## 2026-11-28 編集開始時のFreeCamera選択
+
+- 起動時に設定したFreeがSceneRuntimeの保存ControlMode復元で上書きされ、編集開始時にもCharacter/Programが残る経路を確認。StudioApplication::installSceneで編集用の読込完了時にFreeへ切り替える。毎フレームの強制設定はしない。Sceneデータは変更していない。
+- active-camera回帰にCharacter未生成・編集入力での右ドラッグ回転、捕捉/解放、翌フレームの姿勢維持を追加し11チェックPASS。Windows xmake Release Recubin/RecubinTest build成功。MSVC/Windows依存のためGCC構文検査は省略。
+- ソースレビュー済み。未検証: Studio実画面での右ドラッグとフォーカス。保存modeの上書きは確認したが、ユーザーの回転不能の全原因とは断定していない。次: 起動直後のPrimary Viewportで右ドラッグを確認し、残る場合は実入力・focus・active Camera姿勢を同フレームで観測する。
+
+## 2026-12-15 SDL GPU と master の P0 統合（レビュー用）
+
+- 作業先は codex/sdl-gpu-integration。9156e56 から P1 のみを 864fd9d に分離し、98384da を統合した。master の未保存ファイル、入力検証シーンのフォント変更、SDK は変更しない。master へのマージ・push は未実施。
+- P1 は黒帯内の論理座標、領域外クリック抑止、Runtime の SurfaceGui 事前ベイクと描画失敗処理、FontFile の AssetGuard。P0 は SceneRuntime のトランザクションと決定的保存、コード未保存確認、Process と SDL の終了・権限確認、Camera と SDL GPU の描画接続を統合。物理・スクリプト・通信対象から描画 Workspace を分離。No Signal 時は描画先をクリアし、古いマウスレイ・GUI 操作を抑止する。独立 Viewport は Workspace を弱参照し姿勢コピー時のロールを維持。Camera の錐台と前・上方向は System 配下から集める。
+- 保存先を基準に相対 assetRoot を絶対化。GUI、画像、フォント、GLSL は解決済みパスを使用。Packager は読み込み元と出力相対パスを区別し、出力ヘッダの assetRoot を削除。必須 DLL と参照 Process DLL を同梱し、ビルド先の無関係なテスト DLL はコピーしない。静的 Runtime はアーカイブ済みヘッダを明示参照し、新 Process API と分離した。
+- Windows/MSVC xmake Release で Recubin、RecubinEngine、RecubinTest、RecubinRuntime、RecubinRuntimeCheck、RecubinGpuSmoke、Watcher、launcher と Process のテスト用バイナリをビルド。依存先は C:/Users/Ryarta/Documents/Recubin/build/sdl-gpu-worktree/lib。package-integrity 用の未追跡 GLB と音声は元の作業ツリーからコピー。MSVC と Win32 専用のため GCC の構文検査は省略。
+- build/results5.txt で active-camera、free-camera-stop、default-camera-mode、scene-load-transaction、viewport-helper、gui-viewport-edit、system-extension、process、process-packager、user-input-controls、asset-path、asset-repair-highlight、scene-asset-copy、runtime-launch-args の各 regression と package-integrity がすべて成功。RuntimeCheck も成功。No Signal のクリア変更後も build/last-runtime.log、build/pkg6.log で成功、配布前後の画像差分 0%。全回帰は実行していない。
+- 両 GPU で GPU smoke、Engine self-check の A/B と不正 Workspace、Luau で A → nil → B の復旧を確認。無効時は青い No Signal と警告 1 回、復旧後は B と同一の PNG。異なる assetRoot の同名 pass.glsl は別プロセスで出力が分かれ、各条件の両 GPU の PNG が一致。素材は build/sdl-gpu-validation/camera。Studio は build/studio-recheck で分離ウィンドウの capture、最小化・復帰、相対モードと日本語入力の自動検証に成功。D3D12 が一度 capture 前に終了、再試行で成功。両方で keyboard focus not observed の記録あり。
+- Process の SDL ダイアログで Native C++ Process 表示と Quit 終了、Continue 継続と receipt 2 0 0 0 1 を確認。Watcher は Common Controls v6 未指定時に 0xC0000138 で起動失敗したためマニフェストを追加。修正後、単体で監視先の異常終了コード 3 と通知タイトルを確認。
+- 明示的な --enable-crash-test=y の Studio は release/crash-test に分離。検証中だけ SDL_PushEvent でメイン窓に F12 を注入して abort を確認。注入コードを除去して両構成を再ビルド。通常版だけに異常終了ハンドラが含まれないことを確認し、設定は n に復帰。通常版への Windows メッセージでは生存したが、Toolbar が選択され得るため実キーの証拠にはしない。
+- 残件は専用ビルドでの実 F12 → 自動起動 Watcher 通知の一連の確認、通常版での User.Input の F12、Studio のフォーカスと D3D12 再現性。次に分離 Viewport と錐台、親移動、固定比率での実クリックと GetMouseRay、同一プロセスでの別 assetRoot 再読込、Camera 切替時の影・空・GUI・ポスト処理の同時切替を確認する。self-check は固定姿勢のため動的な姿勢の証拠には使わない。これらはマージ前の未確認事項。

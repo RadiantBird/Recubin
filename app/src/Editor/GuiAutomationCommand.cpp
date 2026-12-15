@@ -90,6 +90,8 @@ std::optional<GuiAutomationCommand> parseGuiAutomationCommand(std::string_view c
         if (tokens.size() != 2) return std::nullopt;
     } else if (name == "capture_window") {
         if (tokens.size() != 3) return std::nullopt;
+    } else if (name == "save_as") {
+        if (tokens.size() != 3 || (tokens[2] != "copy" && tokens[2] != "keep")) return std::nullopt;
     } else if (name == "type") { if (tokens.size() < 2) return std::nullopt;
     } else if (name == "key") { if (tokens.size() != 2 || !keySyntax(tokens[1])) return std::nullopt;
     } else if (name == "mouse" || name == "wheel") {

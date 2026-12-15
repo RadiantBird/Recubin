@@ -49,6 +49,10 @@ static std::string assetSubdir(const std::string& path) {
         return "assets/models";
     if (ext == ".rcanim")
         return "assets/anims";
+    if (ext == ".glsl")
+        return "assets/effects";
+    if (ext == ".dll")
+        return "assets/process";
     return "assets/image";
 }
 
@@ -221,17 +225,39 @@ static bool hasKey(const std::vector<std::string_view>& keys, const std::string&
 static bool isFileKey(const std::string& key) { return hasKey(AssetDependencies::fileKeys(), key); }
 static bool isSequenceKey(const std::string& key) { return hasKey(AssetDependencies::sequenceKeys(), key); }
 static bool isDirectoryKey(const std::string& key) { return hasKey(AssetDependencies::directoryKeys(), key); }
+static YAML::Node findYamlMapValue(const YAML::Node& map, const char* key);
 
 // Walk YAML tree and collect file-referencing values for given keys.
 // out: vector of (yamlNodeRef-like info isn't trackable, so we collect string paths)
 // DataPath はディレクトリ参照（Terrainのチャンク保存先）のため、ファイルパスとは別に dirPaths に集める。
-static void collectPaths(const YAML::Node& node, std::vector<std::string>& paths, std::vector<std::string>& dirPaths) {
+static void collectPaths(const YAML::Node& node, std::vector<std::string>& paths,
+                         std::vector<std::string>& dirPaths,
+                         std::vector<std::string>* processDllPaths = nullptr,
+                         bool processNode = false,
+                         bool* processMissingDll = nullptr) {
     if (node.IsMap()) {
+        const YAML::Node classNode = findYamlMapValue(node, "ClassName");
+        const bool isProcess = processNode || (classNode.IsScalar() &&
+            classNode.as<std::string>("") == "Process");
+        const bool processRequiresDll = isProcess &&
+            (!findYamlMapValue(node, "Enabled") ||
+             findYamlMapValue(node, "Enabled").as<bool>(true));
+        bool sawProcessDllPath = false;
         for (auto it = node.begin(); it != node.end(); ++it) {
             std::string key = it->first.as<std::string>();
             if (isFileKey(key) && it->second.IsScalar()) {
+                if (isProcess && key == "ContentPath") continue;
                 std::string v = it->second.as<std::string>();
-                if (!v.empty()) paths.push_back(v);
+                if (processNode && key == "DllPath") sawProcessDllPath = true;
+                if (processRequiresDll && key == "DllPath" && v.empty()) {
+                    if (processMissingDll) *processMissingDll = true;
+                    continue;
+                }
+                if (!v.empty()) {
+                    paths.push_back(v);
+                    if (isProcess && key == "DllPath" && processDllPaths)
+                        processDllPaths->push_back(v);
+                }
             } else if (isSequenceKey(key) && it->second.IsSequence()) {
                 const YAML::Node skyboxPaths = it->second;
                 for (const auto& elem : skyboxPaths) {
@@ -244,12 +270,19 @@ static void collectPaths(const YAML::Node& node, std::vector<std::string>& paths
                 std::string v = it->second.as<std::string>();
                 if (!v.empty()) dirPaths.push_back(v);
             } else {
-                collectPaths(it->second, paths, dirPaths);
+                const bool isProcessProperties = processRequiresDll && key == "Properties";
+                collectPaths(it->second, paths, dirPaths, processDllPaths,
+                             isProcessProperties, processMissingDll);
             }
+        }
+        if (processNode && processRequiresDll && !sawProcessDllPath &&
+            processMissingDll) {
+            *processMissingDll = true;
         }
     } else if (node.IsSequence()) {
         for (const auto& child : node) {
-            collectPaths(child, paths, dirPaths);
+            collectPaths(child, paths, dirPaths, processDllPaths, false,
+                         processMissingDll);
         }
     }
 }
@@ -840,11 +873,39 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
 
     const std::string rawAppIconPath = findRootAppIconPath(sceneNode);
     const std::string legacyWalkContentPath = findLegacyWalkContentPath(sceneNode);
+    const YAML::Node header = findYamlMapValue(sceneNode, "recubin");
+    const YAML::Node assetRootNode = findYamlMapValue(header, "assetRoot");
+    const bool hasAssetRoot = assetRootNode.IsDefined() && !assetRootNode.IsNull();
+    if (hasAssetRoot && !assetRootNode.IsScalar()) {
+        log("[ERROR] Scene assetRoot must be a scalar path");
+        return false;
+    }
+    const std::string assetRoot = hasAssetRoot ? assetRootNode.as<std::string>() : "";
+    const bool validAssetRoot =
+#if RCBN_STORE_ABSOLUTE_ASSET_PATHS
+        AssetPath::fromStored(assetRoot).is_absolute() ||
+        AssetPath::isPortableRelative(assetRoot);
+#else
+        AssetPath::isPortableRelative(assetRoot);
+#endif
+    if (!assetRoot.empty() && !validAssetRoot) {
+        log("[ERROR] Scene assetRoot must be an absolute or portable path: " + assetRoot);
+        return false;
+    }
+    const fs::path assetBaseDirectory =
+        AssetPath::sceneAssetBaseDirectory(AssetPath::toStored(scenePath), assetRoot);
 
     // Collect all asset paths referenced in the scene
     std::vector<std::string> rawPaths;
     std::vector<std::string> rawDirPaths;
-    collectPaths(sceneNode, rawPaths, rawDirPaths);
+    std::vector<std::string> processDllPaths;
+    bool processMissingDll = false;
+    collectPaths(sceneNode, rawPaths, rawDirPaths, &processDllPaths, false,
+                 &processMissingDll);
+    if (processMissingDll) {
+        log("[ERROR] Enabled Process has an empty DllPath");
+        return false;
+    }
 
     // Deduplicate
     std::sort(rawPaths.begin(), rawPaths.end());
@@ -860,16 +921,22 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
             log("[WARN] Skipping editor autosave reference: " + rawPath);
             continue;
         }
-        fs::path src = AssetPath::fromStored(rawPath);
+        fs::path src = AssetPath::resolveAgainst(rawPath, assetBaseDirectory);
         // Only the retired scene-header reference used scene-relative paths.
         // Animation Instance ContentPath values follow normal project lookup.
-        if (!fs::exists(src) && rawPath == legacyWalkContentPath && src.is_relative()) {
-            const fs::path legacySource = scenePath.parent_path() / src;
+        if (!fs::exists(src) && rawPath == legacyWalkContentPath &&
+            AssetPath::fromStored(rawPath).is_relative()) {
+            const fs::path legacySource = scenePath.parent_path() /
+                                          AssetPath::fromStored(rawPath);
             if (fs::exists(legacySource)) src = legacySource;
         }
         if (!fs::exists(src)) {
-            if (isShader(rawPath)) {
-                log("[ERROR] Shader file not found: " + rawPath);
+            if (isShader(rawPath) ||
+                std::find(processDllPaths.begin(), processDllPaths.end(), rawPath) !=
+                    processDllPaths.end()) {
+                log(isShader(rawPath)
+                    ? "[ERROR] Shader file not found: " + rawPath
+                    : "[ERROR] Process DLL not found: " + rawPath);
                 return false;
             }
             log("[WARN] File not found, skipping: " + rawPath);
@@ -894,14 +961,15 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
             // Determine destination subdir from file extension
             std::string sub = assetSubdir(rawPath);
             // For relative paths, preserve directory structure under the subdir
-            bool isRel = src.is_relative();
+            const fs::path stored = AssetPath::fromStored(rawPath);
+            const bool isRel = stored.is_relative();
             fs::path dst;
             // Animation clips use the normal project-relative lookup rule and
             // are collected into the package's stable assets/anims namespace.
             if (isAnimationClip(rawPath)) {
                 dst = gameDir / "assets/anims" / src.filename();
-            } else if (isRel && isInsideDirectory(gameDir, gameDir / src)) {
-                dst = gameDir / src;
+            } else if (isRel && isInsideDirectory(gameDir, gameDir / stored)) {
+                dst = gameDir / stored;
             } else {
                 if (isRel) {
                     log("[WARN] Asset path escapes the package, relocating: " + rawPath);
@@ -914,8 +982,8 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
                 const std::string storedRel = AssetPath::toStored(rel);
                 pathMap[rawPath] = storedRel;
                 log("[OK] Copied: " + rawPath + " -> " + storedRel);
-            } else if (isShader(rawPath)) {
-                log("[ERROR] Failed to package shader: " + rawPath);
+            } else if (isShader(rawPath) || std::ranges::find(processDllPaths, rawPath) != processDllPaths.end()) {
+                log("[ERROR] Failed to package required asset: " + rawPath);
                 return false;
             }
         }
@@ -929,17 +997,18 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
             log("[WARN] Skipping editor autosave terrain directory: " + rawDir);
             continue;
         }
-        fs::path src = AssetPath::fromStored(rawDir);
+        fs::path src = AssetPath::resolveAgainst(rawDir, assetBaseDirectory);
         if (!fs::exists(src) || !fs::is_directory(src)) {
             log("[WARN] Terrain data dir not found, skipping: " + rawDir);
             continue;
         }
         fs::path dst;
         std::string newRel;
-        if (src.is_relative() && isInsideDirectory(gameDir, gameDir / src)) {
-            dst = gameDir / src;   // 相対はそのままの位置に同梱
+        const fs::path stored = AssetPath::fromStored(rawDir);
+        if (stored.is_relative() && isInsideDirectory(gameDir, gameDir / stored)) {
+            dst = gameDir / stored;
         } else {
-            if (src.is_relative()) {
+            if (stored.is_relative()) {
                 log("[WARN] Terrain data path escapes the package, relocating: " + rawDir);
             }
             dst = gameDir / "terrain" / src.filename();
@@ -958,6 +1027,10 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
 
     // Rewrite paths in YAML and write the scene file
     rewritePaths(sceneNode, pathMap);
+    if (YAML::Node outputHeader = findYamlMapValue(sceneNode, "recubin");
+        outputHeader && outputHeader.IsMap()) {
+        outputHeader.remove("assetRoot");
+    }
     {
         YAML::Emitter emit;
         emit << sceneNode;
@@ -1048,22 +1121,6 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
         log("[OK] Required runtime DLL: " + name);
     }
 
-    // Copy all DLLs from the same directory
-    ec.clear();
-    for (fs::directory_iterator it(exeDir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->path().extension() == ".dll") {
-            if (!copyFile(it->path(), gameDir / it->path().filename(), log)) {
-                log("[ERROR] Failed to package runtime DLL: " + AssetPath::toStored(it->path()));
-                return false;
-            }
-            log("[OK] DLL: " + AssetPath::toStored(it->path().filename()));
-        }
-    }
-    if (ec) {
-        log("[ERROR] Runtime DLL directory enumeration failed: " + AssetPath::toStored(exeDir) +
-            " : " + ec.message());
-        return false;
-    }
 #endif
 
 #ifdef __APPLE__

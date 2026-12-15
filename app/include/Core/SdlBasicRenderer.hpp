@@ -137,6 +137,7 @@ public:
                           std::string& error);
 
     [[nodiscard]] SDL_GPUTexture* colorTarget() const;
+    bool ensureTargets(unsigned width, unsigned height, std::string& error);
 
 private:
     struct Geometry {
@@ -146,7 +147,6 @@ private:
     };
 
     void releaseResources();
-    bool ensureTargets(unsigned width, unsigned height, std::string& error);
     bool ensureShadowTarget(std::string& error);
     bool ensureSelectionTarget(unsigned width, unsigned height, std::string& error);
     SDL_GPUTexture* resolveTexture(std::uint32_t handle, std::string& error) const;

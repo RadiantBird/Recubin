@@ -43,6 +43,31 @@ class Instance : public std::enable_shared_from_this<Instance> {
         void lockRuntimeName() { m_runtimeNameLocked = true; }
         bool isRuntimeNameLocked() const { return m_runtimeNameLocked; }
         bool renameToAuthoritative(const std::string& newName);
+        void setAssetRepairRequired(bool required) { m_assetRepairRequired = required; }
+        bool isAssetRepairRequired() const {
+            return m_assetRepairRequired || !m_assetRepairWarnings.empty();
+        }
+        void setAssetRepairWarnings(const std::vector<std::string>& warnings);
+        void addAssetRepairWarning(const std::string& warning);
+        void clearAssetRepairWarnings() {
+            m_assetRepairRequired = false;
+            m_assetRepairWarnings.clear();
+        }
+        const std::vector<std::string>& assetRepairWarnings() const {
+            return m_assetRepairWarnings;
+        }
+        void setHasMissingAssetReference(bool missing) { m_hasMissingAssetReference = missing; }
+        bool hasMissingAssetReference() const {
+            return m_hasMissingAssetReference || !m_missingAssetReferences.empty();
+        }
+        void setMissingAssetReferences(const std::vector<std::string>& references);
+        void addMissingAssetReference(const std::string& reference);
+        const std::vector<std::string>& missingAssetReferences() const {
+            return m_missingAssetReferences;
+        }
+        bool needsAssetRepair() const {
+            return isAssetRepairRequired() || hasMissingAssetReference();
+        }
 
         Instance* findFirstAncestorWorkspace();
         Instance* findFirstAncestorSystem();
@@ -55,7 +80,12 @@ class Instance : public std::enable_shared_from_this<Instance> {
         Instance(string name);
 
         // Poolから再貸出しする前に、派生クラスが実行時状態を初期化する。
-        virtual void init() {}
+        virtual void init() {
+            m_assetRepairRequired = false;
+            m_hasMissingAssetReference = false;
+            m_assetRepairWarnings.clear();
+            m_missingAssetReferences.clear();
+        }
 
         virtual string getClassName();
         virtual bool IsA(std::string className);
@@ -105,5 +135,9 @@ class Instance : public std::enable_shared_from_this<Instance> {
         static std::string uniqueChildName(const Instance& parent, const std::string& base);
         mutable std::unordered_map<std::string, int> m_nameSuffixHints;
         bool m_runtimeNameLocked = false;
+        bool m_assetRepairRequired = false;
+        bool m_hasMissingAssetReference = false;
+        std::vector<std::string> m_assetRepairWarnings;
+        std::vector<std::string> m_missingAssetReferences;
         std::uint64_t m_childrenRevision = 0;
 };

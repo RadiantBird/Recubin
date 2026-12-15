@@ -145,6 +145,21 @@ RuntimeFileSystem overlay を保存し、通常の Ctrl+S は従来どおり Sce
 - Fileメニューの`Restore Default Animations`をユーザーが明示実行した場合だけ標準Walk参照を再設定する。
 - `migrateCharacterAnimationBindings`はGUIを構築しないTree＋metadataの静的処理で、Editor表示側も同じ結果を利用する。
 
+## Asset基準とSave As
+
+相対パス形式ではFileメニューの`Set Asset Directory...`から現在Sceneの基準フォルダを指定し、
+`Repair Asset Paths...`から旧基準の参照を修復する。`RCBN_STORE_ABSOLUTE_ASSET_PATHS`が有効な間は
+この2項目を一時的にFileメニューへ表示しない。修復時はプロジェクトルートまたは`assets`ルートを選べる。
+`assets/`付き・なし両方の参照形式を解決し、解決できた参照だけを書き換える。未解決参照は保持して一覧表示する。
+旧Sceneの基準を自動探索しない。
+
+`Save Scene As...`では、依存アセットを新しい基準へコピーするか、元の基準を参照し続けるか、
+キャンセルするかを確認する。コピー時は`SceneAssetCopy`が依存を列挙し、欠落依存を報告して中止する。
+同名ファイルはバイト一致時だけ再利用し、異なる内容は上書きせず衝突として扱う。基準外依存は
+`external/`へ退避する。コピー後またはScene書込み後に失敗した場合は、作成したファイルと参照、
+metadata、Scene pathを元へ戻す。コピーを拒否した場合は旧基準を保持する。相対形式では
+相対`assetRoot`、`RCBN_STORE_ABSOLUTE_ASSET_PATHS`有効時はScene保存時に絶対`assetRoot`を記録する。
+
 ## Scene Autosave / Crash Recovery
 
 EditorManagerはコンストラクタで明示的なAutosave保存rootを受け取り、AutosaveManagerへ渡す。
@@ -155,7 +170,8 @@ Edit中の変更は1秒debounceの`recovery.rcbn`と5分周期の世代snapshot�
 正常なScene切替・終了時はlockとrecoveryだけを削除する。起動時に有効な残存lockを検出した場合は
 Welcomeより先にRecoveryモーダルを表示し、Recover、Autosaveフォルダー表示、Discardを提供する。
 Recoverはrecoveryをsource、lock記録のScenePathをlogical pathとしてtransactional loadし、
-正式Sceneファイルを上書きしない。
+正式Sceneファイルを上書きしない。復元の読込成功時はWelcomeを閉じる。Discardはrecoveryだけを破棄し、
+元の正式Scene（無題Recoveryなら空の新規Scene）を開いてWelcomeを表示したままにする。
 設定ファイルとAutosaveの実I/O失敗は日英のOS標準ダイアログへoperation、絶対path、OS理由を表示する。
 SettingsメニューのVSync診断トグルは既定で有効とし、変更時にメインOpenGL contextへ即時適用する。
 値は`editor_settings.yaml`の`Preferences.VSync`として保存・復元する。

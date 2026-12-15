@@ -102,7 +102,8 @@ ImTextureRef SdlGameGuiResources::resolveImage(ScreenGuiObject* object) {
     if (!object) return ImTextureRef{};
     const auto* content = object->imageContent();
     if (!content || content->path.empty()) return ImTextureRef{};
-    const std::string key = AssetPath::normalize(content->path);
+    const std::string key = AssetPath::toStored(AssetPath::resolveAgainst(
+        content->path, AssetPath::sceneAssetBaseDirectory()).lexically_normal());
     auto it = m_textures.find(key);
     if (it == m_textures.end()) {
         if (!AssetGuard::allow(key)) return ImTextureRef{};
