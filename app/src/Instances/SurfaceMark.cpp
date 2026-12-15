@@ -1,6 +1,5 @@
 #include <include/Instances/SurfaceMark.hpp>
 #include <include/Core/PropertyRegistry.hpp>
-#include <include/Core/Renderer.hpp>
 #include <include/Instances/BaseCube.hpp>
 
 #include <cmath>
@@ -44,8 +43,6 @@ bool SurfaceMark::IsA(std::string className) {
 void SurfaceMark::setTexturePath(const std::string& path) {
     texturePath = path;
     TextureID = TextureHandle{};
-    if (Renderer::instance && !texturePath.empty())
-        TextureID = Renderer::instance->loadTexture(texturePath.c_str());
 }
 
 void SurfaceMark::setProperty(const std::string& name, const YAML::Node& value) {

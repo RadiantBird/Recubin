@@ -6,10 +6,10 @@
 #include <Math/Vector2.hpp>
 #include <Math/Vector3.hpp>
 #include <vector>
-#include <include/Core/GfxTexture.hpp>
+#include <cstdint>
 
 // Cubeの面に貼る、ドット単位でペイントできる動的テクスチャ。
-// CPU側RGBA8ピクセルバッファを保持し、変更時のみglTexSubImage2DでGLテクスチャへアップロードする。
+// CPU側RGBA8ピクセルバッファを保持し、SDL GPU側がrevision変更時にテクスチャへアップロードする。
 // SurfaceGuiと同じ isSurfaceGui=1 ブレンド経路（mix(ourColor, texColor, texColor.a)）で面に合成される。
 // ピクセルデータはYAML保存しない。
 class Canvas : public Named<Canvas, Instance> {
@@ -24,9 +24,8 @@ public:
     // GPU/CPUリソース（非プロパティ）
     // m_pixels はRGBA8、行0=面の下端（GLテクスチャ規約）
     std::vector<unsigned char> m_pixels;
-    TextureHandle m_texID;
-    int  m_texW = 0, m_texH = 0;  // 確保済みGLテクスチャの実サイズ
     bool m_dirty = false;
+    std::uint64_t m_pixelRevision = 0;
     // バッファを塗った時点の背景色(RGBA8)。BackgroundColor変更の検知に使う
     unsigned char m_bufferBg[4] = {0, 0, 0, 0};
 
@@ -40,6 +39,7 @@ public:
     void ensureBuffer();
     // 描画パスから毎フレーム呼ばれる同期点（ensureBuffer + GLテクスチャ確保/アップロード）
     void ensureGPU();
+    std::uint64_t pixelRevision() const { return m_pixelRevision; }
 
     // 左上原点。範囲外はfalse
     bool setPixel(int x, int y, const Color4& c);

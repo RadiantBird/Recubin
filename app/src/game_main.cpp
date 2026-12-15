@@ -25,7 +25,7 @@
 #include <Core/LuauEngine.hpp>
 #include <Core/SceneLoader.hpp>
 #include <Core/SceneRuntime.hpp>
-#ifdef RECUBIN_SDL_GPU_PREVIEW
+#ifdef RECUBIN_SDL_GPU
 #include <Core/SdlScenePreview.hpp>
 #include <Core/SdlInputBackend.hpp>
 #include <Core/SdlImGuiBackend.hpp>
@@ -262,7 +262,7 @@ static bool parseServerAddress(const std::string& value,
     return true;
 }
 
-#ifdef RECUBIN_SDL_GPU_PREVIEW
+#ifdef RECUBIN_SDL_GPU
 static bool clearSdlSwapchain(SDL_GPUCommandBuffer& command,
                               SDL_GPUTexture& swapchain,
                               std::string& error) {
@@ -435,6 +435,12 @@ int main(int argc, char* argv[]) {
         RCBN_ERROR("Invalid runtime arguments: " << runtimeArgs.error);
         return -1;
     }
+#ifndef RECUBIN_SDL_GPU
+    if (runtimeArgs.gpuDriver) {
+        RCBN_ERROR("--gpu-driver requires a Windows SDL GPU Engine build");
+        return -1;
+    }
+#endif
 
     if (!runtimeArgs.scenePath.has_value()) {
 #ifdef _WIN32
@@ -465,30 +471,15 @@ int main(int argc, char* argv[]) {
         return -1;
     }
     const bool networkRequested = networkModeCount == 1;
-    const bool sdlRuntime = runtimeArgs.gpuDriver && !runtimeArgs.gpuPreview;
+#ifdef RECUBIN_SDL_GPU
+    const bool sdlRuntime = true;
+    const SdlGpuDriver sdlDriver = runtimeArgs.gpuDriver.value_or(SdlGpuDriver::Auto);
+#else
+    const bool sdlRuntime = false;
+#endif
     if (sdlRuntime && (runtimeArgs.uiAutomationScene || runtimeArgs.uiAutomationSettings)) {
         RCBN_ERROR("--gpu-driver does not support runtime UI automation");
         return -1;
-    }
-#ifndef RECUBIN_SDL_GPU_PREVIEW
-    if (sdlRuntime) {
-        RCBN_ERROR("--gpu-driver requires an xmake build with --sdl-gpu-preview=y");
-        return -1;
-    }
-#endif
-    if (runtimeArgs.gpuPreview) {
-        if (networkRequested || runtimeArgs.editorTest || runtimeArgs.uiAutomationScene ||
-            runtimeArgs.uiAutomationSettings) {
-            RCBN_ERROR("--gpu-preview is a scene preview and requires a standalone launch");
-            return -1;
-        }
-#ifdef RECUBIN_SDL_GPU_PREVIEW
-        return runSdlScenePreview(cfg.startScene, cfg.gameName,
-                                  runtimeArgs.gpuDriver.value_or(SdlGpuDriver::Auto), runtimeArgs.selfCheckDir);
-#else
-        RCBN_ERROR("--gpu-preview requires an xmake build with --sdl-gpu-preview=y");
-        return -1;
-#endif
     }
     if (runtimeArgs.editorTest &&
         (!runtimeArgs.scenePath.has_value() || !runtimeArgs.windowTitle.has_value() ||
@@ -530,7 +521,7 @@ int main(int argc, char* argv[]) {
     const bool selfCheck = runtimeArgs.selfCheckDir.has_value();
     GLFWwindow* window = nullptr;
     std::unique_ptr<IInputBackend> input;
-#ifdef RECUBIN_SDL_GPU_PREVIEW
+#ifdef RECUBIN_SDL_GPU
     std::unique_ptr<SdlGpuWindow> sdlWindow;
     std::unique_ptr<SdlLiveScene> sdlScene;
     std::unique_ptr<ImGuiContext, void(*)(ImGuiContext*)> sdlImGuiContext(nullptr, ImGui::DestroyContext);
@@ -546,7 +537,7 @@ int main(int argc, char* argv[]) {
         config.visible = !selfCheck;
         config.present = !selfCheck;
         config.createWindowOffscreen = selfCheck;
-        config.driver = *runtimeArgs.gpuDriver;
+        config.driver = sdlDriver;
         config.shaderFormats = SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL |
                                SDL_GPU_SHADERFORMAT_MSL;
         std::string error;
@@ -631,6 +622,9 @@ int main(int argc, char* argv[]) {
     }
     auto workspaces = bound.workspaces;
     auto workspace  = bound.workspace;
+#ifdef RECUBIN_SDL_GPU
+    if (sdlWindow) SceneRuntime::applyAppIcon(sdlWindow->window(), system.get());
+#endif
     // ロード直後（スクリプト実行・物理更新の前）のツリーを書き出す
     if (selfCheck && !writeSelfCheckTree(*runtimeArgs.selfCheckDir, *system)) return -1;
 
@@ -662,7 +656,7 @@ int main(int argc, char* argv[]) {
             }
             bool continueRuntime = false;
             bool quitRuntime = false;
-#ifdef RECUBIN_SDL_GPU_PREVIEW
+#ifdef RECUBIN_SDL_GPU
             if (sdlWindow) {
                 std::string message = "This game requests the following system extensions:";
                 if (permissions.io) message += "\nI/O API: read and write game data files.";
@@ -770,7 +764,7 @@ int main(int argc, char* argv[]) {
             const float delta = std::chrono::duration<float>(now - lastTick).count();
             NetworkManager::get().update(delta);
             lastTick = now;
-#ifdef RECUBIN_SDL_GPU_PREVIEW
+#ifdef RECUBIN_SDL_GPU
             if (sdlWindow) {
                 SDL_Event event;
                 while (SDL_PollEvent(&event)) {
@@ -959,7 +953,7 @@ int main(int argc, char* argv[]) {
         SystemState::get().deltaTime = deltaTime;
         bool focused = true;
         bool hovered = true;
-#ifdef RECUBIN_SDL_GPU_PREVIEW
+#ifdef RECUBIN_SDL_GPU
         if (sdlWindow) {
             SDL_Window* nativeWindow = sdlWindow->window();
             const auto windowId = SDL_GetWindowID(nativeWindow);
@@ -1084,7 +1078,7 @@ int main(int argc, char* argv[]) {
                                              workspace->getPhysicsEngine(), sdlRuntime);
 
         if (selfCheck) user->setCameraCFrame(selfCheckCamera());
-#ifdef RECUBIN_SDL_GPU_PREVIEW
+#ifdef RECUBIN_SDL_GPU
         if (sdlWindow) {
             std::string error;
             if (selfCheck && selfCheckFrame + 1 >= SELF_CHECK_FRAMES) {

@@ -3,8 +3,6 @@
 #include <functional>
 #include <string>
 #include <include/imgui/imgui.h>
-#include <GL/glew.h>
-#include <include/Core/GfxTexture.hpp>
 
 // ===================================================
 //  WelcomePanel  — 起動時に表示する「ようこそ」タブ
@@ -24,8 +22,6 @@ public:
     void setLogoImage(ImTextureRef image, int width, int height);
 
 private:
-    void loadLogo();
-    TextureHandle m_logoTexture;
     ImTextureRef m_logoImage;
     int m_logoWidth = 0;
     int m_logoHeight = 0;

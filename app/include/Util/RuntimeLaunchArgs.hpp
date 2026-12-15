@@ -15,7 +15,6 @@ struct RuntimeLaunchArgs {
     // 非表示ウィンドウで固定フレーム描画し、画面とインスタンスツリーをこのフォルダへ書き出して終了する
     std::optional<std::string> selfCheckDir;
     std::optional<SdlGpuDriver> gpuDriver;
-    bool gpuPreview = false;
     bool editorTest = false;
     bool valid = true;
     std::string error;

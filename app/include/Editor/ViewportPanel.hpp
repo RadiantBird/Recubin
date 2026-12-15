@@ -21,14 +21,11 @@ struct GuiEditState {
     bool active = false;  // true: 画面GUIだけを編集する（3Dのクリック操作を止める）。false: GUIはクリックを素通りする
     bool snap   = true;   // ドラッグ時の吸着（Alt押下中は一時的に無効）
 };
-#include <include/GL/glew.h>
-#include <include/GLFW/glfw3.h>
 #include <include/imgui/imgui.h>
 #include <include/imgui/ImGuizmo.h>
 #include <Instances/Instance.hpp>
 #include <Instances/Workspace.hpp>
 #include <Math/Matrix4.hpp>
-#include <Core/GfxTexture.hpp>
 #include <Math/Quaternion.hpp>
 #include <Core/User.hpp>
 #include <Core/Terrain.hpp>
@@ -44,13 +41,6 @@ struct GuiEditState {
 class ViewportPanel : public EditorPanel {
 public:
     enum class MultiResizeMode { Individual, GroupScale };
-    GLuint framebuffer       = 0;
-    TextureHandle colorTexture;
-    TextureHandle depthTexture;
-
-    int fbWidth  = 1280;
-    int fbHeight = 720;
-
     // ギズモ操作モード
     ImGuizmo::OPERATION gizmoOp = ImGuizmo::TRANSLATE;
     ImGuizmo::MODE gizmoMode = ImGuizmo::WORLD;  // Ctrl+L でワールド/ローカルをトグル
@@ -187,15 +177,6 @@ public:
     void setSceneRenderer(ViewportSceneRenderer* renderer) { m_sceneRenderer = renderer; }
     ViewportSceneRenderer* sceneRenderer() const { return m_sceneRenderer; }
     void* platformHandle() const { return m_platformHandle; }
-
-    void initFBO(int w, int h);
-    void resizeFBO(int w, int h);
-    void destroyFBO();
-
-    // FBO にバインドして 3D シーンを描画できる状態にする
-    void beginRender();
-    // FBO のバインドを解除してパネルに Image() 表示する
-    void endRenderAndDisplay();
 
     void onRender() override;
 

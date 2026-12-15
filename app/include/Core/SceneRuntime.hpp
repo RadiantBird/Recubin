@@ -12,6 +12,7 @@ class LuauEngine;
 class Terrain;
 struct Vector3;
 struct GLFWwindow;
+struct SDL_Window;
 
 namespace SceneRuntime {
 
@@ -73,6 +74,7 @@ namespace SceneRuntime {
     void releaseTerrainStreamers(const std::vector<std::shared_ptr<Workspace>>& workspaces);
 
     void applyAppIcon(GLFWwindow* window, Instance* root);
+    void applyAppIcon(SDL_Window* window, Instance* root);
 
     // workspace->Name / "workspace" / "System" / "system" / "User" を一括登録
     void bindStandardGlobals(LuauEngine& engine,

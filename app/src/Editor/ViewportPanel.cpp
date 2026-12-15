@@ -16,7 +16,6 @@
 #include <Instances/Decal.hpp>
 #include <Instances/Weld.hpp>
 #include <Core/SystemState.hpp>
-#include <Core/Renderer.hpp>
 #include <Core/GameGuiDrawing.hpp>
 #include <Core/Physics.hpp>
 #include <Core/Terrain.hpp>
@@ -44,27 +43,7 @@ ViewportPanel::~ViewportPanel() {
     destroyFBO();
 }
 
-void ViewportPanel::initFBO(int w, int h) {
-    fbWidth  = w;
-    fbHeight = h;
 
-    glGenFramebuffers(1, &framebuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-
-    // カラーテクスチャ
-    colorTexture = GfxTextures::createColorTarget(w, h, "viewport panel color");
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                           GL_TEXTURE_2D, colorTexture.glName(), 0);
-
-    // 深度・ステンシル（選択マスク・空の遮蔽へブリットするので、シーンの深度と同じ形式）
-    depthTexture = GfxTextures::createSceneDepthTarget(w, h, "viewport panel depth");
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
-                           GL_TEXTURE_2D, depthTexture.glName(), 0);
-
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    // printf("\033[36m[FBO CHECK] fb=%u, tex=%u, status=0x%X (Complete=0x8CD5)\033[0m\n", framebuffer, colorTexture, status);
-}
 
 // 独立カメラ: yaw/pitchから回転を合成（yaw→pitch、-Z前方）
 Quaternion ViewportPanel::ownCamRot() const {
@@ -87,29 +66,13 @@ void ViewportPanel::initOwnCameraFrom(const User& u) {
     m_camYaw   = std::atan2(-f.x, -f.z) * 180.0f / 3.14159265f;
 }
 
-void ViewportPanel::resizeFBO(int w, int h) {
-    if (framebuffer && w == fbWidth && h == fbHeight) return;
-    destroyFBO();
-    initFBO(w, h);
-}
 
-void ViewportPanel::destroyFBO() {
-    GfxTextures::destroy(colorTexture);
-    GfxTextures::destroy(depthTexture);
-    if (framebuffer)       { glDeleteFramebuffers(1, &framebuffer);        framebuffer = 0; }
-}
 
-void ViewportPanel::beginRender() {
-    if (m_sceneRenderer) return;
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glViewport(0, 0, fbWidth, fbHeight);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-}
 
-void ViewportPanel::endRenderAndDisplay() {
-    if (m_sceneRenderer) return;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-}
+
+
+
+
 
 void ViewportPanel::onRender() {
     // パディングを削除してゲームビューをパネルに密着させる
@@ -244,7 +207,7 @@ ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
     }
 
     // ゲーム内 GUI をビューポート上に重ねて描画
-    if (workspace && (m_sceneRenderer || Renderer::instance)) {
+    if (workspace && m_sceneRenderer) {
         GameGuiRenderContext guiContext = GameGuiDrawing::makeContext(
             contentOrigin.x, contentOrigin.y, static_cast<float>(w), static_cast<float>(h),
             camPos(), camForward(), camRight(), camUp(),
@@ -252,17 +215,13 @@ ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
             /*recordUserViewport=*/!m_useOwnCamera);
         // 黒帯なしでは縦横比がBaseResolutionと違うため、Pixel単位のGUIを縦横同率で拡大して歪ませない
         guiContext.uniformPixelScale = !useFixedResolution;
-        if (m_sceneRenderer) {
-            const bool focusClick = ImGui::IsWindowHovered() && ImGui::IsMouseClicked(0);
-            const bool inputEnabled = SystemState::get().isPlaying && !m_useOwnCamera &&
-                                      (ImGui::IsWindowFocused() || focusClick);
-            const ImVec2 contentEnd(contentOrigin.x + w, contentOrigin.y + h);
-            ImGui::PushClipRect(contentOrigin, contentEnd, true);
-            m_sceneRenderer->renderGameGui(*workspace, user, guiContext, inputEnabled);
-            ImGui::PopClipRect();
-        } else {
-            Renderer::instance->renderGameGui(*workspace, user, guiContext);
-        }
+        const bool focusClick = ImGui::IsWindowHovered() && ImGui::IsMouseClicked(0);
+        const bool inputEnabled = SystemState::get().isPlaying && !m_useOwnCamera &&
+                                  (ImGui::IsWindowFocused() || focusClick);
+        const ImVec2 contentEnd(contentOrigin.x + w, contentOrigin.y + h);
+        ImGui::PushClipRect(contentOrigin, contentEnd, true);
+        m_sceneRenderer->renderGameGui(*workspace, user, guiContext, inputEnabled);
+        ImGui::PopClipRect();
     }
 
     // レターボックス外側の黒帯を最前面に重ね描きする（BillboardGui等の3D投影GUIは
@@ -297,21 +256,7 @@ ViewportPanel::ViewportImage ViewportPanel::renderScene(const ViewportRenderDesc
         return image;
     }
 
-    resizeFBO(request.width, request.height);
-
-    if (request.workspace && user && Renderer::instance) {
-        ViewportRenderDesc desc = request;
-        desc.fbo = framebuffer;
-
-        FrameProfiler::Scope viewportScene("ui.viewportScene");
-        Renderer::instance->renderViewport(desc);
-    }
-
-    ViewportImage image;
-    image.texture = ImTextureRef((ImTextureID)(uintptr_t)colorTexture.glName());
-    image.uv0 = ImVec2(0.0f, 1.0f);
-    image.uv1 = ImVec2(1.0f, 0.0f);
-    return image;
+    return {};
 }
 
 void ViewportPanel::updateViewportFocus() {
@@ -455,18 +400,6 @@ bool ViewportPanel::updateTerrainBrush(const ViewportLayout& layout) {
                 if (m_sceneRenderer) {
                     m_sceneRenderer->renderTerrainGuide(
                         *this, hitPos, brushNormal, m_terrainBrush->radius);
-                } else if (Renderer::instance && framebuffer) {
-                    float   aspect = (h > 0) ? (float)w / (float)h : 1.0f;
-                    Matrix4 proj   = Matrix4::Perspective(45.0f, aspect, 0.1f, 10000.0f);
-                    Matrix4 view   = Matrix4::LookAt(camPos(), camPos() + camForward(), camUp());
-                    GLint prevFBO = 0; GLint prevVp[4] = {};
-                    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFBO);
-                    glGetIntegerv(GL_VIEWPORT, prevVp);
-                    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-                    glViewport(0, 0, fbWidth, fbHeight);
-                    Renderer::instance->renderBrushMarker(view, proj, hitPos, m_terrainBrush->radius, camPos(), brushNormal);
-                    glBindFramebuffer(GL_FRAMEBUFFER, prevFBO);
-                    glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
                 }
                 // 左ボタン押下中のみ実際に編集する（適用間隔で間引く）
                 if (ImGui::IsMouseDown(0) &&
@@ -516,15 +449,7 @@ bool ViewportPanel::updateWeldMode(const ViewportLayout& layout) {
         if (hoveredCube && m_sceneRenderer) {
             m_sceneRenderer->renderOutline(*this, {&hoveredCube, 1},
                                            Color4(0.15f, 1.0f, 0.25f, 1.0f), 3.0f);
-        } else if (hoveredCube && Renderer::instance && framebuffer) {
-            const float aspect = h > 0 ? static_cast<float>(w) / static_cast<float>(h) : 1.0f;
-            const Matrix4 projection = Matrix4::Perspective(45.0f, aspect, 0.1f, 10000.0f);
-            const Matrix4 view = Matrix4::LookAt(camPos(), camPos() + camForward(), camUp());
-            const std::vector<BaseCube*> weldTargets{hoveredCube};
-            Renderer::instance->renderSelectionOutline(
-                weldTargets, framebuffer, w, h, view, projection,
-                Color4(0.15f, 1.0f, 0.25f, 1.0f), 3.0f);
-        }
+
 
         if (hoveredCube && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsUsing()) {
             auto cube = std::static_pointer_cast<BaseCube>(hoveredCube->shared_from_this());
@@ -1198,7 +1123,7 @@ void ViewportPanel::drawHoverHighlight(const ViewportLayout& layout) {
     const int h = layout.height;
     if ((!isSelectMode() && !isGizmoMode()) || !isHoveringViewport || ImGuizmo::IsUsing()
             || (isGizmoMode() && ImGuizmo::IsOver(gizmoOp)) || !user || !workspace
-            || (!m_sceneRenderer && (!Renderer::instance || !framebuffer))
+            || !m_sceneRenderer
             || (m_weldMode && m_weldMode->active)
             || (m_terrainBrush && m_terrainBrush->active)
             || (m_picker && m_picker->active)
@@ -1240,17 +1165,8 @@ void ViewportPanel::drawHoverHighlight(const ViewportLayout& layout) {
     const std::vector<BaseCube*> hoverTargets =
         ViewportSceneQueries::collectHighlightBaseCubes(*hoverTarget);
     FrameProfiler::Scope hoverOutline("ui.viewportHoverOutline");
-    if (m_sceneRenderer) {
-        m_sceneRenderer->renderOutline(*this, hoverTargets,
-                                       Color4(1.0f, 1.0f, 1.0f, 0.45f), 1.5f);
-        return;
-    }
-    const float aspect = h > 0 ? static_cast<float>(w) / static_cast<float>(h) : 1.0f;
-    const Matrix4 projection = Matrix4::Perspective(45.0f, aspect, 0.1f, 10000.0f);
-    const Matrix4 view = Matrix4::LookAt(camPos(), camPos() + camForward(), camUp());
-    Renderer::instance->renderSelectionOutline(
-        hoverTargets, framebuffer, w, h, view, projection,
-        Color4(1.0f, 1.0f, 1.0f, 0.45f), 1.5f);
+    m_sceneRenderer->renderOutline(*this, hoverTargets,
+                                   Color4(1.0f, 1.0f, 1.0f, 0.45f), 1.5f);
 }
 
 void ViewportPanel::updateFreeDrag(const ViewportLayout& layout) {

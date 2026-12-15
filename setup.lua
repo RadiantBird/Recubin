@@ -174,11 +174,6 @@ local recipes = {
             "-DBOX3D_BENCHMARKS=OFF", "-DBOX3D_PROFILE=OFF", "-DBOX3D_SANITIZE=OFF", "-DBOX3D_VALIDATE=OFF"}},
     {name = "recastnavigation", targets = {"Recast", "Detour"}, outputs = {"Recast.lib", "Detour.lib"},
         options = {"-DRECASTNAVIGATION_DEMO=OFF", "-DRECASTNAVIGATION_TESTS=OFF", "-DRECASTNAVIGATION_EXAMPLES=OFF"}},
-    {name = "glfw", targets = {"glfw"}, outputs = {"glfw3.lib"},
-        options = {"-DGLFW_BUILD_EXAMPLES=OFF", "-DGLFW_BUILD_TESTS=OFF", "-DGLFW_BUILD_DOCS=OFF", "-DUSE_MSVC_RUNTIME_LIBRARY_DLL=ON"}},
-    {name = "glew-cmake", targets = {"libglew_static"}, outputs = {"glew32s.lib"},
-        built_names = {Release = "glew.lib", Debug = "glewd.lib"},
-        options = {"-Dglew-cmake_BUILD_SHARED=OFF", "-Dglew-cmake_BUILD_STATIC=ON", "-DONLY_LIBS=ON"}},
     {name = "luau", targets = {"Luau.Compiler", "Luau.VM"},
         patch = path.join(external, "modded", "Luau", "table-deepcopy.patch"),
         outputs = {"Luau.Ast.lib", "Luau.Bytecode.lib", "Luau.Compiler.lib", "Luau.VM.lib", "Luau.Common.lib"},
@@ -254,15 +249,6 @@ function main(configuration)
             build_luar(luar_revision, patch, output, build)
         end)
     publish(luar, luar_outputs)
-
-    local shader_script = path.join(root, "tools", "setup-shdc.lua")
-    local shader_outputs = {"sokol-shdc.exe"}
-    local shader = cached_build(cache_root, "sokol-shdc",
-        {assert(revisions["sokol-tools"]), assert(revisions.sokol), compiler.key, hash.sha256(shader_script)},
-        shader_outputs, function(output)
-            run("xmake", {"lua", shader_script, path.join(output, "sokol-shdc.exe")})
-        end)
-    publish(shader, shader_outputs)
 
     local summary = {"recubin-setup-v4", "ready=true", "configuration=" .. configuration,
         "compiler_sha256=" .. hash.sha256(compiler.compiler), "setup_sha256=" .. script_key}

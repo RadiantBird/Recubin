@@ -1,7 +1,6 @@
 #include <Instances/Canvas.hpp>
 #include <Instances/BaseCube.hpp>
 #include <include/Core/PropertyRegistry.hpp>
-#include <GL/glew.h>
 #include <algorithm>
 #include <cmath>
 
@@ -20,9 +19,7 @@ static const bool s_canvasRegistered = []{
 
 Canvas::Canvas() : Named<Canvas, Instance>("Canvas") {}
 
-Canvas::~Canvas() {
-    GfxTextures::destroy(m_texID);
-}
+Canvas::~Canvas() = default;
 
 bool Canvas::IsA(std::string name) {
     if (name == "Canvas") return true;
@@ -41,6 +38,7 @@ std::shared_ptr<Instance> Canvas::clone() const {
     copy->m_pixels = m_pixels;
     copy->m_bufferBg[0] = m_bufferBg[0]; copy->m_bufferBg[1] = m_bufferBg[1];
     copy->m_bufferBg[2] = m_bufferBg[2]; copy->m_bufferBg[3] = m_bufferBg[3];
+    copy->m_pixelRevision = m_pixelRevision;
     copy->m_dirty = true;
     for (auto const& [n, child] : children)
         copy->addChild(child->clone());
@@ -74,6 +72,7 @@ void Canvas::ensureBuffer() {
         m_bufferBg[0] = bg[0]; m_bufferBg[1] = bg[1];
         m_bufferBg[2] = bg[2]; m_bufferBg[3] = bg[3];
         m_dirty = true;
+        ++m_pixelRevision;
     } else if (bg[0] != m_bufferBg[0] || bg[1] != m_bufferBg[1]
             || bg[2] != m_bufferBg[2] || bg[3] != m_bufferBg[3]) {
         // BackgroundColorが変更された: 旧背景色のままのピクセルだけ塗り替える
@@ -90,29 +89,14 @@ void Canvas::ensureBuffer() {
         m_bufferBg[0] = bg[0]; m_bufferBg[1] = bg[1];
         m_bufferBg[2] = bg[2]; m_bufferBg[3] = bg[3];
         m_dirty = true;
+        ++m_pixelRevision;
     }
 }
 
 void Canvas::ensureGPU() {
     ensureBuffer();
-
-    if (!m_texID || m_texW != Width || m_texH != Height) m_dirty = true;
-
-    // sokol の画像は部分更新できないので、内容が変わったら画素ごと作り直す。
-    if (m_dirty) {
-        GfxTextures::destroy(m_texID);
-        GfxTextures::Desc desc;
-        desc.width = Width;
-        desc.height = Height;
-        desc.pixels = m_pixels.data();
-        desc.filter = GfxTextures::Filter::Nearest;
-        desc.wrap = GfxTextures::Wrap::ClampToEdge;
-        desc.label = "Canvas";
-        m_texID = GfxTextures::create(desc);
-        m_texW = Width;
-        m_texH = Height;
-        m_dirty = false;
-    }
+    // Legacy call site retained; SDL GPU owns the texture upload and cache.
+    m_dirty = false;
 }
 
 bool Canvas::setPixel(int x, int y, const Color4& c) {
@@ -125,6 +109,7 @@ bool Canvas::setPixel(int x, int y, const Color4& c) {
     m_pixels[idx + 2] = colorChannelToByte(c.b);
     m_pixels[idx + 3] = colorChannelToByte(c.a);
     m_dirty = true;
+    ++m_pixelRevision;
     return true;
 }
 
@@ -153,6 +138,7 @@ void Canvas::clear(const Color4& c) {
         m_pixels[i + 3] = ba;
     }
     m_dirty = true;
+    ++m_pixelRevision;
 }
 
 bool Canvas::worldToUV(const Vector3& worldPos, Vector2& out) const {

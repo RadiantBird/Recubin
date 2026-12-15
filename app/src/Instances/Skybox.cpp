@@ -1,6 +1,5 @@
 #include <include/Instances/Skybox.hpp>
 #include <include/Instances/Decal.hpp>
-#include <include/Core/Renderer.hpp>
 #include <include/Core/PropertyRegistry.hpp>
 
 static const bool s_skyboxRegistered = [] {
@@ -49,12 +48,7 @@ void Skybox::setSkyboxPath(int faceIndex, const std::string& path) {
         if (child->IsA("Decal")) {
             Decal* decal = static_cast<Decal*>(child.get());
             if (decal->face == targetFace) {
-                decal->texturePath = path;
-                if (!path.empty() && Renderer::instance) {
-                    decal->TextureID = Renderer::instance->loadTexture(path.c_str());
-                } else {
-                    decal->TextureID = TextureHandle{};
-                }
+                decal->setTexturePath(path);
                 break;
             }
         }

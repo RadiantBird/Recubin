@@ -1106,3 +1106,14 @@
 - Windows xmake Release の Recubin、RecubinEngine、RecubinTest、RecubinRuntime が成功。asset-path、runtime-launch-args、package-integrity の各回帰が成功。両 GPU で Studio 画像プレビューの差し替え／削除をアプリ内 capture で確認。クリーンな Studio 配布物を PATH 制限下で両 GPU 起動し capture。配布ゲームの GLSL 編集、構文エラー時の成功版維持、初回エラー時の素通しを両 GPU で確認。直接接続ホストと EditorTest クライアントも両 GPU で成功。
 - 検証生成物は build/sdl-gpu-validation に保存。実際の Studio LocalServer 操作、異なる DPI、IME、相対マウス、ゲーム GUI と ProximityPrompt の実入力は未検証。単一モニターのため DPI 跨ぎは実機確認待ち。Skybox GPU allocation failure も未検証。
 - 次: Studio／Engine の入力と表示範囲を確認し、残る SDL 経路の依存を整理する。SDL GPU の既定化、プレビュー引数・ビルドフラグ廃止、旧描画の撤去は未完。SDK は対象外、Metal 実機は macOS 後続工程。
+
+## 2026-12-15 SDL GPU 既定化・旧描画撤去の中断点
+
+- 作業ブランチは `codex/sdl-gpu`、worktree は `build/sdl-gpu-worktree`。元の master と生成 `.xmake` キャッシュは触らずに保管する。直前の検証済みコミットは `9e9d559`。
+- SDL GPU を Windows の既定とする変更を進め、プレビュー用のビルドフラグと起動引数を廃止する変更、Runtime の SDL 描画・入力・GUI 経路、Studio の既定ドライバー選択を追加した。`RecubinRuntimeCheck` を追加したが、今回の差分全体のビルドと実行は未完了。
+- 共通ゲーム GUI 描画を旧 Renderer から分離し、Studio viewport とロゴの旧 GL fallback、プリミティブの GL バッファ、Canvas の旧 GPU 所有を撤去した。SDL Canvas キャッシュに所有者確認を追加。SceneRuntime と呼び出し元の旧 GLFW 引数整理、旧 Renderer の撤去は未完了。
+- SPIRV-Cross を独立サブモジュール `external/spirv-cross` に固定した。xmake の参照先を変更し、setup.lua の GLFW/GLEW/Sokol shader 準備削除を途中まで実施。setup.lua の変更により既存依存 manifest の SHA が一致しなくなるため、次回は正規の setup を実行して依存を再生成するか、検証中だけ setup.lua の変更を退避してから最後に再生成する。
+- 現時点では旧 Renderer が削除済み primitive の GL symbol を参照しており、直近の統合ビルドは失敗。旧 Renderer、SceneRuntime、Studio/game_main、xmake の旧 GL リンクと submodule 整理が残る。中断時の変更を完成済みとして扱わない。
+- 検証: 差分チェック `git diff --check --ignore-submodules=all` は通過。先行コミットまでの Windows Release、Vulkan/D3D12 capture、配布と PostEffect の結果は上記記録を参照。今回の SDL 既定化と撤去後のビルド・実機確認は未了。
+- 再開手順: SceneRuntime の GLFW window 引数と呼び出し元を揃える。旧 Renderer 参照を取り除き、SDL のみの経路に統合する。xmake の GLFW/GLEW/Sokol 依存と対応サブモジュールを整理し、正規 setup 後に Windows xmake Release の Recubin、RecubinEngine、RecubinTest、RecubinRuntime と RuntimeCheck をビルド・確認する。その後 Vulkan/D3D12 の代表 capture、配布物の GLSL 再読み込みを再確認する。
+- 残る実機事項: 異なる DPI のモニター間移動、IME、相対マウス、ゲーム GUI と ProximityPrompt の実入力、Skybox allocation failure。Metal 実機と macOS 起動は後続工程。SDK の仕様変更は対象外。

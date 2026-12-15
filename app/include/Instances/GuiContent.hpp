@@ -20,8 +20,8 @@ struct TextContent {
 
 struct ImageContent {
     std::string  path;          // 画像アセットパス（YAML キーは "Image"）
-    TextureHandle textureID; // Renderer::loadTexture 経由
+    TextureHandle textureID;
 
-    void        setImage(const std::string& p);   // 実装は GuiContent.cpp（Renderer 依存のため）
+    void        setImage(const std::string& p);
     std::string getImage() const { return path; }
 };

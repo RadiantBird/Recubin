@@ -1,7 +1,4 @@
 #include <Instances/Sphere.hpp>
-#include <Core/Renderer.hpp>
-#include <Core/MainShaderState.hpp>
-#include <GL/glew.h>
 #include <cmath>
 #include <include/Core/PropertyRegistry.hpp>
 
@@ -12,8 +9,6 @@ static const bool s_sphereRegistered = [] {
 
 TextureHandle Sphere::defaultTextureID;
 unsigned int Sphere::s_VAO = 0;
-unsigned int Sphere::s_VBO = 0;
-unsigned int Sphere::s_EBO = 0;
 int Sphere::s_IndexCount = 0;
 int Sphere::s_FaceIndexCount = 0;
 std::vector<float> Sphere::s_HighlightEdgeVerts;
@@ -97,57 +92,11 @@ PrimitiveMeshData Sphere::buildGeometry() {
     return geometry;
 }
 
-void Sphere::initGeometry() {
-    if (s_VAO != 0) return;
-
-    PrimitiveMeshData geometry = buildGeometry();
-    const std::vector<float>& vbo = geometry.vertices;
-    const std::vector<std::uint32_t>& ebo = geometry.indices;
-    s_FaceIndexCount = SPH_RES * SPH_RES * 6;
-    s_IndexCount = static_cast<int>(ebo.size());
-    s_HighlightEdgeVerts = geometry.highlightEdgeVerts;
-
-    glGenVertexArrays(1, &s_VAO);
-    glGenBuffers(1, &s_VBO);
-    glGenBuffers(1, &s_EBO);
-
-    glBindVertexArray(s_VAO);
-    glBindBuffer(GL_ARRAY_BUFFER, s_VBO);
-    glBufferData(GL_ARRAY_BUFFER, vbo.size() * sizeof(float), vbo.data(), GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_EBO);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, ebo.size() * sizeof(unsigned int), ebo.data(), GL_STATIC_DRAW);
-
-    GLsizei stride = 8 * sizeof(float);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void*)(3 * sizeof(float)));
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void*)(6 * sizeof(float)));
-    glEnableVertexAttribArray(2);
-
-    glBindVertexArray(0);
-
-}
-
 Sphere::Sphere(Vector3 Pos, Vector3 Sz)
     : Named<Sphere, BaseCube>(Pos, Sz)
-{
-    if (Renderer::instance) initGeometry();
-}
+{}
 
-void Sphere::draw(MainShaderState& shader) {
-    glBindVertexArray(s_VAO);
-
-    shader.setColor(Color4(Color.r, Color.g, Color.b, Color.a));
-    shader.flush();  // 以降の面ごとの描画ではユニフォームを変えない
-
-    glActiveTexture(GL_TEXTURE0);
-    for (int i = 0; i < 6; ++i) {
-        Face f = static_cast<Face>(i);
-        glBindTexture(GL_TEXTURE_2D, getDecalTexture(f, defaultTextureID).glName());
-        glDrawElements(GL_TRIANGLES, s_FaceIndexCount, GL_UNSIGNED_INT, (void*)(uintptr_t)(i * s_FaceIndexCount * sizeof(unsigned int)));
-    }
-}
+void Sphere::draw(MainShaderState&) {}
 
 std::shared_ptr<Instance> Sphere::clone() const {
     auto copy = std::make_shared<Sphere>(this->getPosition(), this->Size);

@@ -28,7 +28,6 @@ class Cube : public Named<Cube, BaseCube> {
 
         static TextureHandle defaultTextureID;
         static unsigned int s_VAO;
-        static unsigned int s_EBO;
         static std::vector<float> s_HighlightEdgeVerts;
 
         // コンストラクタ
@@ -39,7 +38,7 @@ class Cube : public Named<Cube, BaseCube> {
 
         std::shared_ptr<Instance> clone() const override;
 
-        unsigned int getHighlightVAO() const override { return s_VAO; }
+        unsigned int getHighlightVAO() const override { return 0; }
         unsigned int getHighlightIndexCount() const override { return 36; }
         const std::vector<float>& getHighlightEdgeVerts() const override { return s_HighlightEdgeVerts; }
 };

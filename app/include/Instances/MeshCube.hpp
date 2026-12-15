@@ -9,19 +9,8 @@
 #include <span>
 #include <string>
 #include <cstdint>
-#include <include/Core/GfxTexture.hpp>
 
 class MainShaderState;
-
-// MeshCube描画用: UV空間の中心座標+半径でブレンドするDecal記述子
-struct UVDecalDesc {
-    TextureHandle textureID;
-    Vector2      center;
-    float        radius;
-    Color4       color;
-    int          mode = 0; // 0=UV円形, 1=Face面貼り
-    int          face = 0; // Face番号(mode==1のときのみ意味を持つ)
-};
 
 // MeshCube::raycastLocal() の結果。ヒットした三角形のUVをバリセントリック補間した値を持つ
 struct MeshHitResult {
@@ -70,6 +59,7 @@ public:
 
     std::string MeshFile; // GLBファイルパス(空文字なら未ロード)
 
+    // Legacy renderer compatibility hook. SDL GPU consumes the CPU data below.
     void draw(MainShaderState& shader);
 
     virtual void setProperty(const std::string& name, const YAML::Node& value) override;
@@ -82,19 +72,21 @@ public:
     unsigned int getHighlightIndexCount() const override;
     const std::vector<float>& getHighlightEdgeVerts() const override;
 
-    // GLBファイルをロードしてメッシュ・テクスチャ・GPUバッファを再構築する。
+    // GLBファイルをロードしてCPUメッシュ・マテリアル・埋め込み画像を再構築する。
     // 失敗時は要求パスをMeshFileへ保持し、単位ボックスのフォールバックへ切り替える。
     bool loadFromGLB(const std::string& path);
 
-    bool hasGeometry() const { return m_fallbackActive || m_VAO != 0; }
+    bool hasGeometry() const { return m_fallbackActive || (!m_cpuVertices.empty() && !m_cpuIndices.empty()); }
     bool isUsingFallback() const { return m_fallbackActive; }
     std::span<const MeshVertex> cpuVertices() const { return m_cpuVertices; }
     std::span<const unsigned int> cpuIndices() const { return m_cpuIndices; }
     std::span<const MeshMaterialSection> cpuMaterialSections() const { return m_materialSections; }
     std::span<const MeshEmbeddedTexture> cpuEmbeddedTextures() const { return m_embeddedTextures; }
     std::uint64_t cpuGeometryRevision() const { return m_cpuGeometryRevision; }
-    unsigned int getVAO() const;
-    unsigned int getIndexCount() const;
+    // Legacy OpenGL getters remain until the old Renderer is removed. They do
+    // not create or access GL objects.
+    unsigned int getVAO() const { return 0; }
+    unsigned int getIndexCount() const { return 0; }
 
     // 全MeshVertexのU/Vそれぞれのmin/maxを走査し、範囲(max-min)が閾値未満なら
     // 縮退(UV未設定/重複)と判定してfalseを返す。
@@ -102,15 +94,11 @@ public:
 
     // xatlasでUVを再生成する。成功時はm_cpuVertices/m_cpuIndicesを新しい配列に
     // 差し替えてtrueを返す。失敗時は既存ジオメトリを一切変更せずfalseを返す。
-    // GPUアップロード(uploadToGPU)はこの関数の責務外で、呼び出し元が行う。
+    // CPU側のジオメトリ差し替え後にAABBとハイライト辺を再計算する。
     bool regenerateUV();
 
-    // regenerateUV()等でCPU側のジオメトリを差し替えた後、GPUバッファへ反映する。
+    // Legacy name retained for callers; this no longer uploads to OpenGL.
     void uploadToGPU();
-
-    // childrenをIsA("Decal")で走査し、先着順で最大maxCount個のUV空間Decal記述子を返す。
-    // MeshCubeにはFace概念が無いため、Face一致判定は行わずすべてのDecal子を対象にする。
-    std::vector<UVDecalDesc> collectUVDecals(int maxCount = 8) const;
 
     // MeshCubeのローカル空間(loadFromGLB時に最大軸1.0で正規化・中心化済み)でのレイ原点・方向を
     // 受け取り、m_cpuVertices/m_cpuIndicesの三角形をMöller–Trumbore法で走査してレイに最も近い
@@ -118,11 +106,6 @@ public:
     MeshHitResult raycastLocal(const Vector3& localOri, const Vector3& localDir) const;
 
 private:
-    unsigned int m_VAO = 0;
-    unsigned int m_VBO = 0;
-    unsigned int m_EBO = 0;
-    unsigned int m_indexCount = 0;
-    TextureHandle m_textureID;
     bool m_fallbackActive = false;
 
     std::vector<MeshVertex>   m_cpuVertices;
@@ -136,7 +119,5 @@ private:
     Vector3 m_localBoundsMin;
     Vector3 m_localBoundsMax;
 
-    void releaseMeshBuffers();
-    void releaseGPU();
     void activateFallback(const std::string& requestedPath);
 };

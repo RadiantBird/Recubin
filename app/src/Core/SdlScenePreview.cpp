@@ -19,6 +19,7 @@
 #include <Core/SdlPreviewImGui.hpp>
 #endif
 #include <Instances/BaseCube.hpp>
+#include <Instances/Canvas.hpp>
 #include <Instances/Cube.hpp>
 #include <Instances/Decal.hpp>
 #include <Instances/Cylinder.hpp>
@@ -666,6 +667,15 @@ struct SdlLiveScene::State {
     };
     std::unordered_map<std::string, SceneImage> sceneImages;
     std::unordered_set<std::string> usedSceneImages;
+    struct CanvasImage {
+        std::uint32_t handle = 0;
+        std::weak_ptr<const Instance> owner;
+        std::uint64_t revision = 0;
+        int width = 0;
+        int height = 0;
+    };
+    std::unordered_map<const Canvas*, CanvasImage> canvasImages;
+    std::unordered_set<const Canvas*> usedCanvasImages;
     std::unordered_set<std::string> materialWarnings;
     struct FaceImage {
         std::uint32_t handle = 0;
@@ -678,6 +688,50 @@ struct SdlLiveScene::State {
         std::array<FaceImage, 6> material;
     };
     std::unordered_map<const BaseCube*, FaceImages> faceImages;
+
+    std::uint32_t resolveCanvasImage(Canvas& canvas, std::string& error) {
+        canvas.ensureBuffer();
+        auto& image = canvasImages[&canvas];
+        const auto owner = canvas.weak_from_this().lock();
+        if (!owner) {
+            error = "Canvas owner expired while resolving image";
+            return 0;
+        }
+        if (image.handle && image.revision == canvas.pixelRevision() &&
+            image.width == canvas.Width && image.height == canvas.Height &&
+            image.owner.lock().get() == owner.get()) {
+            usedCanvasImages.insert(&canvas);
+            return image.handle;
+        }
+
+        std::vector<unsigned char> pixels(canvas.m_pixels.size());
+        const std::size_t rowBytes = static_cast<std::size_t>(canvas.Width) * 4;
+        for (int y = 0; y < canvas.Height; ++y) {
+            const auto source = canvas.m_pixels.begin() +
+                static_cast<std::size_t>(canvas.Height - 1 - y) * rowBytes;
+            std::copy_n(source, rowBytes,
+                        pixels.begin() + static_cast<std::size_t>(y) * rowBytes);
+        }
+        const std::uint32_t replacement = renderer.uploadTexture(
+            canvas.Width, canvas.Height, pixels, error);
+        if (!replacement) return 0;
+        if (image.handle) {
+            std::string releaseError;
+            if (!renderer.releaseTexture(image.handle, releaseError)) {
+                std::string replacementError;
+                renderer.releaseTexture(replacement, replacementError);
+                error = "Failed to replace Canvas image: " + releaseError;
+                return 0;
+            }
+        }
+        image.handle = replacement;
+        image.owner = owner;
+        image.revision = canvas.pixelRevision();
+        image.width = canvas.Width;
+        image.height = canvas.Height;
+        usedCanvasImages.insert(&canvas);
+        return image.handle;
+    }
     struct TerrainCache {
         TerrainGpuMeshes meshes;
         std::weak_ptr<const Instance> owner;
@@ -901,7 +955,7 @@ struct SdlLiveScene::State {
         return true;
     }
 
-    void collectFaceImages(BaseCube& cube) {
+    bool collectFaceImages(BaseCube& cube, std::string& error) {
         const auto visuals = collectCubeFaceVisuals(cube);
         FaceImages faces;
         bool found = false;
@@ -914,7 +968,25 @@ struct SdlLiveScene::State {
             faces.direct[face] = resolve(visuals.direct[face]);
             faces.material[face] = resolve(visuals.material[face]);
         }
+        std::array<const Canvas*, 6> selectedCanvas{};
+        for (const auto& [name, child] : cube.getChildren()) {
+            auto* canvas = dynamic_cast<Canvas*>(child.get());
+            if (!canvas || canvas->face < Face::Front || canvas->face > Face::Left) continue;
+            const std::size_t face = static_cast<std::size_t>(canvas->face);
+            if (!selectedCanvas[face] || name < selectedCanvas[face]->Name)
+                selectedCanvas[face] = canvas;
+        }
+        for (std::size_t face = 0; face < selectedCanvas.size(); ++face) {
+            if (!selectedCanvas[face]) continue;
+            if (visuals.direct[face].decal) continue;
+            auto* canvas = const_cast<Canvas*>(selectedCanvas[face]);
+            const std::uint32_t handle = resolveCanvasImage(*canvas, error);
+            if (!handle) return false;
+            faces.direct[face] = FaceImage{handle, Color4(1, 1, 1, 1), Vector2(1, 1), false};
+            found = true;
+        }
         if (found) faceImages.emplace(&cube, std::move(faces));
+        return true;
     }
 
     void refreshSceneImage(const std::string& path, SceneImage& image) {
@@ -987,6 +1059,7 @@ bool SdlLiveScene::sync(Workspace& workspace, std::string& error) {
     m_state->meshes.clear();
     m_state->faceImages.clear();
     m_state->usedSceneImages.clear();
+    m_state->usedCanvasImages.clear();
     if (!m_state->syncSkybox(workspace, error)) return false;
     std::unordered_set<const BaseCube*> highlightedTargets;
     std::vector<SdlHighlightDraw> highlightDescriptors;
@@ -1013,7 +1086,7 @@ bool SdlLiveScene::sync(Workspace& workspace, std::string& error) {
                               Matrix4::Scale(cube->Size.x, cube->Size.y, cube->Size.z);
         SdlBasicCube base;
         m_state->applyMaterial(*cube, base);
-        if (shape >= 0) m_state->collectFaceImages(*cube);
+        if (shape >= 0 && !m_state->collectFaceImages(*cube, error)) return false;
         if (mesh && !mesh->isUsingFallback() && !mesh->cpuVertices().empty() &&
             !mesh->cpuIndices().empty()) {
             active.insert(cube);
@@ -1128,6 +1201,15 @@ bool SdlLiveScene::sync(Workspace& workspace, std::string& error) {
         if (it->second.handle && !m_state->renderer.releaseTexture(it->second.handle, error)) return false;
         it = m_state->sceneImages.erase(it);
     }
+    for (auto it = m_state->canvasImages.begin(); it != m_state->canvasImages.end();) {
+        if (m_state->usedCanvasImages.contains(it->first)) {
+            ++it;
+            continue;
+        }
+        if (it->second.handle && !m_state->renderer.releaseTexture(it->second.handle, error)) return false;
+        it = m_state->canvasImages.erase(it);
+    }
+    m_state->usedCanvasImages.clear();
     for (auto it = m_state->meshCache.begin(); it != m_state->meshCache.end();) {
         if (active.contains(it->first)) {
             ++it;

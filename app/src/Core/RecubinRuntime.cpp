@@ -1,47 +1,92 @@
 #include <recubin.h>
 
-#include <GL/glew.h>
-#include <GLFW/glfw3.h>
-
 #include <Core/AudioService.hpp>
 #include <Core/LuauEngine.hpp>
 #include <Core/NullInputBackend.hpp>
-#include <Core/GLFWInputBackend.hpp>
 #include <Core/Physics.hpp>
-#include <Core/Renderer.hpp>
 #include <Core/SceneRuntime.hpp>
 #include <Core/RuntimeFrame.hpp>
 #include <Instances/PathfindingService.hpp>
 #include <Core/SystemState.hpp>
-#include <Editor/NullEditorManager.hpp>
 #include <Instances/System.hpp>
 #include <Util/Logger.hpp>
+#ifdef RECUBIN_SDL_GPU
+#include <Core/SdlGpuWindow.hpp>
+#include <Core/SdlScenePreview.hpp>
+#include <Core/SDLInputBackend.hpp>
+#include <Core/SdlImGuiBackend.hpp>
+#include <Core/SdlGameGuiResources.hpp>
+#include <Core/SdlSurfaceGuiRenderer.hpp>
+#include <Core/GameGuiDrawing.hpp>
+#include <Core/ScreenGuiLayout.hpp>
+#include <include/imgui/imgui.h>
+#include <SDL3/SDL.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <utility>
+#include <chrono>
 
 namespace recubin {
 
 namespace {
 std::atomic<Engine*> g_activeEngine = nullptr;
+
+#ifdef RECUBIN_SDL_GPU
+bool clearSdlTarget(SDL_GPUCommandBuffer& command, SDL_GPUTexture& target,
+                    std::string& error) {
+    SDL_GPUColorTargetInfo color{};
+    color.texture = &target;
+    color.load_op = SDL_GPU_LOADOP_CLEAR;
+    color.store_op = SDL_GPU_STOREOP_STORE;
+    color.clear_color = SDL_FColor{0, 0, 0, 1};
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(&command, &color, 1, nullptr);
+    if (!pass) {
+        error = std::string("SDL target clear failed: ") + SDL_GetError();
+        return false;
+    }
+    SDL_EndGPURenderPass(pass);
+    return true;
+}
+
+void blitSdlTarget(SDL_GPUCommandBuffer& command, SDL_GPUTexture& source,
+                   SDL_GPUTexture& destination, unsigned sourceWidth,
+                   unsigned sourceHeight, unsigned x, unsigned y,
+                   unsigned width, unsigned height) {
+    SDL_GPUBlitInfo blit{};
+    blit.source = {&source, 0, 0, 0, 0, sourceWidth, sourceHeight};
+    blit.destination = {&destination, 0, 0, 0, x, y, width, height};
+    blit.load_op = SDL_GPU_LOADOP_LOAD;
+    blit.filter = SDL_GPU_FILTER_LINEAR;
+    SDL_BlitGPUTexture(&command, &blit);
+}
+#endif
 }
 
 struct Engine::Impl {
     EngineConfig config;
-    GLFWwindow* window = nullptr;
-    std::unique_ptr<Renderer> renderer;
     std::unique_ptr<AudioService> audio;
     std::shared_ptr<System> system;
     std::shared_ptr<User> user;
     std::unique_ptr<LuauEngine> luau;
-    std::unique_ptr<NullEditorManager> runtimeEditor;
     std::shared_ptr<Workspace> workspace;
     std::string error;
     bool initialized = false;
     std::atomic_bool stopRequested = false;
-    bool glfwOwned = false;
+    float effectTime = 0.0f;
+#ifdef RECUBIN_SDL_GPU
+    std::unique_ptr<SdlGpuWindow> sdlWindow;
+    std::unique_ptr<SdlLiveScene> sdlScene;
+    std::unique_ptr<SdlImGuiBackend> sdlImGui;
+    std::unique_ptr<SdlGameGuiResources> sdlGuiResources;
+    std::unique_ptr<SdlSurfaceGuiRenderer> sdlSurfaceGui;
+    ImGuiContext* sdlImGuiContext = nullptr;
+    ImGuiContext* previousImGuiContext = nullptr;
+    unsigned sdlWidth = 0;
+    unsigned sdlHeight = 0;
+#endif
 };
 
 Engine::Engine() : m_impl(std::make_unique<Impl>()) {}
@@ -60,41 +105,68 @@ bool Engine::initialize(const EngineConfig& config) {
     m_impl->error.clear();
     m_impl->stopRequested = false;
 
-    if (!glfwInit()) {
-        m_impl->error = "GLFW initialization failed";
-        g_activeEngine.store(nullptr);
-        return false;
-    }
-    m_impl->glfwOwned = true;
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
-    glfwWindowHint(GLFW_VISIBLE, config.visible ? GLFW_TRUE : GLFW_FALSE);
-    m_impl->window = glfwCreateWindow(config.windowWidth, config.windowHeight,
-                                      config.windowTitle.c_str(), nullptr, nullptr);
-    if (!m_impl->window) {
-        m_impl->error = "OpenGL window creation failed";
+#ifndef RECUBIN_SDL_GPU
+    m_impl->error = "RecubinRuntime requires the SDL GPU backend on this platform";
+    g_activeEngine.store(nullptr);
+    return false;
+#else
+    m_impl->sdlWindow = std::make_unique<SdlGpuWindow>();
+    SdlGpuWindowConfig sdlConfig;
+    sdlConfig.title = config.windowTitle.c_str();
+    sdlConfig.width = config.windowWidth;
+    sdlConfig.height = config.windowHeight;
+    sdlConfig.visible = config.visible;
+    sdlConfig.present = config.visible;
+    sdlConfig.createWindowOffscreen = !config.visible;
+    sdlConfig.driver = SdlGpuDriver::Auto;
+    m_impl->sdlWidth = static_cast<unsigned>((std::max)(1, config.windowWidth));
+    m_impl->sdlHeight = static_cast<unsigned>((std::max)(1, config.windowHeight));
+    std::string sdlError;
+    if (!m_impl->sdlWindow->initialize(sdlConfig, &sdlError)) {
+        m_impl->error = "SDL GPU initialization failed: " + sdlError;
         shutdown();
         return false;
     }
-    glfwMakeContextCurrent(m_impl->window);
-    glfwSwapInterval(1);
-    glewExperimental = GL_TRUE;
-    if (glewInit() != GLEW_OK) {
-        m_impl->error = "GLEW initialization failed";
+    m_impl->sdlScene = std::make_unique<SdlLiveScene>();
+    if (!m_impl->sdlScene->initialize(*m_impl->sdlWindow->device(), sdlError)) {
+        m_impl->error = "SDL GPU scene initialization failed: " + sdlError;
         shutdown();
         return false;
     }
+    auto sdlInput = std::make_unique<SDLInputBackend>(m_impl->sdlWindow->window());
+    m_impl->user = std::make_shared<User>(std::move(sdlInput));
+    m_impl->previousImGuiContext = ImGui::GetCurrentContext();
+    m_impl->sdlImGuiContext = ImGui::CreateContext();
+    if (!m_impl->sdlImGuiContext) {
+        m_impl->error = "SDL ImGui context creation failed";
+        ImGui::SetCurrentContext(m_impl->previousImGuiContext);
+        m_impl->previousImGuiContext = nullptr;
+        shutdown();
+        return false;
+    }
+    ImGui::SetCurrentContext(m_impl->sdlImGuiContext);
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().LogFilename = nullptr;
+    m_impl->sdlImGui = std::make_unique<SdlImGuiBackend>();
+    if (!m_impl->sdlImGui->initialize(*m_impl->sdlImGuiContext,
+                                      *m_impl->sdlWindow->window(),
+                                      *m_impl->sdlWindow->device(),
+                                      SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                      sdlError)) {
+        m_impl->error = "SDL ImGui initialization failed: " + sdlError;
+        shutdown();
+        return false;
+    }
+    m_impl->sdlGuiResources = std::make_unique<SdlGameGuiResources>(
+        *m_impl->sdlWindow->device());
+    m_impl->sdlGuiResources->initializeFonts();
+    m_impl->sdlSurfaceGui = std::make_unique<SdlSurfaceGuiRenderer>(
+        *m_impl->sdlWindow->device());
+#endif
 
-    m_impl->renderer = std::make_unique<Renderer>();
     m_impl->audio = std::make_unique<AudioService>();
     m_impl->system = std::make_shared<System>();
-    m_impl->user = std::make_shared<User>(std::make_unique<GLFWInputBackend>(m_impl->window));
     m_impl->luau = std::make_unique<LuauEngine>();
-    m_impl->renderer->init(m_impl->window);
-    m_impl->runtimeEditor = std::make_unique<NullEditorManager>();
-    m_impl->renderer->editor = std::move(m_impl->runtimeEditor);
     if (!m_impl->audio->initialize()) {
         m_impl->error = "AudioService initialization failed";
         shutdown();
@@ -106,6 +178,9 @@ bool Engine::initialize(const EngineConfig& config) {
         shutdown();
         return false;
     }
+#ifdef RECUBIN_SDL_GPU
+    SceneRuntime::applyAppIcon(m_impl->sdlWindow->window(), m_impl->system.get());
+#endif
     SystemState::get().isPlaying = true;
     SystemState::get().viewportFocused = true;
     SystemState::get().inputState = InputState::Gameplay;
@@ -133,8 +208,7 @@ bool Engine::loadScene(const std::string& scenePath) {
         }
     }
     auto bound = SceneRuntime::commitAndBind(std::move(staged), m_impl->system,
-                                             m_impl->user, *m_impl->luau,
-                                             m_impl->window);
+                                             m_impl->user, *m_impl->luau);
     if (bound.loadStatus != SceneLoader::LoadStatus::Success || !bound.workspace) {
         m_impl->error = bound.loadMessage.empty() ? "Scene loading failed" : bound.loadMessage;
         return false;
@@ -150,7 +224,7 @@ bool Engine::loadScene(const std::string& scenePath) {
 
 bool Engine::step(float deltaSeconds) {
     if (!m_impl) return false;
-    if (!m_impl->initialized || !m_impl->workspace || !m_impl->window) {
+    if (!m_impl->initialized || !m_impl->workspace) {
         m_impl->error = "Engine is not initialized";
         return false;
     }
@@ -158,9 +232,22 @@ bool Engine::step(float deltaSeconds) {
         m_impl->error = "Invalid frame delta";
         return false;
     }
-    glfwPollEvents();
-    if (glfwWindowShouldClose(m_impl->window)) m_impl->stopRequested = true;
+#ifdef RECUBIN_SDL_GPU
+    SDL_Event event;
+    ImGui::SetCurrentContext(m_impl->sdlImGuiContext);
+    while (SDL_PollEvent(&event)) {
+        SDLInputBackend::processEvent(event);
+        if (m_impl->sdlImGui) m_impl->sdlImGui->processEvent(event);
+        if (event.type == SDL_EVENT_QUIT ||
+            event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            m_impl->stopRequested = true;
+        }
+    }
+    const auto windowFlags = SDL_GetWindowFlags(m_impl->sdlWindow->window());
+    SystemState::get().viewportFocused =
+        (windowFlags & SDL_WINDOW_INPUT_FOCUS) != 0;
     SystemState::get().deltaTime = deltaSeconds;
+    m_impl->effectTime += deltaSeconds;
     m_impl->luau->pollPathfindingRequests();
     bool navMeshBusy = PathfindingService::IsBuildActive();
     const bool simulationOk = navMeshBusy || RuntimeFrame::simulateScripts(
@@ -175,20 +262,145 @@ bool Engine::step(float deltaSeconds) {
         m_impl->stopRequested = true;
     }
     navMeshBusy = PathfindingService::IsBuildActive();
-    const bool uiInput = m_impl->renderer->isChatCapturingKeyboard() ||
-                         ImGui::GetIO().WantTextInput;
+    const bool uiInput = false;
+    const bool sdlUiInput = m_impl->sdlImGuiContext &&
+                            ImGui::GetIO().WantTextInput;
     const bool inputOk = RuntimeFrame::processInput(
         *m_impl->user, *m_impl->workspace, *m_impl->system, deltaSeconds,
-        !uiInput, !uiInput, !uiInput, uiInput);
+        !uiInput && !sdlUiInput, !uiInput && !sdlUiInput,
+        !uiInput && !sdlUiInput, uiInput || sdlUiInput);
     if (!inputOk) m_impl->stopRequested = true;
     navMeshBusy = navMeshBusy || PathfindingService::IsBuildActive();
     if (!navMeshBusy) {
         RuntimeFrame::simulateAfterInput(*m_impl->user, *m_impl->workspace,
                                          deltaSeconds,
-                                         m_impl->workspace->getPhysicsEngine());
+                                         m_impl->workspace->getPhysicsEngine(),
+                                         true);
     }
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    m_impl->renderer->render(*m_impl->user, m_impl->window, *m_impl->workspace);
+#ifdef RECUBIN_SDL_GPU
+    std::string renderError;
+    if (!m_impl->sdlScene->sync(*m_impl->workspace, renderError)) {
+        m_impl->error = "SDL scene update failed: " + renderError;
+        m_impl->stopRequested = true;
+    } else {
+        auto frame = m_impl->sdlWindow->beginFrame(&renderError);
+        if (!frame) {
+            m_impl->error = "SDL frame acquisition failed: " + renderError;
+            m_impl->stopRequested = true;
+        } else if (!frame.swapchain && m_impl->config.visible) {
+            if (!m_impl->sdlWindow->cancel(frame, &renderError)) {
+                m_impl->error = "SDL minimized frame cancellation failed: " + renderError;
+                m_impl->stopRequested = true;
+            }
+        } else {
+            const unsigned frameWidth = frame.width != 0 ? frame.width : m_impl->sdlWidth;
+            const unsigned frameHeight = frame.height != 0 ? frame.height : m_impl->sdlHeight;
+            ScreenGuiLayout::Rect viewport{
+                0.0f, 0.0f, static_cast<float>(frameWidth),
+                static_cast<float>(frameHeight)};
+            ScreenGuiLayout::Rect lockedArea = viewport;
+            ScreenGuiLayout::lockedAspectArea(*m_impl->workspace, viewport, lockedArea);
+            const unsigned drawWidth = static_cast<unsigned>((std::max)(1.0f, lockedArea.w));
+            const unsigned drawHeight = static_cast<unsigned>((std::max)(1.0f, lockedArea.h));
+            const Matrix4 projection = sdlSceneViewProjection(
+                *m_impl->user, static_cast<float>(drawWidth) / drawHeight);
+            if (!m_impl->sdlScene->draw(*m_impl->workspace, projection,
+                                        m_impl->user->cpos, m_impl->user->forward,
+                                        m_impl->user->up, 60.0f, m_impl->effectTime, *frame.command,
+                                        drawWidth, drawHeight, renderError, {},
+                                        &m_impl->sdlSurfaceGui->layers())) {
+                m_impl->error = "SDL scene draw failed: " + renderError;
+                m_impl->stopRequested = true;
+            }
+            if (!m_impl->stopRequested) {
+                if (!m_impl->sdlImGui->beginFrame(renderError)) {
+                    m_impl->error = "SDL ImGui frame failed: " + renderError;
+                    m_impl->stopRequested = true;
+                } else {
+                    m_impl->sdlGuiResources->prepareFonts(*m_impl->workspace);
+                    ImGui::NewFrame();
+                    if (!m_impl->sdlSurfaceGui->bake(
+                            *m_impl->workspace, *frame.command, *m_impl->sdlImGui,
+                            m_impl->sdlGuiResources->drawing(), renderError)) {
+                        m_impl->error = "SDL SurfaceGui bake failed: " + renderError;
+                        ImGui::EndFrame();
+                        m_impl->stopRequested = true;
+                    }
+                }
+                if (!m_impl->stopRequested && m_impl->sdlImGuiContext) {
+                    int logicalWidth = static_cast<int>(frameWidth);
+                    int logicalHeight = static_cast<int>(frameHeight);
+                    SDL_GetWindowSize(m_impl->sdlWindow->window(), &logicalWidth,
+                                      &logicalHeight);
+                    const float pixelScaleX = static_cast<float>(frameWidth) /
+                        static_cast<float>((std::max)(1, logicalWidth));
+                    const float pixelScaleY = static_cast<float>(frameHeight) /
+                        static_cast<float>((std::max)(1, logicalHeight));
+                    const GameGuiRenderContext context = GameGuiDrawing::makeContext(
+                        lockedArea.x / pixelScaleX, lockedArea.y / pixelScaleY,
+                        lockedArea.w / pixelScaleX, lockedArea.h / pixelScaleY,
+                        m_impl->user->cpos, m_impl->user->forward,
+                        m_impl->user->right, m_impl->user->up,
+                        static_cast<float>(drawWidth) / drawHeight, true);
+                    bool activated = false;
+                    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(
+                        ImVec2(static_cast<float>((std::max)(1, logicalWidth)),
+                               static_cast<float>((std::max)(1, logicalHeight))),
+                        ImGuiCond_Always);
+                    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+                    ImGui::Begin("##RecubinRuntimeGui", nullptr,
+                        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
+                    GameGuiDrawing::draw(*m_impl->workspace, m_impl->user.get(), context,
+                        m_impl->sdlGuiResources->drawing(),
+                        [this, &activated](GuiButton* button) {
+                            if (button) {
+                                activated = true;
+                            }
+                            if (button && m_impl->luau) {
+                                m_impl->luau->onGuiButtonActivated(button);
+                            }
+                        }, SystemState::get().viewportFocused);
+                    if (SystemState::get().viewportFocused && !activated) {
+                        if (auto* button = m_impl->sdlSurfaceGui->clickedButton(
+                                *m_impl->workspace, context)) {
+                            activated = true;
+                            if (m_impl->luau) m_impl->luau->onGuiButtonActivated(button);
+                        }
+                    }
+                    ImGui::End();
+                    ImGui::PopStyleVar();
+                    ImGui::Render();
+                    if (!m_impl->sdlImGui->render(*ImGui::GetDrawData(), *frame.command,
+                                                  *m_impl->sdlScene->colorTarget(),
+                                                  renderError, true)) {
+                        m_impl->error = "SDL ImGui render failed: " + renderError;
+                        m_impl->stopRequested = true;
+                    }
+                }
+            }
+            if (frame.swapchain) {
+                if (!clearSdlTarget(*frame.command, *frame.swapchain, renderError)) {
+                    m_impl->error = renderError;
+                    m_impl->stopRequested = true;
+                } else {
+                    blitSdlTarget(*frame.command, *m_impl->sdlScene->colorTarget(),
+                        *frame.swapchain, drawWidth, drawHeight,
+                        static_cast<unsigned>(lockedArea.x), static_cast<unsigned>(lockedArea.y),
+                        drawWidth, drawHeight);
+                }
+            }
+            if (!m_impl->sdlWindow->submit(frame, nullptr, &renderError)) {
+                if (m_impl->error.empty()) m_impl->error = "SDL frame submission failed: " + renderError;
+                m_impl->stopRequested = true;
+            }
+        }
+    }
+#else
+    m_impl->error = "RecubinRuntime requires the SDL GPU backend on this platform";
+    return false;
+#endif
     m_impl->audio->updateSounds(m_impl->user->cpos, m_impl->user->right);
     return !m_impl->stopRequested;
 }
@@ -199,12 +411,13 @@ int Engine::run() {
         m_impl->error = "Engine is not initialized";
         return -1;
     }
-    double previousTime = glfwGetTime();
-    while (!m_impl->stopRequested && !glfwWindowShouldClose(m_impl->window)) {
-        const double currentTime = glfwGetTime();
-        const float deltaSeconds = static_cast<float>(std::clamp(
-            currentTime - previousTime, 0.0, 0.25));
+    auto previousTime = std::chrono::steady_clock::now();
+    while (!m_impl->stopRequested) {
+        const auto currentTime = std::chrono::steady_clock::now();
+        const float deltaSeconds = std::clamp(
+            std::chrono::duration<float>(currentTime - previousTime).count(), 0.0f, 0.25f);
         previousTime = currentTime;
+
         if (!step(deltaSeconds)) break;
     }
     return m_impl->error.empty() ? 0 : -1;
@@ -235,15 +448,22 @@ void Engine::shutdown() {
     m_impl->system.reset();
     m_impl->user.reset();
     m_impl->luau.reset();
-    m_impl->renderer.reset();
-    if (m_impl->window) {
-        glfwDestroyWindow(m_impl->window);
-        m_impl->window = nullptr;
+#ifdef RECUBIN_SDL_GPU
+    m_impl->sdlSurfaceGui.reset();
+    m_impl->sdlGuiResources.reset();
+    m_impl->sdlScene.reset();
+    if (m_impl->sdlImGuiContext) {
+        ImGui::SetCurrentContext(m_impl->sdlImGuiContext);
+        if (m_impl->sdlImGui) m_impl->sdlImGui->shutdown();
+        m_impl->sdlImGui.reset();
+        ImGui::DestroyContext(m_impl->sdlImGuiContext);
+        m_impl->sdlImGuiContext = nullptr;
+        ImGui::SetCurrentContext(m_impl->previousImGuiContext);
+        m_impl->previousImGuiContext = nullptr;
     }
-    if (m_impl->glfwOwned) {
-        glfwTerminate();
-        m_impl->glfwOwned = false;
-    }
+    if (m_impl->sdlWindow) m_impl->sdlWindow->shutdown();
+    m_impl->sdlWindow.reset();
+#endif
     m_impl->audio.reset();
     m_impl->initialized = false;
     Engine* expected = this;

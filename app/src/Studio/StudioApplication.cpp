@@ -528,6 +528,9 @@ public:
     explicit StudioApplication(const LaunchOptions& options)
         : m_options(options), m_settings(options.settingsPath)
     {
+#ifdef RECUBIN_SDL_GPU_STUDIO
+        m_useSdlGpu = true;
+#endif
     }
 
     int run()
@@ -565,7 +568,7 @@ private:
     bool initialize()
     {
 #ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_options.gpuDriver) {
+        if (m_useSdlGpu) {
             return initializeSdl();
         }
 #endif
@@ -603,7 +606,7 @@ private:
         config.title = "Recubin Studio";
         config.width = 1600;
         config.height = 900;
-        config.driver = *m_options.gpuDriver;
+        config.driver = m_options.gpuDriver.value_or(SdlGpuDriver::Auto);
         config.visible = !GuiAutomation::hiddenWindow();
         config.present = config.visible;
         config.createWindowOffscreen = !config.visible;
@@ -708,7 +711,7 @@ private:
         auto bound = SceneRuntime::loadAndBind(
             m_options.initialScenePath, m_system, m_user, *m_luau,
 #ifdef RECUBIN_SDL_GPU_STUDIO
-            m_options.gpuDriver ? nullptr : m_window);
+            m_useSdlGpu ? nullptr : m_window);
 #else
             m_window);
 #endif
@@ -778,7 +781,7 @@ private:
         m_lastTitlePath = m_editor->scenePath;
         m_lastEditorInteraction = m_lastFrame;
 #ifdef RECUBIN_SDL_GPU_STUDIO
-        if (!m_options.gpuDriver)
+        if (!m_useSdlGpu)
 #endif
             m_interactionTracker.emplace(m_window);
         return true;
@@ -864,7 +867,14 @@ private:
             m_editor->markDirty();
         }
         m_editor->evaluateSceneMigration();
-        SceneRuntime::applyAppIcon(m_window, m_system.get());
+#ifdef RECUBIN_SDL_GPU_STUDIO
+        if (m_useSdlGpu) {
+            SceneRuntime::applyAppIcon(m_sdlWindow.window(), m_system.get());
+        } else
+#endif
+        {
+            SceneRuntime::applyAppIcon(m_window, m_system.get());
+        }
         return true;
     }
 
@@ -934,7 +944,7 @@ private:
     bool beginFrame(FrameState& frame)
     {
 #ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_options.gpuDriver) {
+        if (m_useSdlGpu) {
             if (m_sdlRenderFailed || m_sdlAutomationDone) {
                 return false;
             }
@@ -1023,7 +1033,7 @@ private:
     double currentTime() const
     {
 #ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_options.gpuDriver) {
+        if (m_useSdlGpu) {
             return static_cast<double>(SDL_GetTicks()) / 1000.0;
         }
 #endif
@@ -1034,7 +1044,7 @@ private:
     {
         const auto title = studioWindowTitle(path, dirty);
 #ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_options.gpuDriver) {
+        if (m_useSdlGpu) {
             if (!SDL_SetWindowTitle(m_sdlWindow.window(), title.c_str())) {
                 RCBN_WARN("Could not set SDL Studio window title: " << SDL_GetError());
             }
@@ -1054,7 +1064,7 @@ private:
             return true;
         }
 #ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_options.gpuDriver) {
+        if (m_useSdlGpu) {
             m_sdlShouldClose = false;
             return false;
         } else
@@ -1100,7 +1110,7 @@ private:
         state.viewportFocused = !frame.windowInactive && viewport &&
             viewport == m_editor->viewportPanel.get() && viewport->isOpen;
 #ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_options.gpuDriver && state.viewportFocused) {
+        if (m_useSdlGpu && state.viewportFocused) {
             const auto focusedHandle = reinterpret_cast<void*>(static_cast<std::uintptr_t>(frame.sdlFocusedWindowId));
             state.viewportFocused = viewport->platformHandle() == focusedHandle;
         }
@@ -1186,7 +1196,7 @@ private:
                     center = root->getWorldCFrame().Position;
                 }
             }
-            SceneRuntime::updateTerrains(m_workspace.get(), center, m_options.gpuDriver.has_value());
+            SceneRuntime::updateTerrains(m_workspace.get(), center, m_useSdlGpu);
         }
         {
             // ParticleEmitter より先に風と発生源位置を反映する。
@@ -1203,7 +1213,7 @@ private:
     void recordEditorInteraction(const FrameState& frame)
     {
 #ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_options.gpuDriver) {
+        if (m_useSdlGpu) {
             m_lastEditorInteraction = frame.now;
             return;
         }
@@ -1430,9 +1440,10 @@ private:
                 "--editor-test"
             };
 #ifdef RECUBIN_SDL_GPU_STUDIO
-            if (m_options.gpuDriver) {
+            if (m_useSdlGpu) {
                 options.arguments.insert(options.arguments.end() - 1,
-                    {"--gpu-driver", sdlGpuDriverArgument(*m_options.gpuDriver)});
+                    {"--gpu-driver", sdlGpuDriverArgument(
+                        m_options.gpuDriver.value_or(SdlGpuDriver::Auto))});
             }
 #endif
             options.workingDirectory = workingDirectory.string();
@@ -1779,7 +1790,7 @@ private:
     void renderFrame()
     {
 #ifdef RECUBIN_SDL_GPU_STUDIO
-        if (m_options.gpuDriver) {
+        if (m_useSdlGpu) {
             std::string error;
             if (!renderSdlFrame(error)) {
                 RCBN_ERROR("SDL Studio rendering failed: " << error);
@@ -1885,6 +1896,7 @@ private:
     std::shared_ptr<ChatService> m_chat;
     GLFWwindow* m_window = nullptr;
     std::unique_ptr<Renderer> m_renderer;
+    bool m_useSdlGpu = false;
 #ifdef RECUBIN_SDL_GPU_STUDIO
     static constexpr SDL_GPUTextureFormat SDL_COLOR_FORMAT = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     SdlGpuWindow m_sdlWindow;

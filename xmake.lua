@@ -7,16 +7,11 @@ if is_plat("windows") then
     add_cxflags("/utf-8", {tools = "cl"})
     add_cxxflags("/permissive-", {tools = "cl"})
 end
+
 option("depdir")
     set_default("lib")
     set_showmenu(true)
 option_end()
-option("sdl-gpu-preview")
-    set_default(false)
-    set_showmenu(true)
-    set_description("Enable SDL GPU rendering in Studio and Engine")
-option_end()
-
 -- Dependencies are prepared by `xmake lua setup.lua`.  xmake itself must not
 -- download or build third-party code.
 local function dependency_root()
@@ -60,9 +55,9 @@ local function verify_gpu_dependencies(artifacts, readfile, sha256)
 end
 
 local required_artifacts = {
-    "box3d.lib", "Recast.lib", "Detour.lib", "glfw3.lib", "glew32s.lib",
+    "box3d.lib", "Recast.lib", "Detour.lib",
     "Luau.Ast.lib", "Luau.Bytecode.lib", "Luau.Compiler.lib", "Luau.VM.lib",
-    "Luau.Common.lib", "yaml-cpp.lib", "luar_compiler.dll", "sokol-shdc.exe"
+    "Luau.Common.lib", "yaml-cpp.lib", "luar_compiler.dll"
 }
 rule("recubin.prepare")
     before_build(function (target)
@@ -88,22 +83,6 @@ rule("recubin.prepare")
             local file = path.join(prepared_dir, artifact)
             if not os.isfile(file) or not metadata:find("\n" .. artifact .. "=" .. hash.sha256(file) .. "\n", 1, true) then
                 raise("Dependency artifact is missing or differs from the cache manifest: " .. file .. ". " .. setup_command)
-            end
-        end
-        local compiler = path.join(prepared_dir, "sokol-shdc.exe")
-        local depend = import("core.project.depend")
-        local output_dir = path.join(generated_dir, "shaders")
-        os.mkdir(output_dir)
-        local inputs = os.files(path.join(os.projectdir(), "shaders", "sokol", "**.glsl"))
-        table.insert(inputs, compiler)
-        for _, source in ipairs(os.files(path.join(os.projectdir(), "shaders", "sokol", "*.glsl"))) do
-            local name = path.basename(source)
-            if not name:startswith("_") then
-                local output = path.join(output_dir, name .. ".h")
-                depend.on_changed(function()
-                    os.vrunv(compiler, {"--input", source, "--output", output,
-                        "--slang", "glsl410:metal_macos", "--ifdef", "--errfmt", "msvc"})
-                end, {files = inputs, dependfile = output .. ".d", changed = not os.isfile(output)})
             end
         end
     end)
@@ -136,6 +115,7 @@ for _, source in ipairs(all_sources) do
        not relative:find("PhysXPhysicsBackend.cpp", 1, true) and
        vendor ~= "app/src/Core/SDLInputBackend.cpp" and
        vendor ~= "app/src/Core/SdlGpuWindow.cpp" and
+       vendor ~= "app/src/Core/SdlAppIcon.cpp" and
        vendor ~= "app/src/Core/SdlBasicRenderer.cpp" and
        vendor ~= "app/src/Core/SdlPostEffects.cpp" and
        vendor ~= "app/src/Core/SdlPostEffectDxil.cpp" and
@@ -358,7 +338,7 @@ target("RecubinCore")
     configure_compilation(false)
 target_end()
 
-local spirv_cross_dir = "external/sokol-tools/ext/SPIRV-Cross"
+local spirv_cross_dir = "external/spirv-cross"
 target("RecubinSpirvCross")
     set_kind("static")
     set_default(false)
@@ -391,10 +371,10 @@ target("SdlSpirvToMsl")
     end
 target_end()
 
-local function configure_scene_preview(target_name)
+local function configure_sdl_gpu(target_name)
     local shader_output_dir = path.join(generated_dir, target_name)
-    add_defines("RECUBIN_SDL_GPU_PREVIEW")
-    add_files("app/src/Core/SdlGpuWindow.cpp", "app/src/Core/SdlBasicRenderer.cpp",
+    add_defines("RECUBIN_SDL_GPU")
+    add_files("app/src/Core/SdlGpuWindow.cpp", "app/src/Core/SdlAppIcon.cpp", "app/src/Core/SdlBasicRenderer.cpp",
               "app/src/Core/SdlScenePreview.cpp", "app/src/Core/SDLInputBackend.cpp",
               "app/src/Core/SdlPostEffects.cpp", "app/src/Core/SdlPostEffectDxil.cpp",
               "app/src/Core/SdlPostEffectMsl.cpp",
@@ -419,8 +399,8 @@ target("Recubin")
     set_kind("binary")
     add_files("app/src/main.cpp", "app/src/Studio/StudioLaunch.cpp", "app/src/Studio/StudioApplication.cpp",
               "app/src/Core/User.cpp", "app/src/Core/Renderer.cpp")
-    if has_config("sdl-gpu-preview") then
-        configure_scene_preview("studio")
+    if is_plat("windows") then
+        configure_sdl_gpu("studio")
         add_defines("RECUBIN_SDL_GPU_STUDIO")
         add_files("app/src/Core/SdlPreviewImGui.cpp", "app/src/Core/SdlStudioViewportRenderer.cpp",
                   "app/src/Core/SdlImagePreviewCache.cpp")
@@ -434,8 +414,8 @@ target_end()
 target("RecubinEngine")
     set_kind("binary")
     add_files("app/src/game_main.cpp", "app/src/Core/User.cpp", "app/src/Core/Renderer.cpp")
-    if has_config("sdl-gpu-preview") then
-        configure_scene_preview("engine")
+    if is_plat("windows") then
+        configure_sdl_gpu("engine")
     end
     configure_binary(true)
 target_end()
@@ -449,6 +429,9 @@ target_end()
 target("RecubinRuntime")
     set_kind("static")
     add_files("app/src/Core/User.cpp", "app/src/Core/Renderer.cpp", "app/src/Core/RecubinRuntime.cpp")
+    if is_plat("windows") then
+        configure_sdl_gpu("runtime")
+    end
     configure_binary(true)
 target_end()
 
@@ -467,3 +450,11 @@ if is_plat("windows") then
         add_defines("WINVER=0x0600", "_WIN32_WINNT=0x0600")
         add_syslinks("comctl32", "user32")
 end
+
+target("RecubinRuntimeCheck")
+    set_kind("binary")
+    set_default(false)
+    add_files("tools/RecubinRuntimeCheck.cpp")
+    add_deps("RecubinRuntime")
+    configure_binary(true)
+target_end()

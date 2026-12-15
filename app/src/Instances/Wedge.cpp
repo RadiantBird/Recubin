@@ -1,8 +1,5 @@
 #include <Instances/Wedge.hpp>
-#include <Core/Renderer.hpp>
 #include <Util/MeshEdges.hpp>
-#include <Core/MainShaderState.hpp>
-#include <GL/glew.h>
 #include <Core/PropertyRegistry.hpp>
 #include <cmath>
 #include <utility>
@@ -14,8 +11,6 @@ static const bool s_wedgeRegistered = [] {
 
 TextureHandle Wedge::defaultTextureID;
 unsigned int Wedge::s_VAO = 0;
-unsigned int Wedge::s_VBO = 0;
-unsigned int Wedge::s_EBO = 0;
 int Wedge::s_IndexCount = 0;
 std::vector<float> Wedge::s_HighlightEdgeVerts;
 
@@ -107,63 +102,11 @@ PrimitiveMeshData Wedge::buildGeometry() {
     return geometry;
 }
 
-void Wedge::initGeometry() {
-    if (s_VAO != 0) return;
-
-    PrimitiveMeshData mesh = buildGeometry();
-    const std::vector<float>& vbo = mesh.vertices;
-    const std::vector<std::uint32_t>& ebo = mesh.indices;
-    s_IndexCount = static_cast<int>(ebo.size());
-
-    s_HighlightEdgeVerts = mesh.highlightEdgeVerts;
-
-    glGenVertexArrays(1, &s_VAO);
-    glGenBuffers(1, &s_VBO);
-    glGenBuffers(1, &s_EBO);
-
-    glBindVertexArray(s_VAO);
-    glBindBuffer(GL_ARRAY_BUFFER, s_VBO);
-    glBufferData(GL_ARRAY_BUFFER, vbo.size() * sizeof(float), vbo.data(), GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_EBO);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, ebo.size() * sizeof(std::uint32_t), ebo.data(), GL_STATIC_DRAW);
-
-    GLsizei stride = 8 * sizeof(float);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void*)(3 * sizeof(float)));
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void*)(6 * sizeof(float)));
-    glEnableVertexAttribArray(2);
-
-    glBindVertexArray(0);
-}
-
 Wedge::Wedge(Vector3 Pos, Vector3 Sz)
     : Named<Wedge, BaseCube>(Pos, Sz)
-{
-    if (Renderer::instance) initGeometry();
-}
+{}
 
-void Wedge::draw(MainShaderState& shader) {
-    glBindVertexArray(s_VAO);
-
-    shader.setColor(Color4(Color.r, Color.g, Color.b, Color.a));
-    shader.flush();  // 以降の面ごとの描画ではユニフォームを変えない
-
-    glActiveTexture(GL_TEXTURE0);
-
-    auto drawRegion = [&](Face face, int count, int off) {
-        glBindTexture(GL_TEXTURE_2D, getDecalTexture(face, defaultTextureID).glName());
-        glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT,
-                       (void*)(uintptr_t)(off * sizeof(unsigned int)));
-    };
-
-    drawRegion(Face::Left,   WG_LEFT_COUNT,  WG_LEFT_OFF);
-    drawRegion(Face::Right,  WG_RIGHT_COUNT, WG_RIGHT_OFF);
-    drawRegion(Face::Bottom, WG_BOT_COUNT,   WG_BOT_OFF);
-    drawRegion(Face::Back,   WG_BACK_COUNT,  WG_BACK_OFF);
-    drawRegion(Face::Top,    WG_SLOPE_COUNT, WG_SLOPE_OFF);
-}
+void Wedge::draw(MainShaderState&) {}
 
 std::shared_ptr<Instance> Wedge::clone() const {
     auto copy = std::make_shared<Wedge>(this->getPosition(), this->Size);

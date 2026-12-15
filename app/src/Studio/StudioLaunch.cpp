@@ -296,10 +296,6 @@ std::variant<int, LaunchOptions> prepareLaunch(int argc, char* argv[])
         }
     }
     if (runtimeArgs.uiAutomationLayout) {
-        if (!runtimeArgs.gpuDriver) {
-            RCBN_ERROR("--ui-automation-layout requires an SDL GPU Studio driver");
-            return -1;
-        }
         std::error_code error;
         if (!std::filesystem::is_regular_file(*runtimeArgs.uiAutomationLayout, error)) {
             RCBN_ERROR("Invalid --ui-automation-layout path: "
@@ -324,7 +320,11 @@ std::variant<int, LaunchOptions> prepareLaunch(int argc, char* argv[])
     LaunchOptions options;
     options.initialScenePath = runtimeArgs.uiAutomationScene.value_or("");
     options.automationLayoutPath = runtimeArgs.uiAutomationLayout;
-    options.gpuDriver = runtimeArgs.gpuDriver;
+#ifdef _WIN32
+    options.gpuDriver = runtimeArgs.gpuDriver.value_or(SdlGpuDriver::Auto);
+#else
+    options.gpuDriver = std::nullopt;
+#endif
     options.settingsPath = hasAutomationScene
         ? AssetPath::fromStored(*runtimeArgs.uiAutomationSettings)
         : std::filesystem::path("editor_settings.yaml");

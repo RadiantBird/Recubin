@@ -5,12 +5,12 @@
 
 #include <include/imgui/imgui.h>
 #include <include/Math/Vector3.hpp>
+#include <Core/GameGuiRenderContext.hpp>
 
 class Workspace;
 class User;
 class GuiButton;
 class ScreenGuiObject;
-struct GameGuiRenderContext;
 
 namespace GameGuiDrawing {
 

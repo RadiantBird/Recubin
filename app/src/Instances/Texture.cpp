@@ -1,5 +1,4 @@
 #include <Instances/Texture.hpp>
-#include <Core/Renderer.hpp>
 #include <Core/PropertyRegistry.hpp>
 
 static const char* faceNames[] = { "Front", "Back", "Top", "Bottom", "Right", "Left" };
@@ -63,9 +62,7 @@ void Texture::setFace(Face f) {
 
 void Texture::setTexturePath(const std::string& path) {
     this->texturePath = path;
-    if (Renderer::instance) {
-        this->TextureID = Renderer::instance->loadTexture(this->texturePath.c_str());
-    }
+    TextureID = TextureHandle{};
 }
 
 void Texture::setProperty(const std::string& name, const YAML::Node& value) {

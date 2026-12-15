@@ -1,5 +1,4 @@
 #include <include/Instances/Decal.hpp>
-#include <include/Core/Renderer.hpp>
 #include <include/Core/PropertyRegistry.hpp>
 
 static const char* faceNames[] = { "Front", "Back", "Top", "Bottom", "Right", "Left" };
@@ -100,9 +99,7 @@ void Decal::setUVRadius(float radius) {
 
 void Decal::setTexturePath(const std::string& path) {
     this->texturePath = path;
-    if (Renderer::instance) {
-        this->TextureID = Renderer::instance->loadTexture(this->texturePath.c_str());
-    }
+    TextureID = TextureHandle{};
 }
 
 void Decal::setProperty(const std::string& name, const YAML::Node& value) {

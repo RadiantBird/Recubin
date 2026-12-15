@@ -1,8 +1,5 @@
 #include <Instances/TriangularPrism.hpp>
-#include <Core/Renderer.hpp>
 #include <Util/MeshEdges.hpp>
-#include <Core/MainShaderState.hpp>
-#include <GL/glew.h>
 #include <Core/PropertyRegistry.hpp>
 #include <utility>
 
@@ -13,8 +10,6 @@ static const bool s_triangularPrismRegistered = [] {
 
 TextureHandle TriangularPrism::defaultTextureID;
 unsigned int TriangularPrism::s_VAO = 0;
-unsigned int TriangularPrism::s_VBO = 0;
-unsigned int TriangularPrism::s_EBO = 0;
 int TriangularPrism::s_IndexCount = 0;
 std::vector<float> TriangularPrism::s_HighlightEdgeVerts;
 
@@ -124,68 +119,11 @@ PrimitiveMeshData TriangularPrism::buildGeometry() {
     return geometry;
 }
 
-void TriangularPrism::initGeometry() {
-    if (s_VAO != 0) return;
-
-    PrimitiveMeshData mesh = buildGeometry();
-    const std::vector<float>& vbo = mesh.vertices;
-    const std::vector<std::uint32_t>& ebo = mesh.indices;
-    s_IndexCount = static_cast<int>(ebo.size());
-
-    s_HighlightEdgeVerts = mesh.highlightEdgeVerts;
-
-    glGenVertexArrays(1, &s_VAO);
-    glGenBuffers(1, &s_VBO);
-    glGenBuffers(1, &s_EBO);
-
-    glBindVertexArray(s_VAO);
-    glBindBuffer(GL_ARRAY_BUFFER, s_VBO);
-    glBufferData(GL_ARRAY_BUFFER, vbo.size() * sizeof(float), vbo.data(), GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_EBO);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, ebo.size() * sizeof(std::uint32_t), ebo.data(), GL_STATIC_DRAW);
-
-    GLsizei stride = 8 * sizeof(float);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void*)(3 * sizeof(float)));
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void*)(6 * sizeof(float)));
-    glEnableVertexAttribArray(2);
-
-    glBindVertexArray(0);
-}
-
 TriangularPrism::TriangularPrism(Vector3 Pos, Vector3 Sz)
     : Named<TriangularPrism, BaseCube>(Pos, Sz)
-{
-    if (Renderer::instance) initGeometry();
-}
+{}
 
-void TriangularPrism::draw(MainShaderState& shader) {
-    glBindVertexArray(s_VAO);
-
-    shader.setColor(Color4(Color.r, Color.g, Color.b, Color.a));
-    shader.flush();  // 以降の面ごとの描画ではユニフォームを変えない
-
-    glActiveTexture(GL_TEXTURE0);
-
-    unsigned int topTex   = getDecalTexture(Face::Top,    defaultTextureID).glName();
-    unsigned int botTex   = getDecalTexture(Face::Bottom, defaultTextureID).glName();
-    unsigned int frontTex = getDecalTexture(Face::Front,  defaultTextureID).glName();
-    unsigned int backTex  = getDecalTexture(Face::Back,   defaultTextureID).glName();
-    unsigned int rightTex = getDecalTexture(Face::Right,  defaultTextureID).glName();
-
-    auto draw = [](int count, int off) {
-        glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT,
-                       (void*)(uintptr_t)(off * sizeof(unsigned int)));
-    };
-
-    glBindTexture(GL_TEXTURE_2D, topTex);   draw(TP_TOP_COUNT, TP_TOP_OFF);
-    glBindTexture(GL_TEXTURE_2D, botTex);   draw(TP_BOT_COUNT, TP_BOT_OFF);
-    glBindTexture(GL_TEXTURE_2D, frontTex); draw(TP_AB_COUNT,  TP_AB_OFF);
-    glBindTexture(GL_TEXTURE_2D, backTex);  draw(TP_BC_COUNT,  TP_BC_OFF);
-    glBindTexture(GL_TEXTURE_2D, rightTex); draw(TP_CA_COUNT,  TP_CA_OFF);
-}
+void TriangularPrism::draw(MainShaderState&) {}
 
 std::shared_ptr<Instance> TriangularPrism::clone() const {
     auto copy = std::make_shared<TriangularPrism>(this->getPosition(), this->Size);

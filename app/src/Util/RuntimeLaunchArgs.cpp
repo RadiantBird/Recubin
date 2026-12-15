@@ -93,11 +93,8 @@ RuntimeLaunchArgs parseRuntimeLaunchArgs(int argc, char* argv[]) {
             } else {
                 args.selfCheckDir = std::move(value);
             }
-        } else if (argument == "--gpu-preview") {
-            if (args.gpuPreview) {
-                setError(args, "--gpu-preview may only be specified once");
-            }
-            args.gpuPreview = true;
+        } else if (argument == "--gpu-preview" || argument.starts_with("--gpu-preview=")) {
+            setError(args, "--gpu-preview has been removed; SDL GPU is the default");
         } else if (argument == "--gpu-driver" || argument.starts_with("--gpu-driver=")) {
             std::string value;
             if (args.gpuDriver.has_value()) {
@@ -119,8 +116,7 @@ RuntimeLaunchArgs parseRuntimeLaunchArgs(int argc, char* argv[]) {
                    argument.starts_with("--ui-automation-scene=") ||
                    argument.starts_with("--ui-automation-settings=") ||
                    argument.starts_with("--ui-automation-layout=") ||
-                   argument.starts_with("--self-check=") ||
-                   argument.starts_with("--gpu-preview=")) {
+                   argument.starts_with("--self-check=")) {
             setError(args, "launch options require separate values");
         }
     }

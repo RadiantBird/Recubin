@@ -2,16 +2,11 @@
 #include <cgltf.h>
 
 #include <Instances/MeshCube.hpp>
-#include <Instances/Cube.hpp>
-#include <Instances/Decal.hpp>
-#include <Core/Renderer.hpp>
 #include <Core/Physics.hpp>
 #include <Util/Logger.hpp>
 #include <Util/AssetGuard.hpp>
 #include <Util/AssetPath.hpp>
 #include <Util/MeshEdges.hpp>
-#include <Core/MainShaderState.hpp>
-#include <GL/glew.h>
 #include <xatlas.h>
 #include <algorithm>
 #include <Core/PropertyRegistry.hpp>
@@ -29,13 +24,10 @@ static const bool s_meshCubeRegistered = [] {
 MeshCube::MeshCube(Vector3 Pos, Vector3 Sz)
     : Named<MeshCube, BaseCube>(Pos, Sz) {}
 
-MeshCube::~MeshCube() {
-    releaseGPU();
-}
+MeshCube::~MeshCube() = default;
 
 void MeshCube::activateFallback(const std::string& requestedPath) {
     MeshFile = requestedPath;
-    releaseGPU();
     m_fallbackActive = true;
 
     constexpr float h = 0.5f;
@@ -67,43 +59,24 @@ void MeshCube::activateFallback(const std::string& requestedPath) {
     m_localBoundsMin = Vector3(-h, -h, -h);
     m_localBoundsMax = Vector3( h,  h,  h);
     ++m_cpuGeometryRevision;
-}
-
-unsigned int MeshCube::getVAO() const {
-    return m_fallbackActive ? Cube::s_VAO : m_VAO;
-}
-
-unsigned int MeshCube::getIndexCount() const {
-    return m_fallbackActive ? 36u : m_indexCount;
+    uploadToGPU();
 }
 
 unsigned int MeshCube::getHighlightVAO() const {
-    return getVAO();
+    return 0;
 }
 
 unsigned int MeshCube::getHighlightIndexCount() const {
-    return getIndexCount();
+    return 0;
 }
 
 const std::vector<float>& MeshCube::getHighlightEdgeVerts() const {
-    if (m_fallbackActive) return Cube::s_HighlightEdgeVerts;
-    static const std::vector<float> empty;
-    return m_VAO != 0 ? m_highlightEdgeVerts : empty;
-}
-
-void MeshCube::releaseMeshBuffers() {
-    if (m_EBO) { glDeleteBuffers(1, &m_EBO); m_EBO = 0; }
-    if (m_VBO) { glDeleteBuffers(1, &m_VBO); m_VBO = 0; }
-    if (m_VAO) { glDeleteVertexArrays(1, &m_VAO); m_VAO = 0; }
-    m_indexCount = 0;
-}
-
-void MeshCube::releaseGPU() {
-    releaseMeshBuffers();
-    GfxTextures::destroy(m_textureID);
+    return m_highlightEdgeVerts;
 }
 
 void MeshCube::uploadToGPU() {
+    // Legacy name retained for callers. This only computes CPU-side bounds and
+    // highlight edges; SDL uploads the resulting arrays through its own path.
     // Face貼りDecalの射影範囲用にローカル空間AABBを算出する(空なら(0,0,0)のまま)
     if (!m_cpuVertices.empty()) {
         Vector3 minP = m_cpuVertices[0].Position, maxP = m_cpuVertices[0].Position;
@@ -125,50 +98,7 @@ void MeshCube::uploadToGPU() {
         vbo.push_back(v.MatAlpha);
     }
 
-    glGenVertexArrays(1, &m_VAO);
-    glGenBuffers(1, &m_VBO);
-    glGenBuffers(1, &m_EBO);
-
-    glBindVertexArray(m_VAO);
-    glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
-    glBufferData(GL_ARRAY_BUFFER, vbo.size() * sizeof(float), vbo.data(), GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_EBO);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, m_cpuIndices.size() * sizeof(unsigned int), m_cpuIndices.data(), GL_STATIC_DRAW);
-
-    GLsizei stride = 9 * sizeof(float);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void*)(3 * sizeof(float)));
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void*)(6 * sizeof(float)));
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, stride, (void*)(8 * sizeof(float)));
-    glEnableVertexAttribArray(4);
-
-    glBindVertexArray(0);
-
-    m_indexCount = static_cast<unsigned int>(m_cpuIndices.size());
-
     m_highlightEdgeVerts = MeshEdges::extractHardEdges(vbo.data(), vbo.size() / 9, 9, 0, m_cpuIndices.data(), m_cpuIndices.size(), 20.0f);
-}
-
-std::vector<UVDecalDesc> MeshCube::collectUVDecals(int maxCount) const {
-    std::vector<UVDecalDesc> out;
-    for (auto const& [name, child] : children) {
-        if (static_cast<int>(out.size()) >= maxCount) break;
-        if (!child->IsA("Decal")) continue;
-        Decal* d = static_cast<Decal*>(child.get());
-        if (!d->TextureID) continue;
-        UVDecalDesc desc;
-        desc.textureID = d->TextureID;
-        desc.center    = d->UVCenter;
-        desc.radius    = d->UVRadius;
-        desc.color     = d->Color;
-        desc.mode      = static_cast<int>(d->Mode);
-        desc.face      = static_cast<int>(d->face);
-        out.push_back(desc);
-    }
-    return out;
 }
 
 MeshHitResult MeshCube::raycastLocal(const Vector3& localOri, const Vector3& localDir) const {
@@ -210,60 +140,9 @@ MeshHitResult MeshCube::raycastLocal(const Vector3& localOri, const Vector3& loc
     return result;
 }
 
-void MeshCube::draw(MainShaderState& shader) {
-    const unsigned int drawVAO = getVAO();
-    const unsigned int drawIndexCount = getIndexCount();
-    if (drawVAO == 0 || drawIndexCount == 0) return;
-    glBindVertexArray(drawVAO);
-
-    if (m_fallbackActive) {
-        // The fallback is diagnostic UI: instance tint/alpha must never
-        // hide or recolor its magenta/black missing-mesh pattern.
-        shader.setColor(Color4(1.0f, 1.0f, 1.0f, 1.0f));
-    } else {
-        shader.setColor(Color4(Color.r, Color.g, Color.b, Color.a));
-    }
-
-    // These uniforms are shared by all objects using the main shader.  A
-    // Texture/Canvas on a previously drawn Cube may leave different values
-    // behind, so MeshCube must establish its own sampling state explicitly.
-    shader.setUvScale(1.0f, 1.0f);
-    shader.setSurfaceGui(0.0f);
-    shader.setTextureTintColor(Color4(1.0f, 1.0f, 1.0f, 1.0f));
-    shader.setUseTextureTint(0.0f);
-    shader.setUseVertexColor(0.0f);
-    shader.setInstanced(0.0f);
-
-    glActiveTexture(GL_TEXTURE0);
-    TextureHandle tex;
-    if (m_fallbackActive && Renderer::instance) {
-        tex = Renderer::instance->getMeshFallbackTexture();
-    } else {
-        tex = m_textureID ? m_textureID
-                          : (Renderer::instance ? Renderer::instance->whiteTexture : TextureHandle{});
-    }
-    glBindTexture(GL_TEXTURE_2D, tex.glName());
-
-    std::vector<UVDecalDesc> uvDecals = collectUVDecals(MainShaderState::MAX_DECALS);
-    if (Renderer::instance) {
-        glActiveTexture(GL_TEXTURE0 + Renderer::DECAL_ARRAY_UNIT);
-        glBindTexture(GL_TEXTURE_2D_ARRAY, Renderer::instance->m_decalArrayTexture.glName());
-    }
-    for (size_t i = 0; i < uvDecals.size(); ++i) {
-        const UVDecalDesc& d = uvDecals[i];
-
-        const int layer = Renderer::instance ? Renderer::instance->decalArrayLayerFor(d.textureID) : -1;
-        shader.setDecal(static_cast<int>(i), std::max(layer, 0), d.center.x, d.center.y, d.radius, d.color,
-                        d.mode, d.face);
-    }
-    shader.setDecalCount(static_cast<int>(uvDecals.size()));
-    shader.setLocalBounds(m_localBoundsMin, m_localBoundsMax);
-
-    shader.flush();
-    glDrawElements(GL_TRIANGLES, drawIndexCount, GL_UNSIGNED_INT, nullptr);
-
-    shader.setDecalCount(0);
-    glActiveTexture(GL_TEXTURE0);
+void MeshCube::draw(MainShaderState&) {
+    // MeshCube rendering is owned by the SDL GPU scene renderer. Keep this
+    // legacy hook until the old Renderer is removed, but never touch GL here.
 }
 
 std::vector<Vector3> MeshCube::getConvexVertices() const {
@@ -427,7 +306,6 @@ bool MeshCube::loadFromGLB(const std::string& path) {
     // be saved with the scene and retried after the asset becomes available.
     MeshFile = path;
     if (path.empty()) {
-        releaseGPU();
         m_cpuVertices.clear();
         m_cpuIndices.clear();
         m_materialSections.clear();
@@ -477,7 +355,6 @@ bool MeshCube::loadFromGLB(const std::string& path) {
     std::vector<MeshEmbeddedTexture> embeddedTextures;
     std::vector<const cgltf_image*> embeddedImages;
     std::vector<char>         normalMissing; // vertices と同期。NORMAL属性が無く算出が必要な頂点はtrue
-    TextureHandle loadedTexture;
     bool needNormals = false; // NORMAL属性の無い頂点が1つでもあればtrue
 
     for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
@@ -615,10 +492,6 @@ bool MeshCube::loadFromGLB(const std::string& path) {
                         materialSection.textureIndex = static_cast<std::uint32_t>(
                             std::distance(embeddedImages.begin(), found) + 1);
                     }
-                    // 既存の描画経路では最初の埋め込み画像のみを使う。
-                    if (!loadedTexture && Renderer::instance) {
-                        loadedTexture = Renderer::instance->loadTextureFromMemory(begin, bv->size);
-                    }
                 } else if (image && bv) {
                     RCBN_WARN("MeshCube: 埋め込みテクスチャの範囲が不正です: " << path);
                 }
@@ -631,7 +504,6 @@ bool MeshCube::loadFromGLB(const std::string& path) {
 
     if (vertices.empty() || indices.empty()) {
         RCBN_WARN("MeshCube: GLBに有効なメッシュがありません: " << path);
-        GfxTextures::destroy(loadedTexture);
         activateFallback(path);
         return false;
     }
@@ -677,12 +549,10 @@ bool MeshCube::loadFromGLB(const std::string& path) {
         v.Position = (v.Position - center) * invScale;
     }
 
-    releaseGPU();
     m_cpuVertices = std::move(vertices);
     m_cpuIndices  = std::move(indices);
     m_materialSections = std::move(materialSections);
     m_embeddedTextures = std::move(embeddedTextures);
-    m_textureID   = loadedTexture;
     m_fallbackActive = false;
     MeshFile = path;
 
@@ -697,7 +567,7 @@ bool MeshCube::loadFromGLB(const std::string& path) {
     }
 
     ++m_cpuGeometryRevision;
-    if (Renderer::instance) uploadToGPU();
+    uploadToGPU();
 
     return true;
 }

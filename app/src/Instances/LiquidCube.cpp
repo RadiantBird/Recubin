@@ -1,8 +1,5 @@
 #include <Instances/LiquidCube.hpp>
-#include <Instances/Cube.hpp>          // s_VAO / defaultTextureID 流用
 #include <include/Core/PropertyRegistry.hpp>
-#include <Core/MainShaderState.hpp>
-#include <GL/glew.h>
 #include <cmath>
 
 static const bool s_liquidCubeRegistered = []{
@@ -33,17 +30,8 @@ void LiquidCube::setProperty(const std::string& name, const YAML::Node& value) {
     BaseCube::setProperty(name, value);
 }
 
-// 単純な半透明ボックス描画（面デカール処理は不要）
-void LiquidCube::draw(MainShaderState& shader) {
-    glBindVertexArray(Cube::s_VAO);
-    shader.setColor(Color4(Color.r, Color.g, Color.b, Color.a));
-    shader.setUvScale(1.0f, 1.0f);
-    shader.setSurfaceGui(0.0f);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, Cube::defaultTextureID.glName());
-    shader.flush();
-    glDrawElements(GL_TRIANGLES, 36, GL_UNSIGNED_INT, 0);
-}
+// SDL GPU draws the liquid surface from CPU scene data.
+void LiquidCube::draw(MainShaderState&) {}
 
 std::shared_ptr<Instance> LiquidCube::clone() const {
     auto copy = std::make_shared<LiquidCube>(this->getPosition(), this->Size);

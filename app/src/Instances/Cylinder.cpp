@@ -1,8 +1,5 @@
 #include <Instances/Cylinder.hpp>
-#include <Core/Renderer.hpp>
 #include <Util/MeshEdges.hpp>
-#include <Core/MainShaderState.hpp>
-#include <GL/glew.h>
 #include <cmath>
 #include <include/Core/PropertyRegistry.hpp>
 
@@ -13,8 +10,6 @@ static const bool s_cylinderRegistered = [] {
 
 TextureHandle Cylinder::defaultTextureID;
 unsigned int Cylinder::s_VAO = 0;
-unsigned int Cylinder::s_VBO = 0;
-unsigned int Cylinder::s_EBO = 0;
 int Cylinder::s_IndexCount = 0;
 std::vector<float> Cylinder::s_HighlightEdgeVerts;
 
@@ -109,72 +104,11 @@ PrimitiveMeshData Cylinder::buildGeometry() {
     return geometry;
 }
 
-void Cylinder::initGeometry() {
-    if (s_VAO != 0) return;
-
-    PrimitiveMeshData geometry = buildGeometry();
-    const std::vector<float>& vbo = geometry.vertices;
-    const std::vector<std::uint32_t>& ebo = geometry.indices;
-    s_IndexCount = static_cast<int>(ebo.size());
-
-    s_HighlightEdgeVerts = geometry.highlightEdgeVerts;
-
-    glGenVertexArrays(1, &s_VAO);
-    glGenBuffers(1, &s_VBO);
-    glGenBuffers(1, &s_EBO);
-
-    glBindVertexArray(s_VAO);
-    glBindBuffer(GL_ARRAY_BUFFER, s_VBO);
-    glBufferData(GL_ARRAY_BUFFER, vbo.size() * sizeof(float), vbo.data(), GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_EBO);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, ebo.size() * sizeof(unsigned int), ebo.data(), GL_STATIC_DRAW);
-
-    GLsizei stride = 8 * sizeof(float);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void*)(3 * sizeof(float)));
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void*)(6 * sizeof(float)));
-    glEnableVertexAttribArray(2);
-
-    glBindVertexArray(0);
-}
-
 Cylinder::Cylinder(Vector3 Pos, Vector3 Sz)
     : Named<Cylinder, BaseCube>(Pos, Sz)
-{
-    if (Renderer::instance) initGeometry();
-}
+{}
 
-void Cylinder::draw(MainShaderState& shader) {
-    glBindVertexArray(s_VAO);
-
-    shader.setColor(Color4(Color.r, Color.g, Color.b, Color.a));
-    shader.flush();  // 以降の面ごとの描画ではユニフォームを変えない
-
-    glActiveTexture(GL_TEXTURE0);
-
-    // Top cap
-    glBindTexture(GL_TEXTURE_2D, getDecalTexture(Face::Top, defaultTextureID).glName());
-    glDrawElements(GL_TRIANGLES, CYL_TOP_COUNT, GL_UNSIGNED_INT, (void*)(uintptr_t)(CYL_TOP_OFF * sizeof(unsigned int)));
-
-    // Bottom cap
-    glBindTexture(GL_TEXTURE_2D, getDecalTexture(Face::Bottom, defaultTextureID).glName());
-    glDrawElements(GL_TRIANGLES, CYL_BOT_COUNT, GL_UNSIGNED_INT, (void*)(uintptr_t)(CYL_BOT_OFF * sizeof(unsigned int)));
-
-    // Sides: Right(0), Back(1), Left(2), Front(3)
-    glBindTexture(GL_TEXTURE_2D, getDecalTexture(Face::Right, defaultTextureID).glName());
-    glDrawElements(GL_TRIANGLES, CYL_QUAD_COUNT, GL_UNSIGNED_INT, (void*)(uintptr_t)(CYL_SIDE_OFF_0 * sizeof(unsigned int)));
-
-    glBindTexture(GL_TEXTURE_2D, getDecalTexture(Face::Back, defaultTextureID).glName());
-    glDrawElements(GL_TRIANGLES, CYL_QUAD_COUNT, GL_UNSIGNED_INT, (void*)(uintptr_t)(CYL_SIDE_OFF_1 * sizeof(unsigned int)));
-
-    glBindTexture(GL_TEXTURE_2D, getDecalTexture(Face::Left, defaultTextureID).glName());
-    glDrawElements(GL_TRIANGLES, CYL_QUAD_COUNT, GL_UNSIGNED_INT, (void*)(uintptr_t)(CYL_SIDE_OFF_2 * sizeof(unsigned int)));
-
-    glBindTexture(GL_TEXTURE_2D, getDecalTexture(Face::Front, defaultTextureID).glName());
-    glDrawElements(GL_TRIANGLES, CYL_QUAD_COUNT, GL_UNSIGNED_INT, (void*)(uintptr_t)(CYL_SIDE_OFF_3 * sizeof(unsigned int)));
-}
+void Cylinder::draw(MainShaderState&) {}
 
 std::shared_ptr<Instance> Cylinder::clone() const {
     auto copy = std::make_shared<Cylinder>(this->getPosition(), this->Size);
