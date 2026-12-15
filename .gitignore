@@ -37,6 +37,7 @@ output.txt
 LuarChecker.luau
 *.lock
 *.rbxlx
+*.rbxl
 cache/
 xmake.conf
 
