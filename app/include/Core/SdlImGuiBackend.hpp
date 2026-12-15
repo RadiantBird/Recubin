@@ -35,6 +35,10 @@ public:
                 SDL_FColor clearColor = {0.0f, 0.0f, 0.0f, 1.0f});
     bool renderPlatformWindows(std::string& error, std::string_view captureTitle = {},
                                const std::filesystem::path* capturePath = nullptr);
+    // Opt-in UI automation probe for a detached platform window. This changes
+    // only the requested window and restores its observable state before it
+    // returns.
+    bool checkDetachedWindowLifecycle(std::string_view title, std::string& error);
     bool ownsWindow(SDL_Window* window) const;
     void shutdown();
 

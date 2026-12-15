@@ -1485,10 +1485,24 @@ private:
             const bool rendered = m_sdlImGui.renderPlatformWindows(
                 platformError, request.captureWindowTitle.value_or(""),
                 platformPath ? &*platformPath : nullptr);
-            if (captureDetached) {
-                GuiAutomation::completeCapture(*request.capturePath, rendered, platformError);
+            const char* lifecycleValidation = std::getenv("RECUBIN_VALIDATE_SDL_WINDOW_LIFECYCLE");
+            const bool validateLifecycle = captureDetached && GuiAutomation::enabled() &&
+                lifecycleValidation != nullptr && std::string_view(lifecycleValidation) == "1";
+            bool lifecyclePassed = true;
+            if (rendered && validateLifecycle) {
+                std::string lifecycleError;
+                lifecyclePassed = m_sdlImGui.checkDetachedWindowLifecycle(
+                    request.captureWindowTitle.value_or(""), lifecycleError);
+                if (!lifecyclePassed) {
+                    platformError = lifecycleError;
+                } else {
+                    RCBN_LOG(lifecycleError);
+                }
             }
-            if (!rendered) {
+            if (captureDetached) {
+                GuiAutomation::completeCapture(*request.capturePath, rendered && lifecyclePassed, platformError);
+            }
+            if (!rendered || !lifecyclePassed) {
                 error = platformError;
                 submitted = false;
             }

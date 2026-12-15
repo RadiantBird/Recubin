@@ -1144,3 +1144,9 @@
 - `--viewport-helper-regression` で矩形境界、負の画面原点、投影とピッキングの一致、2 倍の画素密度でのレイ一致を確認。Windows xmake Release の Studio、Engine、Test、Runtime、RuntimeCheck が成功。
 - ユーザーの `imgui.ini` があるディレクトリを作業ディレクトリとして指定し、保存レイアウトのアプリ内 capture を両 GPU で確認した。`tools/validation/sdl-input/validate-studio.ps1` で分離ウィンドウを生成し、Vulkan/D3D12 の capture が成功。ログと画像は `build/sdl-gpu-validation/item3-studio` に保存される。
 - 実モニター間の DPI 移動、OS IME の変換と確定、相対マウス、分離ウィンドウのリサイズ・最小化復帰・フォーカスは実機確認が残る。自動 capture と座標回帰はこれらの実操作を証明しない。次は複数 DPI の Windows 環境で README の手順を実施する。
+
+## 2026-12-15 項目3 分離ウィンドウの SDL 操作検証
+
+- Studio の UI automation に限定した SDL ライフサイクル検証を追加。分離ウィンドウのサイズ変更、最小化・復元と相対マウスモードの設定状態を確認し、元のサイズ・状態・モードへ戻す。通常起動では実行しない。
+- Windows xmake Release の Studio ビルドと `tools/validation/sdl-input/validate-studio.ps1` が成功。Vulkan/D3D12 の両方で分離 capture と SDL 状態検証が通過した。ログは `build/sdl-gpu-validation/item3-studio` に保存。
+- 両 GPU とも前面化後の SDL キーボードフォーカスは観測できなかった。相対マウスの設定状態は確認したが、実際のマウス移動、フォーカス移動、OS IME の変換・確定、異なる DPI の実モニター間移動は未確認。現在の端末はモニター1台。次は複数 DPI の Windows 環境で README の手順を実施する。

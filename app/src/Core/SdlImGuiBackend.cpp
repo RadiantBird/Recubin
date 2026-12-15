@@ -7,6 +7,7 @@
 
 #include <cstdint>
 
+#include <limits>
 #include <memory>
 
 namespace
@@ -242,6 +243,174 @@ bool SdlImGuiBackend::renderPlatformWindows(std::string& error, std::string_view
         error = "No drawable detached window with title " + std::string(captureTitle);
     }
     return error.empty();
+}
+
+bool SdlImGuiBackend::checkDetachedWindowLifecycle(std::string_view title, std::string& error)
+{
+    error.clear();
+    if (!m_initialized || m_context == nullptr) {
+        error = "ImGui SDL GPU renderer is not initialized";
+        return false;
+    }
+    if (title.empty()) {
+        error = "Detached window lifecycle validation requires a window title";
+        return false;
+    }
+
+    ImGuiContextGuard contextGuard(m_context);
+    SDL_Window* window = nullptr;
+    ImGuiViewport* matchingViewport = nullptr;
+    for (ImGuiViewport* viewport : ImGui::GetPlatformIO().Viewports) {
+        if (viewport == nullptr || viewport->PlatformHandle == nullptr) {
+            continue;
+        }
+        const SDL_WindowID id = platformWindowId(*viewport);
+        SDL_Window* candidate = SDL_GetWindowFromID(id);
+        const char* candidateTitle = candidate != nullptr ? SDL_GetWindowTitle(candidate) : nullptr;
+        if (candidate == nullptr || candidate == m_window || candidateTitle == nullptr ||
+            std::string_view(candidateTitle) != title) {
+            continue;
+        }
+        if (window != nullptr) {
+            error = "Multiple detached ImGui windows have title " + std::string(title);
+            return false;
+        }
+        window = candidate;
+        matchingViewport = viewport;
+    }
+    if (window == nullptr || matchingViewport == nullptr) {
+        error = "No detached ImGui window with title " + std::string(title);
+        return false;
+    }
+
+    int originalWidth = 0;
+    int originalHeight = 0;
+    if (!SDL_GetWindowSize(window, &originalWidth, &originalHeight) ||
+        originalWidth <= 0 || originalHeight <= 0) {
+        error = "Could not query detached window size: " + std::string(SDL_GetError());
+        return false;
+    }
+    const SDL_WindowFlags originalFlags = SDL_GetWindowFlags(window);
+    const bool originalMinimized = (originalFlags & SDL_WINDOW_MINIMIZED) != 0;
+    const bool originalMaximized = (originalFlags & SDL_WINDOW_MAXIMIZED) != 0;
+    const bool originalRelativeMouse = SDL_GetWindowRelativeMouseMode(window);
+    SDL_Window* originalFocus = SDL_GetKeyboardFocus();
+    const bool originalTextInput = SDL_TextInputActive(window);
+
+    auto restore = [&]() {
+        std::string restoreError;
+        if (!SDL_SetWindowSize(window, originalWidth, originalHeight)) {
+            restoreError = "restore size failed: " + std::string(SDL_GetError());
+        } else if (!SDL_SyncWindow(window)) {
+            restoreError = "restore synchronization failed: " + std::string(SDL_GetError());
+        }
+        const SDL_WindowFlags currentFlags = SDL_GetWindowFlags(window);
+        bool restoreWindowState = true;
+        if (originalMinimized && !(currentFlags & SDL_WINDOW_MINIMIZED)) {
+            restoreWindowState = SDL_MinimizeWindow(window);
+        } else if (originalMaximized && !(currentFlags & SDL_WINDOW_MAXIMIZED)) {
+            restoreWindowState = SDL_MaximizeWindow(window);
+        } else if (!originalMinimized && !originalMaximized &&
+                   (currentFlags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_MAXIMIZED))) {
+            restoreWindowState = SDL_RestoreWindow(window);
+        }
+        if (!restoreWindowState && restoreError.empty()) {
+            restoreError = "restore minimized state failed: " + std::string(SDL_GetError());
+        }
+        if (!SDL_SyncWindow(window) && restoreError.empty()) {
+            restoreError = "restore state synchronization failed: " + std::string(SDL_GetError());
+        }
+        int restoredWidth = 0;
+        int restoredHeight = 0;
+        if ((!SDL_GetWindowSize(window, &restoredWidth, &restoredHeight) ||
+             restoredWidth != originalWidth || restoredHeight != originalHeight) && restoreError.empty()) {
+            restoreError = "Detached window size was not restored";
+        }
+        const SDL_WindowFlags restoredFlags = SDL_GetWindowFlags(window);
+        constexpr SDL_WindowFlags stateFlags = SDL_WINDOW_MINIMIZED | SDL_WINDOW_MAXIMIZED;
+        if ((restoredFlags & stateFlags) != (originalFlags & stateFlags) && restoreError.empty()) {
+            restoreError = "Detached window state was not restored";
+        }
+        if (SDL_GetWindowRelativeMouseMode(window) != originalRelativeMouse &&
+            !SDL_SetWindowRelativeMouseMode(window, originalRelativeMouse) &&
+            restoreError.empty()) {
+            restoreError = "restore relative mouse mode failed: " + std::string(SDL_GetError());
+        }
+        if (originalFocus != nullptr && originalFocus != window &&
+            !SDL_RaiseWindow(originalFocus) && restoreError.empty()) {
+            restoreError = "restore keyboard focus failed: " + std::string(SDL_GetError());
+        }
+        return restoreError;
+    };
+    auto finish = [&](bool success, std::string detail) {
+        const std::string restoreError = restore();
+        if (!restoreError.empty()) {
+            if (!detail.empty()) {
+                detail += "; ";
+            }
+            detail += restoreError;
+            success = false;
+        }
+        error = detail;
+        return success;
+    };
+
+    const int testWidth = originalWidth == std::numeric_limits<int>::max()
+        ? originalWidth : originalWidth + 1;
+    const int testHeight = originalHeight == std::numeric_limits<int>::max()
+        ? originalHeight : originalHeight + 1;
+    if (!SDL_SetWindowSize(window, testWidth, testHeight)) {
+        return finish(false, "SDL_SetWindowSize failed: " + std::string(SDL_GetError()));
+    }
+    if (!SDL_SyncWindow(window)) {
+        return finish(false, "SDL_SyncWindow after resize failed: " + std::string(SDL_GetError()));
+    }
+    int resizedWidth = 0;
+    int resizedHeight = 0;
+    if (!SDL_GetWindowSize(window, &resizedWidth, &resizedHeight) ||
+        resizedWidth != testWidth || resizedHeight != testHeight) {
+        return finish(false, "Detached window resize was not applied (expected " +
+            std::to_string(testWidth) + "x" + std::to_string(testHeight) + ", got " +
+            std::to_string(resizedWidth) + "x" + std::to_string(resizedHeight) + ")");
+    }
+    if (!SDL_MinimizeWindow(window) || !SDL_SyncWindow(window)) {
+        return finish(false, "SDL_MinimizeWindow failed: " + std::string(SDL_GetError()));
+    }
+    if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) == 0) {
+        return finish(false, "SDL_MinimizeWindow did not set SDL_WINDOW_MINIMIZED");
+    }
+    if (!SDL_RestoreWindow(window) || !SDL_SyncWindow(window)) {
+        return finish(false, "SDL_RestoreWindow failed: " + std::string(SDL_GetError()));
+    }
+    if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0) {
+        return finish(false, "SDL_RestoreWindow left SDL_WINDOW_MINIMIZED set");
+    }
+    if (!SDL_RaiseWindow(window) || !SDL_SyncWindow(window)) {
+        return finish(false, "SDL_RaiseWindow failed: " + std::string(SDL_GetError()));
+    }
+    // Focus changes are delivered by the platform event pump.
+    const Uint64 focusDeadline = SDL_GetTicks() + 500;
+    while (SDL_GetKeyboardFocus() != window && SDL_GetTicks() < focusDeadline) {
+        SDL_PumpEvents();
+        SDL_Delay(10);
+    }
+    const bool focusReceived = SDL_GetKeyboardFocus() == window;
+
+    const bool toggledRelativeMouse = !originalRelativeMouse;
+    if (!SDL_SetWindowRelativeMouseMode(window, toggledRelativeMouse) ||
+        SDL_GetWindowRelativeMouseMode(window) != toggledRelativeMouse) {
+        return finish(false, "SDL relative mouse mode capability check failed: " +
+            std::string(SDL_GetError()));
+    }
+    // SDL_TextInputActive is intentionally observed only: starting/stopping it
+    // would alter IME state and cannot validate composition without user input.
+    const bool textInputRestored = SDL_TextInputActive(window) == originalTextInput;
+    if (!textInputRestored) {
+        return finish(false, "SDL text input state changed unexpectedly during lifecycle check");
+    }
+    std::string result = "SDL detached window resize/minimize/restore and relative mode state validation passed";
+    result += focusReceived ? "; keyboard focus received" : "; keyboard focus not observed";
+    return finish(true, result);
 }
 
 bool SdlImGuiBackend::ownsWindow(SDL_Window* window) const

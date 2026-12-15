@@ -56,7 +56,11 @@ Run `./tools/validation/sdl-input/validate-studio.ps1` from the repository root
 after the Windows Release build. It opens a visible Studio window for each GPU,
 creates a secondary viewport and captures the detached window through the GPU.
 Logs and captures are written under `build/sdl-gpu-validation/item3-studio`.
-The script uses ImGui automation and does not verify OS input or IME composition.
+The opt-in SDL lifecycle probe checks resize, minimize, restore and the relative
+mouse mode setting, then restores the window state. The log records whether SDL
+observed keyboard focus after raising the window. A successful state check does
+not establish real relative mouse movement, keyboard focus or IME composition.
+The script uses ImGui automation for opening the viewport.
 For a saved layout, launch Studio with the directory containing `imgui.ini`
 as its working directory. The same directory supplies `editor_settings.yaml`
 and relative asset paths.
