@@ -845,10 +845,23 @@ int main(int argc, char* argv[]) {
             if (SDL_GetWindowSize(nativeWindow, &width, &height) && width > 0 && height > 0 &&
                 SDL_GetWindowSizeInPixels(nativeWindow, &pixelWidth, &pixelHeight) &&
                 pixelWidth > 0 && pixelHeight > 0) {
-                user->setGameViewport(0, 0, static_cast<float>(width), static_cast<float>(height),
-                    static_cast<float>(pixelWidth) / pixelHeight, user->cpos,
+                ScreenGuiLayout::Rect physicalArea{
+                    0.0f, 0.0f, static_cast<float>(pixelWidth),
+                    static_cast<float>(pixelHeight)};
+                if (!selfCheck) {
+                    ScreenGuiLayout::lockedAspectArea(*workspace, physicalArea, physicalArea);
+                }
+                const float pixelScaleX = static_cast<float>(pixelWidth) / width;
+                const float pixelScaleY = static_cast<float>(pixelHeight) / height;
+                const ScreenGuiLayout::Rect logicalArea{
+                    physicalArea.x / pixelScaleX, physicalArea.y / pixelScaleY,
+                    physicalArea.w / pixelScaleX, physicalArea.h / pixelScaleY};
+                const float gameAspect = physicalArea.w / physicalArea.h;
+                user->setGameViewport(logicalArea.x, logicalArea.y,
+                    logicalArea.w, logicalArea.h, gameAspect, user->cpos,
                     user->forward, user->right, user->up,
-                    width * 0.5, height * 0.5, focused);
+                    logicalArea.x + logicalArea.w * 0.5,
+                    logicalArea.y + logicalArea.h * 0.5, focused);
             }
         }
         syncCharacterWorkspace();
@@ -1074,7 +1087,11 @@ int main(int argc, char* argv[]) {
                 ImGui::End();
                 ImGui::PopStyleVar();
                 ImGui::Render();
-                if (!sdlImGui->render(*ImGui::GetDrawData(), *frame.command,
+                ImDrawData* drawData = ImGui::GetDrawData();
+                GameGuiDrawing::setDrawDataViewport(
+                    *drawData, logicalAreaX, logicalAreaY,
+                    logicalAreaWidth, logicalAreaHeight);
+                if (!sdlImGui->render(*drawData, *frame.command,
                                       *sdlScene->colorTarget(), error, true)) {
                     RCBN_ERROR("SDL GPU runtime ImGui render failed: " << error);
                     if (!sdlWindow->submit(frame, nullptr, &error)) RCBN_ERROR(error);

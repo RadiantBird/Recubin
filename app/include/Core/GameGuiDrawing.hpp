@@ -40,4 +40,10 @@ void drawContent(ImDrawList* drawList, ScreenGuiObject* element,
                  float x, float y, float width, float height,
                  const Resources& resources = {});
 
+// Restrict ImGui's coordinate space to the logical game viewport while keeping
+// draw-list vertices in window coordinates. The SDL GPU backend uses these
+// fields for both its transform and clipping calculations.
+void setDrawDataViewport(ImDrawData& drawData, float x, float y,
+                         float width, float height);
+
 } // namespace GameGuiDrawing

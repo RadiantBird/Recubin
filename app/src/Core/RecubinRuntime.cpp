@@ -317,7 +317,23 @@ bool Engine::step(float deltaSeconds) {
             const unsigned drawHeight = static_cast<unsigned>((std::max)(1.0f, lockedArea.h));
             const Matrix4 projection = sdlSceneViewProjection(
                 *m_impl->user, static_cast<float>(drawWidth) / drawHeight);
-            if (!m_impl->sdlScene->draw(*m_impl->workspace, projection,
+            bool imguiFrameActive = false;
+            if (!m_impl->sdlImGui->beginFrame(renderError)) {
+                m_impl->error = "SDL ImGui frame failed: " + renderError;
+                m_impl->stopRequested = true;
+            } else {
+                m_impl->sdlGuiResources->prepareFonts(*m_impl->workspace);
+                ImGui::NewFrame();
+                imguiFrameActive = true;
+                if (!m_impl->sdlSurfaceGui->bake(
+                        *m_impl->workspace, *frame.command, *m_impl->sdlImGui,
+                        m_impl->sdlGuiResources->drawing(), renderError)) {
+                    m_impl->error = "SDL SurfaceGui bake failed: " + renderError;
+                    m_impl->stopRequested = true;
+                }
+            }
+            if (!m_impl->stopRequested &&
+                !m_impl->sdlScene->draw(*m_impl->workspace, projection,
                                         m_impl->user->cpos, m_impl->user->forward,
                                         m_impl->user->up, SDL_SCENE_FOV_Y_DEGREES, m_impl->effectTime, *frame.command,
                                         drawWidth, drawHeight, renderError, {},
@@ -325,88 +341,84 @@ bool Engine::step(float deltaSeconds) {
                 m_impl->error = "SDL scene draw failed: " + renderError;
                 m_impl->stopRequested = true;
             }
+            SDL_GPUTexture* colorTarget = nullptr;
             if (!m_impl->stopRequested) {
-                if (!m_impl->sdlImGui->beginFrame(renderError)) {
-                    m_impl->error = "SDL ImGui frame failed: " + renderError;
+                colorTarget = m_impl->sdlScene->colorTarget();
+                if (!colorTarget) {
+                    m_impl->error = "SDL scene draw produced no color target";
                     m_impl->stopRequested = true;
-                } else {
-                    m_impl->sdlGuiResources->prepareFonts(*m_impl->workspace);
-                    ImGui::NewFrame();
-                    if (!m_impl->sdlSurfaceGui->bake(
-                            *m_impl->workspace, *frame.command, *m_impl->sdlImGui,
-                            m_impl->sdlGuiResources->drawing(), renderError)) {
-                        m_impl->error = "SDL SurfaceGui bake failed: " + renderError;
-                        ImGui::EndFrame();
-                        m_impl->stopRequested = true;
-                    }
-                }
-                if (!m_impl->stopRequested && m_impl->sdlImGuiContext) {
-                    int logicalWidth = static_cast<int>(frameWidth);
-                    int logicalHeight = static_cast<int>(frameHeight);
-                    SDL_GetWindowSize(m_impl->sdlWindow->window(), &logicalWidth,
-                                      &logicalHeight);
-                    const float pixelScaleX = static_cast<float>(frameWidth) /
-                        static_cast<float>((std::max)(1, logicalWidth));
-                    const float pixelScaleY = static_cast<float>(frameHeight) /
-                        static_cast<float>((std::max)(1, logicalHeight));
-                    const GameGuiRenderContext context = GameGuiDrawing::makeContext(
-                        lockedArea.x / pixelScaleX, lockedArea.y / pixelScaleY,
-                        lockedArea.w / pixelScaleX, lockedArea.h / pixelScaleY,
-                        m_impl->user->cpos, m_impl->user->forward,
-                        m_impl->user->right, m_impl->user->up,
-                        static_cast<float>(drawWidth) / drawHeight, true);
-                    bool activated = false;
-                    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-                    ImGui::SetNextWindowSize(
-                        ImVec2(static_cast<float>((std::max)(1, logicalWidth)),
-                               static_cast<float>((std::max)(1, logicalHeight))),
-                        ImGuiCond_Always);
-                    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-                    ImGui::Begin("##RecubinRuntimeGui", nullptr,
-                        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
-                    GameGuiDrawing::draw(*m_impl->workspace, m_impl->user.get(), context,
-                        m_impl->sdlGuiResources->drawing(),
-                        [this, &activated](GuiButton* button) {
-                            if (button) {
-                                activated = true;
-                            }
-                            if (button && m_impl->luau) {
-                                m_impl->luau->onGuiButtonActivated(button);
-                            }
-                        }, SystemState::get().viewportFocused);
-                    if (SystemState::get().viewportFocused && !activated) {
-                        if (auto* button = m_impl->sdlSurfaceGui->clickedButton(
-                                *m_impl->workspace, context)) {
-                            activated = true;
-                            if (m_impl->luau) m_impl->luau->onGuiButtonActivated(button);
-                        }
-                    }
-                    if (m_impl->chatService && m_impl->system->UseNetwork) {
-                        m_impl->chatOverlay.render(*m_impl->chatService,
-                            lockedArea.x / pixelScaleX, lockedArea.y / pixelScaleY,
-                            lockedArea.w / pixelScaleX, lockedArea.h / pixelScaleY);
-                    }
-                    ImGui::End();
-                    ImGui::PopStyleVar();
-                    ImGui::Render();
-                    if (!m_impl->sdlImGui->render(*ImGui::GetDrawData(), *frame.command,
-                                                  *m_impl->sdlScene->colorTarget(),
-                                                  renderError, true)) {
-                        m_impl->error = "SDL ImGui render failed: " + renderError;
-                        m_impl->stopRequested = true;
-                    }
                 }
             }
-            if (frame.swapchain) {
-                if (!clearSdlTarget(*frame.command, *frame.swapchain, renderError)) {
-                    m_impl->error = renderError;
+            if (m_impl->stopRequested) {
+                if (imguiFrameActive) ImGui::EndFrame();
+            } else {
+                int logicalWidth = static_cast<int>(frameWidth);
+                int logicalHeight = static_cast<int>(frameHeight);
+                SDL_GetWindowSize(m_impl->sdlWindow->window(), &logicalWidth,
+                                  &logicalHeight);
+                const float pixelScaleX = static_cast<float>(frameWidth) /
+                    static_cast<float>((std::max)(1, logicalWidth));
+                const float pixelScaleY = static_cast<float>(frameHeight) /
+                    static_cast<float>((std::max)(1, logicalHeight));
+                const GameGuiRenderContext context = GameGuiDrawing::makeContext(
+                    lockedArea.x / pixelScaleX, lockedArea.y / pixelScaleY,
+                    lockedArea.w / pixelScaleX, lockedArea.h / pixelScaleY,
+                    m_impl->user->cpos, m_impl->user->forward,
+                    m_impl->user->right, m_impl->user->up,
+                    static_cast<float>(drawWidth) / drawHeight, true);
+                bool activated = false;
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(
+                    ImVec2(static_cast<float>((std::max)(1, logicalWidth)),
+                           static_cast<float>((std::max)(1, logicalHeight))),
+                    ImGuiCond_Always);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+                ImGui::Begin("##RecubinRuntimeGui", nullptr,
+                    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
+                GameGuiDrawing::draw(*m_impl->workspace, m_impl->user.get(), context,
+                    m_impl->sdlGuiResources->drawing(),
+                    [this, &activated](GuiButton* button) {
+                        if (button) {
+                            activated = true;
+                        }
+                        if (button && m_impl->luau) {
+                            m_impl->luau->onGuiButtonActivated(button);
+                        }
+                    }, SystemState::get().viewportFocused);
+                if (SystemState::get().viewportFocused && !activated) {
+                    if (auto* button = m_impl->sdlSurfaceGui->clickedButton(
+                            *m_impl->workspace, context)) {
+                        activated = true;
+                        if (m_impl->luau) m_impl->luau->onGuiButtonActivated(button);
+                    }
+                }
+                if (m_impl->chatService && m_impl->system->UseNetwork) {
+                    m_impl->chatOverlay.render(*m_impl->chatService,
+                        lockedArea.x / pixelScaleX, lockedArea.y / pixelScaleY,
+                        lockedArea.w / pixelScaleX, lockedArea.h / pixelScaleY);
+                }
+                ImGui::End();
+                ImGui::PopStyleVar();
+                ImGui::Render();
+                ImDrawData& drawData = *ImGui::GetDrawData();
+                GameGuiDrawing::setDrawDataViewport(
+                    drawData, context.viewportX, context.viewportY,
+                    context.viewportWidth, context.viewportHeight);
+                if (!m_impl->sdlImGui->render(drawData, *frame.command,
+                                             *colorTarget, renderError, true)) {
+                    m_impl->error = "SDL ImGui render failed: " + renderError;
                     m_impl->stopRequested = true;
-                } else {
-                    blitSdlTarget(*frame.command, *m_impl->sdlScene->colorTarget(),
-                        *frame.swapchain, drawWidth, drawHeight,
-                        static_cast<unsigned>(lockedArea.x), static_cast<unsigned>(lockedArea.y),
-                        drawWidth, drawHeight);
+                } else if (frame.swapchain) {
+                    if (!clearSdlTarget(*frame.command, *frame.swapchain, renderError)) {
+                        m_impl->error = renderError;
+                        m_impl->stopRequested = true;
+                    } else {
+                        blitSdlTarget(*frame.command, *colorTarget, *frame.swapchain,
+                            drawWidth, drawHeight,
+                            static_cast<unsigned>(lockedArea.x), static_cast<unsigned>(lockedArea.y),
+                            drawWidth, drawHeight);
+                    }
                 }
             }
             if (!m_impl->sdlWindow->submit(frame, nullptr, &renderError)) {

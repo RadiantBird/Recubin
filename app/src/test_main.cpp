@@ -11785,6 +11785,17 @@ static int runGuiViewportEditRegression() {
         expect(sameRect(pillar, 120.0f, 0.0f, 720.0f, 540.0f), "a 4:3 base in a 16:9 window gets side bars");
         const ScreenGuiLayout::Rect boxed = ScreenGuiLayout::letterbox({10.0f, 20.0f, 800.0f, 800.0f}, Vector2(1920.0f, 1080.0f));
         expect(sameRect(boxed, 10.0f, 195.0f, 800.0f, 450.0f), "a 16:9 base in a square window gets top and bottom bars");
+        ImDrawData drawData{};
+        drawData.FramebufferScale = ImVec2(2.f, 2.f);
+        for (const auto& area : {pillar, boxed}) {
+            GameGuiDrawing::setDrawDataViewport(drawData, area.x / 2.f, area.y / 2.f,
+                                                 area.w / 2.f, area.h / 2.f);
+            expect(drawData.DisplayPos.x * drawData.FramebufferScale.x == area.x &&
+                   drawData.DisplayPos.y * drawData.FramebufferScale.y == area.y &&
+                   drawData.DisplaySize.x * drawData.FramebufferScale.x == area.w &&
+                   drawData.DisplaySize.y * drawData.FramebufferScale.y == area.h,
+                   "ImGui maps the logical viewport to the letterboxed pixel target at 2x DPI");
+        }
 
         auto system = std::make_shared<System>();
         system->BaseResolution = Vector2(800.0f, 600.0f);

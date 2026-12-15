@@ -11,6 +11,7 @@
 #include "include/Instances/FontFile.hpp"
 #include "include/Core/User.hpp"
 #include "include/Util/AssetPath.hpp"
+#include "include/Util/AssetGuard.hpp"
 #include "include/Util/FrameProfiler.hpp"
 #include "include/imgui/imgui.h"
 
@@ -559,11 +560,19 @@ void draw(Workspace& workspace, User* user, const GameGuiRenderContext& context,
             context.viewportY + context.viewportHeight * 0.5f - origin.y,
             context.viewportWidth > 0.0f && context.viewportHeight > 0.0f);
     }
+    const auto viewportActivation = [&](GuiButton* button) {
+        const ImVec2 mouse = ImGui::GetMousePos();
+        const ScreenGuiLayout::Rect area{context.viewportX, context.viewportY,
+                                         context.viewportWidth, context.viewportHeight};
+        if (onButtonActivated && area.contains(mouse.x, mouse.y)) {
+            onButtonActivated(button);
+        }
+    };
     drawScreenGuiShared(workspace, context.viewportX, context.viewportY,
                         context.viewportWidth, context.viewportHeight,
-                        context.uniformPixelScale, resources, onButtonActivated,
+                        context.uniformPixelScale, resources, viewportActivation,
                         inputEnabled);
-    drawWorldGuiShared(workspace, context, onButtonActivated, resources, inputEnabled);
+    drawWorldGuiShared(workspace, context, viewportActivation, resources, inputEnabled);
     if (user) {
         drawToolHotbar(*user, context.viewportX, context.viewportY,
                        context.viewportWidth, context.viewportHeight);
@@ -578,6 +587,12 @@ void drawContent(ImDrawList* drawList, ScreenGuiObject* element,
         return;
     }
     drawGuiContent(drawList, element, x, y, width, height, nullptr, resources);
+}
+
+void setDrawDataViewport(ImDrawData& drawData, float x, float y,
+                         float width, float height) {
+    drawData.DisplayPos = ImVec2(x, y);
+    drawData.DisplaySize = ImVec2(width, height);
 }
 
 } // namespace GameGuiDrawing
@@ -619,6 +634,9 @@ std::filesystem::path customFontPath(GuiObject& object) {
 
 // ImGui's narrow fopen path cannot open Unicode FontFile paths on Windows.
 ImFont* addCustomFont(const std::filesystem::path& fontPath) {
+    const std::string storedPath = AssetPath::toStored(fontPath);
+    if (!AssetGuard::allow(storedPath)) return nullptr;
+
     std::ifstream input(fontPath, std::ios::binary | std::ios::ate);
     if (!input) return nullptr;
 
