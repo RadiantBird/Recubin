@@ -587,7 +587,6 @@ void EditorManager::render() {
 
 void EditorManager::openSecondaryViewport(Workspace* ws) {
     if (!ws) return;
-    auto wsSp = std::static_pointer_cast<Workspace>(ws->shared_from_this());
     auto panel = std::make_unique<ViewportPanel>();
     panel->isOpen = true;
     panel->setSceneRenderer(viewportPanel ? viewportPanel->sceneRenderer() : nullptr);
@@ -606,6 +605,13 @@ void EditorManager::openSecondaryViewport(Workspace* ws) {
     panel->m_useOwnCamera = true;
     panel->initOwnCameraFrom(*m_user);
     secondaryViewports.push_back(std::move(panel));
+}
+
+void EditorManager::closeSecondaryViewports() {
+    for (const auto& viewport : secondaryViewports) {
+        ViewportFocusManager::getInstance().onViewportDestroyed(viewport.get());
+    }
+    secondaryViewports.clear();
 }
 
 bool EditorManager::isAnyViewportHovered() const {

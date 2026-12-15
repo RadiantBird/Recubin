@@ -590,6 +590,10 @@ private:
         m_editor->hierarchyPanel->onOpenSecondaryViewport = [this](Workspace* workspace) {
             m_editor->openSecondaryViewport(workspace);
         };
+        const char* lifecycleValidation = std::getenv("RECUBIN_VALIDATE_SDL_WINDOW_LIFECYCLE");
+        if (GuiAutomation::enabled() && lifecycleValidation && std::string_view(lifecycleValidation) == "1") {
+            m_editor->openSecondaryViewport(m_workspace.get());
+        }
         m_editorOwner = std::move(editor);
         RCBN_LOG("Editor initialized.");
 
@@ -630,6 +634,8 @@ private:
 
     void releaseEditorSceneReferences()
     {
+        // Secondary viewports borrow their workspace and must close before it is replaced.
+        m_editor->closeSecondaryViewports();
         // Undo や Clipboard が旧 Workspace の Instance を保持しないよう先に解放する。
         m_editor->hierarchyPanel->selectedInstance = nullptr;
         m_editor->m_history.clear();
@@ -1497,6 +1503,7 @@ private:
                     platformError = lifecycleError;
                 } else {
                     RCBN_LOG(lifecycleError);
+                    m_editor->requestNewScene();
                 }
             }
             if (captureDetached) {

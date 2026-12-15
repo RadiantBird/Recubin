@@ -8105,6 +8105,12 @@ int runUserInputControlsRegression() {
     user->processInput(nullptr, 1.0f / 60.0f, false, false, true, false);
     expect(!user->isMouseLockEnabled() && !input->mouseCaptured,
            "viewport focus loss releases MouseLock capture");
+    user->beginExternalCameraDrag();
+    expect(input->mouseCaptured, "secondary camera drag captures the mouse");
+    user->endExternalCameraDrag();
+    expect(!input->mouseCaptured, "ending secondary camera drag releases capture");
+    user->endExternalCameraDrag();
+    expect(!input->mouseCaptured, "ending secondary camera drag again leaves capture released");
     user->setProperty("CameraInputEnabled", on);
     user->processInput(nullptr, 1.0f / 60.0f, true, true, true, false);
     expect(user->setMouseLockEnabled(true), "MouseLock can be restored after focus returns");

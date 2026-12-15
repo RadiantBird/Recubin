@@ -35,7 +35,7 @@ ViewportPanel::ViewportPanel()
 }
 
 ViewportPanel::~ViewportPanel() {
-    if (m_ownCamDragging && user) user->endExternalCameraDrag();
+    endOwnCameraDrag();
     if (m_sceneRenderer) {
         m_sceneRenderer->removeViewport(*this);
         m_sceneRenderer = nullptr;
@@ -80,6 +80,7 @@ void ViewportPanel::onRender() {
 
     if (!ImGui::Begin(title.c_str(), &isOpen,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        endOwnCameraDrag();
         ImGui::PopStyleVar();
         ImGui::End();
         return;
@@ -289,12 +290,21 @@ void ViewportPanel::updateViewportFocus() {
     }
 }
 
+void ViewportPanel::endOwnCameraDrag() {
+    if (!m_ownCamDragging) return;
+    if (user) user->endExternalCameraDrag();
+    m_ownCamDragging = false;
+}
+
 void ViewportPanel::updateOwnCameraInput() {
     if (m_useOwnCamera) {
         ImGuiIO& io = ImGui::GetIO();
         // 右ドラッグで視点回転（プライマリと同じカーソルロック+アンカー方式）
         bool rightDown = ImGui::IsMouseDown(ImGuiMouseButton_Right);
-        if (!m_ownCamDragging) {
+        const bool windowFocused = !io.AppFocusLost && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+        if (!windowFocused) {
+            endOwnCameraDrag();
+        } else if (!m_ownCamDragging) {
             if (isHoveringViewport && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
                 user->beginExternalCameraDrag();
                 m_ownCamDragging = true;
@@ -307,8 +317,7 @@ void ViewportPanel::updateOwnCameraInput() {
             if (m_camPitch >  89.0f) m_camPitch =  89.0f;
             if (m_camPitch < -89.0f) m_camPitch = -89.0f;
         } else {
-            user->endExternalCameraDrag();
-            m_ownCamDragging = false;
+            endOwnCameraDrag();
         }
         // フォーカス中はWASD+E/Qで移動
         // Ctrl押下中はショートカット(Ctrl+S等)と衝突するので移動しない

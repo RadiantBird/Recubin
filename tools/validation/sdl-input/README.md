@@ -60,7 +60,8 @@ The opt-in SDL lifecycle probe checks resize, minimize, restore and the relative
 mouse mode setting, then restores the window state. The log records whether SDL
 observed keyboard focus after raising the window. A successful state check does
 not establish real relative mouse movement, keyboard focus or IME composition.
-The script uses ImGui automation for opening the viewport.
+The opt-in probe opens the viewport through the editor's normal creation path,
+then requests a new scene and checks that the old detached viewport closes.
 For a saved layout, launch Studio with the directory containing `imgui.ini`
 as its working directory. The same directory supplies `editor_settings.yaml`
 and relative asset paths.

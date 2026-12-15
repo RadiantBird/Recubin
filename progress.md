@@ -1150,3 +1150,10 @@
 - Studio の UI automation に限定した SDL ライフサイクル検証を追加。分離ウィンドウのサイズ変更、最小化・復元と相対マウスモードの設定状態を確認し、元のサイズ・状態・モードへ戻す。通常起動では実行しない。
 - Windows xmake Release の Studio ビルドと `tools/validation/sdl-input/validate-studio.ps1` が成功。Vulkan/D3D12 の両方で分離 capture と SDL 状態検証が通過した。ログは `build/sdl-gpu-validation/item3-studio` に保存。
 - 両 GPU とも前面化後の SDL キーボードフォーカスは観測できなかった。相対マウスの設定状態は確認したが、実際のマウス移動、フォーカス移動、OS IME の変換・確定、異なる DPI の実モニター間移動は未確認。現在の端末はモニター1台。次は複数 DPI の Windows 環境で README の手順を実施する。
+
+## 2026-12-15 項目3 分離画面の入力とシーン切り替え
+
+- 分離カメラの右ドラッグ中に画面が折りたたまれた場合やフォーカスを失った場合に、マウス捕捉を解除する。破棄時も同じ終了処理を使う。
+- シーン置換前に分離画面を閉じ、フォーカス管理の参照を解除する。分離画面が解放済み Workspace を参照する経路を除いた。
+- Studio 検証でメニューの模擬クリックが時折失敗したため、検証時は通常の分離画面生成関数を直接呼ぶ。キャプチャ後に新規シーンを要求し、旧分離画面が消えることを両 GPU の UI 状態で確認する。
+- Windows xmake Release の Studio/Test ビルド、`--user-input-controls-regression`、`--viewport-helper-regression`、`validate-studio.ps1` が成功。SDL フォーカス取得は両 GPU で観測できず、実際の相対マウス移動、OS IME 変換・確定、異なる DPI のモニター間移動は引き続き未確認。次は対応する実機操作で確認する。

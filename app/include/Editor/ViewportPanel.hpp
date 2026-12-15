@@ -202,6 +202,7 @@ private:
     ViewportImage renderScene(const ViewportRenderDesc& request);
     void updateViewportFocus();
     void updateOwnCameraInput();
+    void endOwnCameraDrag();
     bool updateTerrainBrush(const ViewportLayout& layout);
     bool updateWeldMode(const ViewportLayout& layout);
     // 画面GUIの選択・ドラッグ移動・選択枠（GUIタブ中のみ操作を受け付ける）

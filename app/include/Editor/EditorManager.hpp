@@ -86,6 +86,7 @@ public:
     // セカンダリビューポート（複数可）
     std::vector<std::unique_ptr<ViewportPanel>> secondaryViewports;
     void openSecondaryViewport(Workspace* ws);
+    void closeSecondaryViewports();
 
     bool isAnyViewportHovered() const;
     Instance* getSelectedInstance();

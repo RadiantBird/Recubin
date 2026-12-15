@@ -57,20 +57,23 @@ foreach ($driver in @('vulkan', 'direct3d12')) {
     $stdout = $process.StandardOutput.ReadToEndAsync()
     $stderr = $process.StandardError.ReadToEndAsync()
     try {
-        foreach ($command in @('wait_frames 60', 'focus_window ###Explorer', 'wait_frames 10',
-            'move Explorer/Node/System\Workspace', 'wait_frames 10',
-            'right_click Explorer/Node/System\Workspace', 'wait_frames 10',
-            'wait Explorer/Context/OpenInNewViewport 120', 'click Explorer/Context/OpenInNewViewport', 'wait_frames 60',
-            "capture_window `"Viewport: Workspace`" `"$capture`"", 'quit')) {
+        foreach ($command in @('wait_frames 60', 'state',
+            "capture_window `"Viewport: Workspace`" `"$capture`"",
+            'wait_frames 30', 'state', 'quit')) {
             $process.StandardInput.WriteLine($command)
         }
         $process.StandardInput.Flush()
         if (!$process.WaitForExit(30000)) { throw "Studio timed out on $driver" }
         $log = $stdout.Result
         $log | Set-Content -LiteralPath (Join-Path $OutputDirectory "detached-$driver.log")
+        $states = @([regex]::Matches($log, '(?m)^\[UIAUTO\] OK state (.+)$') | ForEach-Object {
+            $_.Groups[1].Value | ConvertFrom-Json
+        })
         if ($process.ExitCode -ne 0 -or $log.Contains('[UIAUTO] ERROR') -or
             !$log.Contains('[UIAUTO] OK capture') -or
             !$log.Contains('SDL detached window resize/minimize/restore and relative mode state validation passed') -or
+            $states.Count -ne 2 -or !($states[0].windows -contains '###SecVP_1') -or
+            ($states[1].windows -contains '###SecVP_1') -or
             !(Test-Path -LiteralPath $capture)) {
             throw "Detached capture failed on $driver (exit $($process.ExitCode)). $($stderr.Result) $log"
         }
