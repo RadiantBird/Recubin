@@ -10,7 +10,6 @@ static const bool s_textButtonRegistered = []{
         GuiContentProps::textXAlignment<&TextButton::m_text>(),
         GuiContentProps::textYAlignment<&TextButton::m_text>(),
         GuiContentProps::textScaled    <&TextButton::m_text>(),
-        field<&ScreenGuiObject::FontSize>("FontSize", 0, 200, 1),  // 0 = 既定サイズ
     });
     return true;
 }();

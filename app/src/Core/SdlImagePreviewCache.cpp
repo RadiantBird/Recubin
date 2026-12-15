@@ -3,9 +3,33 @@
 #include <Core/RgbaImage.hpp>
 #include <Core/SdlBasicRenderer.hpp>
 #include <Util/AssetPath.hpp>
+#include <Util/Sha256.hpp>
 
 #include <algorithm>
 #include <cstdint>
+#include <fstream>
+#include <iterator>
+
+namespace {
+
+bool readContentSignature(const std::filesystem::path& file,
+                          std::string& signature, std::string& error) {
+    std::ifstream input(file, std::ios::binary);
+    if (!input) {
+        error = "Could not read image " + file.string();
+        return false;
+    }
+    const std::string bytes((std::istreambuf_iterator<char>(input)),
+                            std::istreambuf_iterator<char>());
+    if (input.bad()) {
+        error = "Could not read image " + file.string();
+        return false;
+    }
+    signature = Sha256::hex(bytes.data(), bytes.size());
+    return true;
+}
+
+}
 
 SdlImagePreviewCache::SdlImagePreviewCache(SDL_GPUDevice& device) : m_device(&device) {}
 
@@ -79,39 +103,35 @@ bool SdlImagePreviewCache::imagePreview(const std::string& storedPath, ImTexture
         error = entry.error;
         return false;
     }
-    const auto timestamp = exists ? std::filesystem::last_write_time(file, ec)
-                                  : std::filesystem::file_time_type{};
-    const auto size = exists ? std::filesystem::file_size(file, ec) : 0;
-    if (ec) {
-        entry.error = "Could not inspect image " + key + ": " + ec.message();
-        entry.hasSignature = false;
-        if (entry.texture) m_retired.push_back(entry.texture);
-        entry.texture = nullptr;
-        error = entry.error;
-        return false;
-    }
-    if (entry.hasSignature && !entry.retryUpload && exists == entry.exists &&
-        timestamp == entry.timestamp && size == entry.size) {
-        error = entry.error;
-        if (!entry.texture) return false;
-        texture = ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(entry.texture)));
-        width = entry.width;
-        height = entry.height;
-        return true;
-    }
-
-    entry.exists = exists;
-    entry.timestamp = timestamp;
-    entry.size = size;
     entry.hasSignature = true;
     if (!exists) {
         entry.error = "Image file is missing: " + key;
+        entry.contentSignature.clear();
         if (entry.texture) m_retired.push_back(entry.texture);
         entry.texture = nullptr;
         entry.retryUpload = false;
         error = entry.error;
         return false;
     }
+
+    std::string contentSignature;
+    std::string signatureError;
+    if (!readContentSignature(file, contentSignature, signatureError)) {
+        entry.error = signatureError;
+        if (entry.texture) m_retired.push_back(entry.texture);
+        entry.texture = nullptr;
+        entry.contentSignature.clear();
+        error = entry.error;
+        return false;
+    }
+    if (entry.texture && !entry.retryUpload && entry.contentSignature == contentSignature) {
+        entry.error.clear();
+        texture = ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(entry.texture)));
+        width = entry.width;
+        height = entry.height;
+        return true;
+    }
+    entry.contentSignature = std::move(contentSignature);
 
     RgbaImage image;
     std::string decodeError;

@@ -436,6 +436,9 @@ static void drawWorldGuiShared(Workspace& ws, const GameGuiRenderContext& contex
 
             if (pp) {
                 float promptScale = worldSizeMode ? (std::min)(childScaleX, childScaleY) : 1.0f;
+                ImFont* promptFont = resources.font
+                    ? resources.font(pp) : ImGui::GetFont();
+                if (!promptFont) promptFont = ImGui::GetFont();
                 const Color4& bg = pp->BackgroundColor;
                 ImU32 bgCol = IM_COL32((int)(bg.r*255),(int)(bg.g*255),(int)(bg.b*255),(int)(bg.a*255));
                 dl->AddRectFilled(ImVec2(panelX, panelY), ImVec2(panelX+pw, panelY+ph), bgCol, 8.0f * promptScale);
@@ -443,20 +446,24 @@ static void drawWorldGuiShared(Workspace& ws, const GameGuiRenderContext& contex
                             8.0f * promptScale, 0, 1.5f * promptScale);
 
                 float textY = panelY + 8.0f * promptScale;
-                float promptFontSize = ImGui::GetFontSize() * promptScale;
+                const float promptFontSizeBase = pp->FontSize > 0.0f
+                    ? pp->FontSize : ImGui::GetFontSize();
+                const float promptFontSize = promptFontSizeBase * promptScale;
                 if (!pp->ObjectText.empty()) {
-                    ImVec2 baseTextSize = ImGui::CalcTextSize(pp->ObjectText.c_str());
+                    ImVec2 baseTextSize = promptFont->CalcTextSizeA(
+                        promptFontSizeBase, FLT_MAX, 0.0f, pp->ObjectText.c_str());
                     ImVec2 textSize(baseTextSize.x * promptScale, baseTextSize.y * promptScale);
-                    dl->AddText(ImGui::GetFont(), promptFontSize,
+                    dl->AddText(promptFont, promptFontSize,
                                 ImVec2(panelX + (pw - textSize.x)*0.5f, textY),
                                 IM_COL32(200,200,200,255), pp->ObjectText.c_str());
                     textY += textSize.y + 4.0f * promptScale;
                 }
 
                 std::string actionStr = "[" + pp->KeyboardKeyCode + "] " + pp->ActionText;
-                ImVec2 baseActionSize = ImGui::CalcTextSize(actionStr.c_str());
+                ImVec2 baseActionSize = promptFont->CalcTextSizeA(
+                    promptFontSizeBase, FLT_MAX, 0.0f, actionStr.c_str());
                 ImVec2 actionSize(baseActionSize.x * promptScale, baseActionSize.y * promptScale);
-                dl->AddText(ImGui::GetFont(), promptFontSize,
+                dl->AddText(promptFont, promptFontSize,
                             ImVec2(panelX + (pw - actionSize.x)*0.5f, textY),
                             IM_COL32(255,255,255,255), actionStr.c_str());
 
@@ -603,7 +610,7 @@ GameGuiRenderContext makeContext(
     return context;
 }
 
-std::filesystem::path customFontPath(ScreenGuiObject& object) {
+std::filesystem::path customFontPath(GuiObject& object) {
     if (object.FontFile.empty()) return {};
     auto* file = findFontFile(sceneRoot(&object), object.FontFile);
     if (!file || file->Path.empty()) return {};

@@ -27,9 +27,7 @@ private:
         SDL_GPUTexture* texture = nullptr;
         int width = 0;
         int height = 0;
-        std::filesystem::file_time_type timestamp{};
-        std::uintmax_t size = 0;
-        bool exists = false;
+        std::string contentSignature;
         bool hasSignature = false;
         bool retryUpload = false;
         std::uint64_t lastUsedFrame = 0;

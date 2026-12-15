@@ -1,0 +1,135 @@
+Root:
+  Properties:
+    BaseResolution: [1920, 1080]
+    UseNetwork: false
+    AutoSpawnPlayerCharacter: true
+    DefaultCameraMode: Character
+    ScriptLoopTimeoutSeconds: 2
+  Children:
+    - ClassName: Users
+      Name: Users
+      Children:
+        - ClassName: Lighting
+          Name: Lighting
+          Properties:
+            Brightness: 1.5
+        - ClassName: Sun
+          Name: Sun
+          Properties:
+            Angle: [90, 55]
+        - ClassName: User
+          Name: User
+          Properties:
+            ControlMode: Character
+            CameraDistance: 1
+            Speed: 0.25
+    - ClassName: Workspace
+      Name: Workspace
+      Properties:
+        Gravity: [0, -196.2, 0]
+        PhysicsEnabled: true
+        PhysicsSubsteps: 8
+      Children:
+        - ClassName: Cube
+          Name: InputValidationFloor
+          Properties:
+            Position: [0, -0.5, -4]
+            Size: [40, 1, 40]
+            Color: [0.35, 0.38, 0.42, 1]
+            Anchored: true
+            CanCollide: true
+        - ClassName: SpawnLocation
+          Name: InputValidationSpawn
+          Properties:
+            Position: [0, 0.1, 0]
+            Size: [3, 0.2, 3]
+            Anchored: true
+            CanCollide: true
+            Enabled: true
+        - ClassName: TextLabel
+          Name: InputValidationStatus
+          Properties:
+            Size: [760, 70]
+            Norm: Pixel
+            Position: [40, 40]
+            Active: false
+            Visible: true
+            BackgroundColor: [0.05, 0.05, 0.08, 0.92]
+            Text: "SDL INPUT FIXTURE: click the two buttons, then press E near the prompt"
+            TextColor: [1, 1, 1, 1]
+            FontSize: 0
+        - ClassName: TextButton
+          Name: ScreenInputButton
+          Properties:
+            Size: [360, 150]
+            Norm: Pixel
+            Position: [40, 140]
+            Active: true
+            Visible: true
+            BackgroundColor: [0.08, 0.42, 0.82, 1]
+            Text: "SCREEN GUI\nreal SDL click"
+            TextColor: [1, 1, 1, 1]
+            FontSize: 0
+        - ClassName: Cube
+          Name: SurfaceInputTarget
+          Properties:
+            Position: [-3, 2.5, -8]
+            Size: [6, 5, 0.5]
+            Color: [0.18, 0.22, 0.28, 1]
+            Anchored: true
+            CanCollide: true
+            CastShadow: true
+          Children:
+            - ClassName: SurfaceGui
+              Name: SurfaceInputGui
+              Properties:
+                Size: [600, 400]
+                Norm: Pixel
+                Active: true
+                Visible: true
+                BackgroundColor: [0, 0, 0, 0]
+                Face: Back
+              Children:
+                - ClassName: TextButton
+                  Name: SurfaceInputButton
+                  Properties:
+                    Size: [560, 340]
+                    Norm: Pixel
+                    Position: [20, 20]
+                    Active: true
+                    Visible: true
+                    BackgroundColor: [0.88, 0.33, 0.08, 0.8]
+                    Text: "SURFACE GUI\nreal SDL click"
+                    TextColor: [1, 1, 1, 1]
+                    FontSize: 0
+        - ClassName: Cube
+          Name: ProximityInputTarget
+          Properties:
+            Position: [4, 1.5, -5]
+            Size: [2, 3, 2]
+            Color: [0.16, 0.62, 0.25, 1]
+            Anchored: true
+            CanCollide: true
+            CastShadow: true
+          Children:
+            - ClassName: ProximityPrompt
+              Name: ProximityInputPrompt
+              Properties:
+                Size: [260, 100]
+                Norm: Pixel
+                Active: true
+                Visible: true
+                BackgroundColor: [0.08, 0.08, 0.08, 0.9]
+                KeyboardKeyCode: E
+                HoldDuration: 0
+                MaxActivationDistance: 10
+                Enabled: true
+                ActionText: "Trigger SDL prompt"
+                ObjectText: "Input fixture"
+                Font: DotGothic16
+                FontSize: 28
+        - ClassName: Script
+          Name: SdlInputSignals
+          Properties:
+            ContentPath: tools/validation/sdl-input/signals.luau
+            Enabled: true

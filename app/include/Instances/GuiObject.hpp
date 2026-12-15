@@ -4,6 +4,12 @@
 #include <Math/Vector2.hpp>
 #include <Util/Color4.hpp>
 
+enum class SystemFont {
+    Default = 0,
+    DotGothic16 = 1,
+    MPlus = 2,
+};
+
 // GuiObject — 画面GUI(ScreenGuiObject)とワールドGUI(WorldGuiObject)の共通基底。
 // 表示/配置の共通プロパティを一元管理する（ファクトリ非登録の抽象基底）。
 class GuiObject : public Instance {
@@ -14,6 +20,10 @@ public:
     bool    Visible         = true;
     Color4  BackgroundColor = {1.f, 1.f, 1.f, 1.f};
     int     ZIndex          = 0;
+    float   FontSize        = 0.f;
+    bool    UseFontFile     = false;
+    SystemFont Font         = SystemFont::Default;
+    std::string FontFile;
 
     float getTransparency() const    { return 1.f - BackgroundColor.a; }
     void  setTransparency(float t)   { BackgroundColor.a = 1.f - t; }

@@ -1203,13 +1203,13 @@ static void collectAnimations(Instance* node, std::vector<std::shared_ptr<Animat
 }
 
 static const PropertyDesc* screenGuiFontProperty() {
-    for (const auto& desc : PropertyRegistry::schemaFor("ScreenGuiObject")) {
+    for (const auto& desc : PropertyRegistry::schemaFor("GuiObject")) {
         if (desc.name == "Font") return &desc;
     }
     return nullptr;
 }
 
-static void drawSystemFontSelection(ScreenGuiObject* gui, CommandHistory* history) {
+static void drawSystemFontSelection(GuiObject* gui, CommandHistory* history) {
     if (!gui) return;
     const PropertyDesc* desc = screenGuiFontProperty();
     if (!desc) return;
@@ -1235,12 +1235,12 @@ static void drawSystemFontSelection(ScreenGuiObject* gui, CommandHistory* histor
     ImGui::EndCombo();
 }
 
-static void drawFontSelection(ScreenGuiObject* gui,
+static void drawFontSelection(GuiObject* gui,
                               CommandHistory* history,
                               PickerState* picker) {
     if (!gui) return;
     if (gui->UseFontFile) {
-        for (const auto& desc : PropertyRegistry::schemaFor("ScreenGuiObject")) {
+        for (const auto& desc : PropertyRegistry::schemaFor("GuiObject")) {
             if (desc.name == "FontFile") {
                 drawInstanceReferenceField(gui, desc, history, picker);
                 break;
@@ -1975,6 +1975,9 @@ void PropertiesPanel::onRender() {
     }
     if (inst->getClassName() == "TextButton") {
         drawFontSelection(static_cast<ScreenGuiObject*>(inst), m_history, m_picker);
+    }
+    if (inst->getClassName() == "ProximityPrompt") {
+        drawFontSelection(static_cast<ProximityPrompt*>(inst), m_history, m_picker);
     }
     if (inst->getClassName() == "NumberValue") {
         ImGui::SeparatorText("NumberValue");

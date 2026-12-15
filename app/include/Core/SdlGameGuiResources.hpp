@@ -11,6 +11,7 @@
 
 class Workspace;
 class ScreenGuiObject;
+class GuiObject;
 struct ImFont;
 
 // GPU-owned assets used by the game GUI draw list.  The owner is kept separate
@@ -44,7 +45,7 @@ private:
     std::unordered_set<std::wstring> m_warnedFonts;
     GameGuiDrawing::Resources m_drawing;
 
-    ImFont* resolveFont(ScreenGuiObject* object) const;
+    ImFont* resolveFont(GuiObject* object) const;
     ImTextureRef resolveImage(ScreenGuiObject* object);
     bool loadTexture(const std::string& path, TextureEntry& entry);
 };

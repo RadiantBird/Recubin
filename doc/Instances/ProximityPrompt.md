@@ -16,6 +16,9 @@
 | `Enabled` | `bool` | 有効/無効 |
 | `ActionText` | `string` | 操作説明テキスト（既定 "Interact"） |
 | `ObjectText` | `string` | 対象物名テキスト |
+| `Font` | `SystemFont` | `Default`、`DotGothic16`、`MPlus` から選択 |
+| `FontSize` | `float` | 文字サイズ。0 は既定サイズ |
+| `UseFontFile` / `FontFile` | `bool` / `string` | FontFile を使用する設定と参照 |
 | `Triggered` | `shared_ptr<RCBNScriptSignal>` | トリガー成立時に発火 |
 | `m_elapsedTime` | `float` | 長押し経過時間（内部状態） |
 | `m_isHolding` | `bool` | キー押下中か（内部状態） |

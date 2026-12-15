@@ -3,6 +3,8 @@
 #include <Core/RgbaImage.hpp>
 #include <Core/SdlBasicRenderer.hpp>
 #include <Instances/ScreenGuiObject.hpp>
+#include <Instances/GuiObject.hpp>
+#include <Instances/WorldGuiObject.hpp>
 #include <Instances/Workspace.hpp>
 #include <Util/AssetPath.hpp>
 #include <Util/AssetGuard.hpp>
@@ -10,7 +12,7 @@
 #include <include/imgui/imgui.h>
 
 SdlGameGuiResources::SdlGameGuiResources(SDL_GPUDevice& device) : m_device(&device) {
-    m_drawing.font = [this](ScreenGuiObject* object) { return resolveFont(object); };
+    m_drawing.font = [this](GuiObject* object) { return resolveFont(object); };
     m_drawing.image = [this](ScreenGuiObject* object) { return resolveImage(object); };
     m_drawing.flipImageY = false;
 }
@@ -43,25 +45,27 @@ void SdlGameGuiResources::initializeFonts(ImFont* suppliedMplus) {
 }
 
 void SdlGameGuiResources::prepareFonts(Workspace& workspace) {
-    for (ScreenGuiObject* object : workspace.getRenderScreenGuiObjects()) {
-        if (!object || !object->UseFontFile || object->FontFile.empty()) continue;
+    auto prepare = [this](GuiObject* object) {
+        if (!object || !object->UseFontFile || object->FontFile.empty()) return;
         const auto path = GameGuiDrawing::customFontPath(*object);
         if (path.empty()) {
             const std::wstring reference(object->FontFile.begin(), object->FontFile.end());
             if (m_warnedFonts.insert(reference).second)
                 RCBN_WARN("SDL GUI font reference could not be resolved: " << object->FontFile);
-            continue;
+            return;
         }
         const auto key = path.lexically_normal().wstring();
-        if (m_fonts.contains(key)) continue;
+        if (m_fonts.contains(key)) return;
         ImFont* loaded = GameGuiDrawing::addCustomFont(path);
         if (!loaded && m_warnedFonts.insert(key).second)
             RCBN_WARN("SDL GUI font could not be loaded: " << path.string());
         m_fonts.emplace(key, loaded);
-    }
+    };
+    for (ScreenGuiObject* object : workspace.getRenderScreenGuiObjects()) prepare(object);
+    for (WorldGuiObject* object : workspace.getRenderWorldGuiObjects()) prepare(object);
 }
 
-ImFont* SdlGameGuiResources::resolveFont(ScreenGuiObject* object) const {
+ImFont* SdlGameGuiResources::resolveFont(GuiObject* object) const {
     if (!object) return m_mplusFont ? m_mplusFont : m_defaultFont;
     if (!object->UseFontFile) {
         if (object->Font == SystemFont::DotGothic16 && m_dotGothicFont) return m_dotGothicFont;

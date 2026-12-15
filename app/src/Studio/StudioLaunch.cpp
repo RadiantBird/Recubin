@@ -268,6 +268,14 @@ void startWatcher()
 
 std::variant<int, LaunchOptions> prepareLaunch(int argc, char* argv[])
 {
+#ifdef _WIN32
+    // Set the process context before SDL creates any Studio or platform windows.
+    if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) &&
+        !AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),
+                                      DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
+        RCBN_WARN("Could not enable per-monitor DPI awareness v2 for Studio, error=" << GetLastError());
+    }
+#endif
     GuiAutomation::configureFromArgs(argc, argv);
     const RuntimeLaunchArgs runtimeArgs = parseRuntimeLaunchArgs(argc, argv);
     if (!runtimeArgs.valid) {

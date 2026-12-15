@@ -1127,3 +1127,12 @@
 - ポスト処理の全種類、混合順序と座標、同一時刻の再読み込み、エラー処理を両 GPU で検証した。クリーンな配布ゲームでも同梱 GLSL の更新と初回エラーを確認した。関連する targeted regression と RuntimeCheck は成功。検証ログと画像は `build/sdl-gpu-validation` および `build/sdl-gpu-build-final*.log` にある。
 - 未検証事項は異なる DPI の実モニター間移動、IME、相対マウス、ゲーム GUI と ProximityPrompt の実入力、Skybox GPU allocation failure、Metal 実機と macOS 起動。入力の一部は自動化で確認済み。Metal の生成と binding は Windows 上で確認した。旧 Python ビルドは対象外。
 - 次の作業は Studio の実入力と複数 DPI の確認、Skybox 失敗経路の安全な検証方法の検討、macOS/Metal 工程での実機確認。失敗時は対象 scene と GPU driver を記録する。
+
+## 2026-12-15 項目3 Studio・入力の検証と ProximityPrompt フォント
+
+- Content Browser と Properties の SDL GPU 画像プレビューは内容の SHA256 で更新を検出する。同一サイズ・更新時刻の差し替え、削除、復元を Vulkan/D3D12 の Studio capture で確認した。未使用テクスチャはフレーム送信後に解放する。
+- Studio の起動時に Windows の per-monitor v2 DPI awareness を設定する。分離ウィンドウの単一 DPI と Studio Play の両 GPU capture を確認した。現在の端末はモニター1台のため異なる DPI 間の移動は未検証。
+- 実入力用シーンと手順を tools/validation/sdl-input/ に追加した。床と SpawnLocation を設け、SurfaceGui と Prompt を配置する。ユーザーが Vulkan の実入力を確認し、Engine ログに ScreenGui と ProximityPrompt の発火を確認した。Studio の両 GPU では UI automation で ScreenGui と SurfaceGui の発火を確認した。自動化入力は SDL 実入力を保証しない。
+- ProximityPrompt が既定の ImGui フォントを直接使用していた。GuiObject の共通フォント設定と SDL のフォント解決を使い、FontSize と選択フォントで文字幅を測るよう変更した。Studio の Default、DotGothic16、カスタム FontFile を両 GPU の capture で比較し、表示差分を確認した。GUI テキスト回帰で YAML、複製、旧 Font 参照も確認した。
+- Windows xmake Release の Recubin、RecubinEngine、RecubinTest、RecubinRuntime、RecubinRuntimeCheck と --gui-text-layout-regression が成功。ログは build/sdl-gpu-item3-*、capture は build/sdl-gpu-validation/item3-* と preview-same-stamp-* に保存した。生成物はローカルに保持する。
+- 残る実機確認は異なる DPI のモニター間移動、分離ウィンドウのリサイズ・最小化復帰・フォーカス、相対マウス、OS IME の変換と確定。実入力操作の自動実行許可が得られず、確認済みの範囲を上記に記録した。次回は複数 DPI の Windows 環境で README の手順を実施する。

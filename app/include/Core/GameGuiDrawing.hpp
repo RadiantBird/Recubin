@@ -11,17 +11,18 @@ class Workspace;
 class User;
 class GuiButton;
 class ScreenGuiObject;
+class GuiObject;
 
 namespace GameGuiDrawing {
 
 // Resources supplied by the renderer hosting the game GUI.
 struct Resources {
-    std::function<ImFont*(ScreenGuiObject*)> font;
+    std::function<ImFont*(GuiObject*)> font;
     std::function<ImTextureRef(ScreenGuiObject*)> image;
     bool flipImageY = false;
 };
 
-std::filesystem::path customFontPath(ScreenGuiObject& object);
+std::filesystem::path customFontPath(GuiObject& object);
 ImFont* addCustomFont(const std::filesystem::path& path);
 
 GameGuiRenderContext makeContext(

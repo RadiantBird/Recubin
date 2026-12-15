@@ -46,6 +46,7 @@
 #include <Instances/Program.hpp>
 #include <Instances/TextLabel.hpp>
 #include <Instances/TextButton.hpp>
+#include <Instances/ProximityPrompt.hpp>
 #include <Core/ScreenGuiLayout.hpp>
 #include <Editor/GuiSnap.hpp>
 #include <Editor/GuiToolbarActions.hpp>
@@ -11384,6 +11385,32 @@ static int runGuiTextLayoutRegression() {
         out << YAML::EndMap;
         return std::string(out.c_str());
     };
+
+    {
+        auto prompt = std::make_shared<ProximityPrompt>();
+        YAML::Node font;
+        font = "DotGothic16";
+        prompt->setProperty("Font", font);
+        prompt->FontSize = 28.0f;
+        expect(prompt->Font == SystemFont::DotGothic16, "ProximityPrompt accepts system fonts");
+        const YAML::Node saved = YAML::Load(saveYaml(prompt.get()));
+        auto loaded = std::make_shared<ProximityPrompt>();
+        for (const auto& entry : saved)
+            PropertyRegistry::loadApplicableProperty(loaded.get(), entry.first.as<std::string>(), entry.second);
+        expect(loaded->Font == SystemFont::DotGothic16 && loaded->FontSize == 28.0f,
+               "ProximityPrompt font and size survive a YAML round trip");
+        auto cloned = std::static_pointer_cast<ProximityPrompt>(prompt->clone());
+        expect(cloned->Font == SystemFont::DotGothic16 && cloned->FontSize == 28.0f,
+               "ProximityPrompt font and size are cloned");
+        font = "PromptTestFont";
+        prompt->setProperty("Font", font);
+        expect(prompt->UseFontFile && prompt->FontFile == "PromptTestFont",
+               "ProximityPrompt accepts legacy font references");
+        auto legacy = std::make_shared<ProximityPrompt>();
+        PropertyRegistry::loadApplicableProperty(legacy.get(), "Font", font);
+        expect(legacy->UseFontFile && legacy->FontFile == "PromptTestFont",
+               "ProximityPrompt loads legacy font references from scene properties");
+    }
 
     // 既定値は従来の描画（左寄せ・縦中央）で、YAMLへ出力しない
     auto label = std::make_shared<TextLabel>();
