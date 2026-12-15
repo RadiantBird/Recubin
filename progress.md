@@ -1136,3 +1136,11 @@
 - ProximityPrompt が既定の ImGui フォントを直接使用していた。GuiObject の共通フォント設定と SDL のフォント解決を使い、FontSize と選択フォントで文字幅を測るよう変更した。Studio の Default、DotGothic16、カスタム FontFile を両 GPU の capture で比較し、表示差分を確認した。GUI テキスト回帰で YAML、複製、旧 Font 参照も確認した。
 - Windows xmake Release の Recubin、RecubinEngine、RecubinTest、RecubinRuntime、RecubinRuntimeCheck と --gui-text-layout-regression が成功。ログは build/sdl-gpu-item3-*、capture は build/sdl-gpu-validation/item3-* と preview-same-stamp-* に保存した。生成物はローカルに保持する。
 - 残る実機確認は異なる DPI のモニター間移動、分離ウィンドウのリサイズ・最小化復帰・フォーカス、相対マウス、OS IME の変換と確定。実入力操作の自動実行許可が得られず、確認済みの範囲を上記に記録した。次回は複数 DPI の Windows 環境で README の手順を実施する。
+
+## 2026-12-15 項目3 表示矩形と分離ウィンドウの追加検証
+
+- レターボックスの黒帯から 3D 選択、Terrain、Weld、GUI 編集、ホバー、ピボットが開始される経路を修正した。描画と操作に共通の論理座標の矩形を使う。ドラッグ終了処理は矩形外でも継続する。
+- Studio の Watcher 起動が作業ディレクトリや PATH の別バージョンを拾う問題を修正し、Studio 実行ファイルと同じ場所の Watcher を指定する。
+- `--viewport-helper-regression` で矩形境界、負の画面原点、投影とピッキングの一致、2 倍の画素密度でのレイ一致を確認。Windows xmake Release の Studio、Engine、Test、Runtime、RuntimeCheck が成功。
+- ユーザーの `imgui.ini` があるディレクトリを作業ディレクトリとして指定し、保存レイアウトのアプリ内 capture を両 GPU で確認した。`tools/validation/sdl-input/validate-studio.ps1` で分離ウィンドウを生成し、Vulkan/D3D12 の capture が成功。ログと画像は `build/sdl-gpu-validation/item3-studio` に保存される。
+- 実モニター間の DPI 移動、OS IME の変換と確定、相対マウス、分離ウィンドウのリサイズ・最小化復帰・フォーカスは実機確認が残る。自動 capture と座標回帰はこれらの実操作を証明しない。次は複数 DPI の Windows 環境で README の手順を実施する。

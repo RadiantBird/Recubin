@@ -89,7 +89,8 @@ void ViewportPanel::updateGuiEdit(const ViewportLayout& layout) {
     const ImVec2 mouse = ImGui::GetMousePos();
     // TextButton の InvisibleButton が押下でアクティブになってもGUI上の操作を受け付ける
     const bool hovering = ImGui::IsWindowHovered(
-        ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+        ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+        layout.contains(mouse);
     const bool busy = m_guiDragging || m_guiResizing;
     ScreenGuiObject* hovered = (hovering && !busy) ? findGuiAt(layout, mouse) : nullptr;
 

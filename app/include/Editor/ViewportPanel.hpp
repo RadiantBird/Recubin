@@ -188,6 +188,8 @@ private:
         int width = 1;
         int height = 1;
         bool uniformGuiScale = false;  // 非固定解像度: Pixel単位の画面GUIを縦横同率で拡大する
+
+        bool contains(const ImVec2& point) const;
     };
 
     struct ViewportImage {

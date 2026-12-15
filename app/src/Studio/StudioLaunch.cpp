@@ -247,19 +247,21 @@ static std::filesystem::path resolveMacEditorExecutablePath(int argc, char* argv
 }
 #endif
 
-void startWatcher()
+void startWatcher(const std::filesystem::path& executablePath)
 {
 #ifdef _WIN32
     const DWORD pid = GetCurrentProcessId();
-    std::string command = "Watcher.exe " + std::to_string(pid);
-    STARTUPINFOA startupInfo = {sizeof(startupInfo)};
+    const auto watcherPath = executablePath.parent_path() / L"Watcher.exe";
+    std::wstring command = L"\"" + watcherPath.wstring() + L"\" " + std::to_wstring(pid);
+    STARTUPINFOW startupInfo = {sizeof(startupInfo)};
     PROCESS_INFORMATION processInfo = {};
-    if (CreateProcessA(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr,
+    if (CreateProcessW(watcherPath.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
                        nullptr, &startupInfo, &processInfo)) {
         CloseHandle(processInfo.hProcess);
         CloseHandle(processInfo.hThread);
     } else {
-        std::cerr << "Failed to start watcher.exe: " << GetLastError() << '\n';
+        RCBN_ERROR("Failed to start " << AssetPath::toStored(watcherPath)
+                   << ": Windows error " << GetLastError());
     }
 #endif
 }
@@ -340,7 +342,7 @@ std::variant<int, LaunchOptions> prepareLaunch(int argc, char* argv[])
     const auto location = resolveEditorExecutableLocation(argc, argv);
     options.executablePath = location.executablePath;
     options.autosaveRoot = location.storageRoot;
-    startWatcher();
+    startWatcher(options.executablePath);
 #elif defined(__APPLE__)
     std::error_code launchError;
     auto launchRoot = std::filesystem::current_path(launchError);

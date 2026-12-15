@@ -124,6 +124,13 @@ void ViewportPanel::onRender() {
     ImGui::End();
 }
 
+bool ViewportPanel::ViewportLayout::contains(const ImVec2& point) const {
+    return ViewportGeometry::containsScreenPoint(
+        Vector2(contentOrigin.x, contentOrigin.y),
+        Vector2(static_cast<float>(width), static_cast<float>(height)),
+        Vector2(point.x, point.y));
+}
+
 ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
     ViewportLayout layout;
 
@@ -214,7 +221,12 @@ ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
             /*recordUserViewport=*/!m_useOwnCamera);
         // 黒帯なしでは縦横比がBaseResolutionと違うため、Pixel単位のGUIを縦横同率で拡大して歪ませない
         guiContext.uniformPixelScale = !useFixedResolution;
-        const bool focusClick = ImGui::IsWindowHovered() && ImGui::IsMouseClicked(0);
+        const ImVec2 mousePosition = ImGui::GetMousePos();
+        const bool contentHovered = ViewportGeometry::containsScreenPoint(
+            Vector2(contentOrigin.x, contentOrigin.y),
+            Vector2(static_cast<float>(w), static_cast<float>(h)),
+            Vector2(mousePosition.x, mousePosition.y));
+        const bool focusClick = contentHovered && ImGui::IsWindowHovered() && ImGui::IsMouseClicked(0);
         const bool inputEnabled = SystemState::get().isPlaying && !m_useOwnCamera &&
                                   (ImGui::IsWindowFocused() || focusClick);
         const ImVec2 contentEnd(contentOrigin.x + w, contentOrigin.y + h);
@@ -342,7 +354,9 @@ bool ViewportPanel::updateTerrainBrush(const ViewportLayout& layout) {
     static constexpr double kTerrainBrushInterval = 0.15;  // 1段ずつ盛れるように適用間隔を間引く
     static constexpr float  kTerrainBrushMaxDist  = 400.0f; // グレージング角で遠方を誤編集しないよう距離制限
     double now = ImGui::GetTime();
-    if (terrainBrushActive && isHoveringViewport && user && workspace) {
+    const ImVec2 mousePosition = ImGui::GetMousePos();
+    const bool contentHovered = layout.contains(mousePosition);
+    if (terrainBrushActive && isHoveringViewport && contentHovered && user && workspace) {
         const ViewportGeometry::Ray ray = makeMouseRay(layout);
         const Vector3 rayDir = ray.direction;
         const Vector3 rayOri = ray.origin;
@@ -437,7 +451,9 @@ bool ViewportPanel::updateWeldMode(const ViewportLayout& layout) {
     const int w = layout.width;
     const int h = layout.height;
     bool weldModeConsumedClick = false;
-    if (m_weldMode && m_weldMode->active && isHoveringViewport && user && workspace) {
+    const ImVec2 mousePosition = ImGui::GetMousePos();
+    const bool contentHovered = layout.contains(mousePosition);
+    if (m_weldMode && m_weldMode->active && isHoveringViewport && contentHovered && user && workspace) {
         weldModeConsumedClick = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsUsing();
         const ViewportGeometry::Ray ray = makeMouseRay(layout);
         const ViewportSceneQueries::PickerRayHit hoverHit =
@@ -481,7 +497,11 @@ void ViewportPanel::handleViewportClick(
         const ViewportLayout& layout,
         bool terrainBrushActive,
         bool weldModeConsumedClick) {
-    if (!terrainBrushActive && !weldModeConsumedClick && !isNoToolMode() && isHoveringViewport && ImGui::IsMouseClicked(0) && !ImGuizmo::IsUsing() && user && workspace) {
+    const ImVec2 mousePosition = ImGui::GetMousePos();
+    const bool contentHovered = layout.contains(mousePosition);
+    if (!terrainBrushActive && !weldModeConsumedClick && !isNoToolMode() &&
+        isHoveringViewport && contentHovered && ImGui::IsMouseClicked(0) &&
+        !ImGuizmo::IsUsing() && user && workspace) {
         const ViewportGeometry::Ray ray = makeMouseRay(layout);
 
         // ---- ピッカーモード: Pick ボタン押下中はクリックをキューブ/Attachment指定に横取り ----
@@ -637,7 +657,10 @@ void ViewportPanel::updateBoxSelection(const ViewportLayout& layout) {
     const int w = layout.width;
     const int h = layout.height;
     // ドラッグ閾値(5px²)を超えたら選択モード開始（Selectモード専用）
-    if (m_isBoxSelectArmed && isSelectMode() && ImGui::IsMouseDown(0) && isHoveringViewport) {
+    const ImVec2 mousePosition = ImGui::GetMousePos();
+    const bool contentHovered = layout.contains(mousePosition);
+    if (m_isBoxSelectArmed && isSelectMode() && ImGui::IsMouseDown(0) &&
+        isHoveringViewport && contentHovered) {
         ImVec2 cur = ImGui::GetMousePos();
         float dx = cur.x - m_boxSelectStart.x, dy = cur.y - m_boxSelectStart.y;
         if (dx*dx + dy*dy > 25.0f) m_isBoxSelecting = true;
@@ -1121,7 +1144,9 @@ void ViewportPanel::updateGizmo(const ViewportLayout& layout) {
 void ViewportPanel::drawHoverHighlight(const ViewportLayout& layout) {
     const int w = layout.width;
     const int h = layout.height;
-    if ((!isSelectMode() && !isGizmoMode()) || !isHoveringViewport || ImGuizmo::IsUsing()
+    const ImVec2 mousePosition = ImGui::GetMousePos();
+    const bool contentHovered = layout.contains(mousePosition);
+    if ((!isSelectMode() && !isGizmoMode()) || !isHoveringViewport || !contentHovered || ImGuizmo::IsUsing()
             || (isGizmoMode() && ImGuizmo::IsOver(gizmoOp)) || !user || !workspace
             || !m_sceneRenderer
             || (m_weldMode && m_weldMode->active)
@@ -1349,6 +1374,7 @@ void ViewportPanel::moveFreeDragSelection(const ViewportLayout& layout) {
 
 void ViewportPanel::handlePivotShortcut(const ViewportLayout& layout) {
     if (isViewportFocused && ImGui::IsKeyPressed(ImGuiKey_Tab, false) && !ImGui::GetIO().WantTextInput
+            && layout.contains(ImGui::GetMousePos()) && isHoveringViewport
             && !ImGuizmo::IsUsing() && selectedInstance && *selectedInstance
             && (*selectedInstance)->IsA("Spatial") && user && workspace &&
             !ViewportSceneQueries::isLockedBaseCube(*selectedInstance)) {

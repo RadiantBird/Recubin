@@ -20,6 +20,20 @@ void collectBaseCubes(Instance& root, std::vector<BaseCube*>& cubes) {
 
 } // namespace
 
+bool containsScreenPoint(
+    const Vector2& origin,
+    const Vector2& size,
+    const Vector2& point) {
+    if (!std::isfinite(origin.x) || !std::isfinite(origin.y) ||
+        !std::isfinite(size.x) || !std::isfinite(size.y) ||
+        !std::isfinite(point.x) || !std::isfinite(point.y) ||
+        size.x <= 0.0f || size.y <= 0.0f) {
+        return false;
+    }
+    return point.x >= origin.x && point.x < origin.x + size.x &&
+           point.y >= origin.y && point.y < origin.y + size.y;
+}
+
 Vector3 worldToLocalPosition(const Vector3& worldPosition, const Spatial& spatial) {
     CFrame world = spatial.getWorldCFrame();
     world.Position = worldPosition;

@@ -8523,6 +8523,25 @@ int runViewportHelperRegression() {
 
     const Quaternion identity;
     const CFrame identityBox(Vector3(0.0f, 0.0f, 0.0f), identity);
+
+    const Vector2 contentOrigin(100.0f, 50.0f);
+    const Vector2 contentSize(200.0f, 100.0f);
+    expect(ViewportGeometry::containsScreenPoint(
+               contentOrigin, contentSize, Vector2(100.0f, 50.0f)),
+           "viewport content accepts its top-left edge");
+    expect(ViewportGeometry::containsScreenPoint(
+               contentOrigin, contentSize, Vector2(299.999f, 149.999f)),
+           "viewport content accepts points before the far edge");
+    expect(!ViewportGeometry::containsScreenPoint(
+               contentOrigin, contentSize, Vector2(300.0f, 149.0f)) &&
+               !ViewportGeometry::containsScreenPoint(
+                   contentOrigin, contentSize, Vector2(299.0f, 150.0f)) &&
+               !ViewportGeometry::containsScreenPoint(
+                   contentOrigin, contentSize, Vector2(99.0f, 100.0f)),
+           "viewport content rejects letterbox and half-open far edges");
+    expect(!ViewportGeometry::containsScreenPoint(
+               contentOrigin, Vector2(0.0f, 100.0f), Vector2(100.0f, 50.0f)),
+           "viewport content rejects non-positive dimensions");
     const ViewportGeometry::ObbRayHit externalHit = ViewportGeometry::raycastObb(
         {Vector3(0.0f, 0.0f, 5.0f), Vector3(0.0f, 0.0f, -1.0f)},
         identityBox,
@@ -8802,6 +8821,27 @@ int runViewportHelperRegression() {
     expect(centerProjection.visible && near(centerProjection.position.x, 110.0f)
                && near(centerProjection.position.y, 70.0f),
            "front-facing center point projects to the viewport center");
+    const Vector2 detachedOrigin(-800.0f, 120.0f);
+    const Vector2 detachedSize(200.0f, 100.0f);
+    const Vector3 testPoint(1.0f, 0.5f, -5.0f);
+    const auto projectedPoint = ViewportGeometry::projectWorldToScreen(
+        projection * view, testPoint, detachedOrigin, detachedSize);
+    const auto detachedRay = ViewportGeometry::makeScreenRay(
+        Vector3(0.0f, 0.0f, 0.0f), Vector3(0.0f, 0.0f, -1.0f),
+        Vector3(1.0f, 0.0f, 0.0f), Vector3(0.0f, 1.0f, 0.0f),
+        Vector2(projectedPoint.position.x - detachedOrigin.x,
+                projectedPoint.position.y - detachedOrigin.y), detachedSize);
+    expect(projectedPoint.visible &&
+               positionDistance(detachedRay.direction, testPoint.normalize()) <= 0.001f,
+           "detached viewport projection and picking ray agree in logical coordinates");
+    const auto scaledRay = ViewportGeometry::makeScreenRay(
+        Vector3(0.0f, 0.0f, 0.0f), Vector3(0.0f, 0.0f, -1.0f),
+        Vector3(1.0f, 0.0f, 0.0f), Vector3(0.0f, 1.0f, 0.0f),
+        Vector2((projectedPoint.position.x - detachedOrigin.x) * 2.0f,
+                (projectedPoint.position.y - detachedOrigin.y) * 2.0f),
+        Vector2(detachedSize.x * 2.0f, detachedSize.y * 2.0f));
+    expect(positionDistance(detachedRay.direction, scaledRay.direction) <= 0.001f,
+           "picking ray is invariant under framebuffer density changes");
     expect(!ViewportGeometry::projectWorldToScreen(
                 projection * view,
                 Vector3(0.0f, 0.0f, 5.0f),

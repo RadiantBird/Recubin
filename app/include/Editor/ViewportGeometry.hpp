@@ -28,6 +28,14 @@ struct ProjectedPoint {
     Vector2 position;
 };
 
+// Test a logical screen point against the rendered viewport rectangle.  The
+// right and bottom edges are half-open so a point exactly on the following
+// panel area cannot be interpreted as a click in the scene.
+bool containsScreenPoint(
+    const Vector2& origin,
+    const Vector2& size,
+    const Vector2& point);
+
 struct WorldAabb {
     bool valid = false;
     Vector3 minimum;

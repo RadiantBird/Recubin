@@ -50,5 +50,16 @@ Expected startup log:
 SDL_INPUT fixture ready: ScreenGui, SurfaceGui, ProximityPrompt
 ```
 
+## Studio regression
+
+Run `./tools/validation/sdl-input/validate-studio.ps1` from the repository root
+after the Windows Release build. It opens a visible Studio window for each GPU,
+creates a secondary viewport and captures the detached window through the GPU.
+Logs and captures are written under `build/sdl-gpu-validation/item3-studio`.
+The script uses ImGui automation and does not verify OS input or IME composition.
+For a saved layout, launch Studio with the directory containing `imgui.ini`
+as its working directory. The same directory supplies `editor_settings.yaml`
+and relative asset paths.
+
 The fixture reports missing instances as `SDL_INPUT ERROR`; treat that as a
 fixture/load failure rather than an input failure.
