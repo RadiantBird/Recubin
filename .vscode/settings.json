@@ -22,5 +22,6 @@
         "**/tools/setup-shdc.lua",
         "**/tools/package.lua",
         "**/definitions/xmake.lua"
-    ]
+    ],
+    "luau-lsp.sourcemap.enabled": false
 }
