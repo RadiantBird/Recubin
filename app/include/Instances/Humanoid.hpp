@@ -14,7 +14,7 @@
 #include <vector>
 
 #ifndef RCBN_BETA_CHARACTER_INERTIA
-#define RCBN_BETA_CHARACTER_INERTIA 0
+#define RCBN_BETA_CHARACTER_INERTIA 1
 #endif
 
 class Physics;   // Forward declaration

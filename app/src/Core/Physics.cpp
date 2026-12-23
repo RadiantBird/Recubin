@@ -677,6 +677,14 @@ bool Physics::hasSupportContact(const BaseCube& rider, const BaseCube& support) 
     return isAvailable() && m_backend->hasSupportContact(rider, support);
 }
 
+bool Physics::isSupportedFromBelow(const BaseCube& cube,
+                                   const Instance* excludeRoot) const {
+    if (!isAvailable() || !ownsBody(cube)) {
+        return false;
+    }
+    return m_backend->isSupportedFromBelow(cube, excludeRoot);
+}
+
 std::size_t Physics::getTouchSensorShapeCount() const {
     return isAvailable() ? m_backend->getTouchSensorShapeCount() : 0;
 }

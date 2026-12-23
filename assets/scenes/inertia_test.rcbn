@@ -1,0 +1,553 @@
+recubin:
+  type: scene
+  version: 0
+Root:
+  Properties:
+    BaseResolution: [1920, 1080]
+    UseNetwork: false
+    NetworkInterpolationDelay: 0.1
+    EnableIOAPI: false
+    EnableIPCAPI: false
+    EnableExternalFileAccess: false
+    EnableExecutingProcess: false
+    ProcessWatchdogTimeoutSeconds: 2
+    AutoSpawnPlayerCharacter: true
+    MaxClonesPerFrame: 1000
+    MaxRestartsPerFrame: 100
+    MaxTasksPerFrame: 1000
+    ScriptLoopTimeoutSeconds: 2
+    DefaultCameraMode: Character
+  Children:
+    - ClassName: Users
+      Name: Users
+      Children:
+        - ClassName: User
+          Name: User
+          Properties:
+            ControlMode: Free
+            Speed: 0.25
+            CharacterSmoothing: 0.15
+            MovementInputEnabled: true
+            CameraInputEnabled: true
+            HotkeyInputEnabled: true
+            ToolInputEnabled: true
+            CursorType: Default
+            CursorImages:
+              - Type: Type1
+                ContentPath: ""
+                Hotspot: [0, 0]
+                Size: 32
+              - Type: Type2
+                ContentPath: ""
+                Hotspot: [0, 0]
+                Size: 32
+              - Type: Type3
+                ContentPath: ""
+                Hotspot: [0, 0]
+                Size: 32
+              - Type: Type4
+                ContentPath: ""
+                Hotspot: [0, 0]
+                Size: 32
+              - Type: Type5
+                ContentPath: ""
+                Hotspot: [0, 0]
+                Size: 32
+              - Type: Type6
+                ContentPath: ""
+                Hotspot: [0, 0]
+                Size: 32
+              - Type: Type7
+                ContentPath: ""
+                Hotspot: [0, 0]
+                Size: 32
+              - Type: Type8
+                ContentPath: ""
+                Hotspot: [0, 0]
+                Size: 32
+              - Type: Type9
+                ContentPath: ""
+                Hotspot: [0, 0]
+                Size: 32
+              - Type: Type10
+                ContentPath: ""
+                Hotspot: [0, 0]
+                Size: 32
+          Children:
+            - ClassName: Folder
+              Name: Inventory
+            - ClassName: Camera
+              Name: Camera
+              Properties:
+                Position: [0, -2, 5]
+                Size: [1, 1, 1]
+                Rotation: [0, 0, 0, 1]
+                RotationSpeed: 1
+                MouseRotationSpeed: 0.15
+                CameraDistance: 17
+                ZoomSpeed: 0.1
+                MouseZoomSpeed: 1
+                FirstPersonThreshold: 1.5
+                MinCameraDistance: 0.5
+                CtrlLockOffsetDistance: 2
+                Workspace: Workspace
+    - ClassName: Workspace
+      Name: Workspace
+      Properties:
+        Gravity: [0, -196.20001, 0]
+        Wind: [0, 0, 0]
+        PhysicsEnabled: true
+        PhysicsSubsteps: 8
+      Children:
+        - ClassName: Cube
+          Name: Baseplate
+          Properties:
+            Position: [0, -0.5, 0]
+            Size: [512, 1, 512]
+            Rotation: [0, 0, 0, 1]
+            Color: [0.35, 0.38, 0.42, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: true
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.5
+            DynamicFriction: 0.5
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+        - ClassName: Cube
+          Name: ElevatorPlatform
+          Properties:
+            Position: [0, 0.5, -35]
+            Size: [8, 1, 8]
+            Rotation: [0, 0, 0, 1]
+            Color: [0.3, 0.85, 0.45, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: true
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.7
+            DynamicFriction: 0.7
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+          Children:
+            - ClassName: Script
+              Name: ElevatorScript
+              Properties:
+                Enabled: true
+                ContentPath: ""
+                ScriptExtension: Luau
+              Embedded: true
+              EmbeddedSource: "local p = script.Parent\nlocal t = 0\nlocal dt = 1 / 60\nwhile wait(dt) do\n    t = t + dt\n    local y = 4.5 + math.sin(t * 1.0) * 4.0\n    p:SetKinematicTarget(CFrame.new(0, y, -35), dt)\nend"
+        - ClassName: Cube
+          Name: LightBoard
+          Properties:
+            Position: [-8, 0.2, -16]
+            Size: [6, 0.4, 6]
+            Rotation: [0, 0, 0, 1]
+            Color: [0.85, 0.85, 0.25, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: false
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 0.2
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.5
+            DynamicFriction: 0.5
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+        - ClassName: Cube
+          Name: LightCube1kg
+          Properties:
+            Position: [0, 0.5, -10]
+            Size: [1, 1, 1]
+            Rotation: [0, 0, 0, 1]
+            Color: [0.9, 0.3, 0.2, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: false
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.5
+            DynamicFriction: 0.5
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+        - ClassName: Cube
+          Name: MovingPlatform
+          Properties:
+            Position: [20, 0.5, -15]
+            Size: [10, 1, 10]
+            Rotation: [0, 0, 0, 1]
+            Color: [0.2, 0.6, 0.95, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: true
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.7
+            DynamicFriction: 0.7
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+          Children:
+            - ClassName: Script
+              Name: MoveScript
+              Properties:
+                Enabled: true
+                ContentPath: ""
+                ScriptExtension: Luau
+              Embedded: true
+              EmbeddedSource: "local p = script.Parent\nlocal t = 0\nlocal dt = 1 / 60\nwhile wait(dt) do\n    t = t + dt\n    local x = 20 + math.sin(t * 1.2) * 8\n    p:SetKinematicTarget(CFrame.new(x, 0.5, -15), dt)\nend"
+        - ClassName: Cube
+          Name: MovingPlatformBox
+          Properties:
+            Position: [20, 1.5, -15]
+            Size: [1.5, 1, 1.5]
+            Rotation: [0, 0, 0, 1]
+            Color: [0.95, 0.5, 0.2, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: false
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.7
+            DynamicFriction: 0.7
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+        - ClassName: Cube
+          Name: RotatingPlatform
+          Properties:
+            Position: [-20, 0.5, -15]
+            Size: [12, 1, 12]
+            Rotation: [0, 0, 0, 1]
+            Color: [0.9, 0.45, 0.2, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: true
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.7
+            DynamicFriction: 0.7
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+          Children:
+            - ClassName: Script
+              Name: RotateScript
+              Properties:
+                Enabled: true
+                ContentPath: ""
+                ScriptExtension: Luau
+              Embedded: true
+              EmbeddedSource: "local p = script.Parent\nlocal t = 0\nlocal dt = 1 / 60\nwhile wait(dt) do\n    t = t + dt\n    local cf = CFrame.new(-20, 0.5, -15) * CFrame.Angles(0, t * 45, 0)\n    p:SetKinematicTarget(cf, dt)\nend"
+        - ClassName: Cube
+          Name: SteppingCube1
+          Properties:
+            Position: [0, 0.3, -22]
+            Size: [1.5, 0.6, 1.5]
+            Rotation: [0, 0, 0, 1]
+            Color: [0.4, 0.8, 0.9, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: false
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.5
+            DynamicFriction: 0.5
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+        - ClassName: Cube
+          Name: SteppingCube2
+          Properties:
+            Position: [1.6, 0.3, -22]
+            Size: [1.5, 0.6, 1.5]
+            Rotation: [0, 0, 0, 1]
+            Color: [0.4, 0.8, 0.9, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: false
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.5
+            DynamicFriction: 0.5
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+        - ClassName: Cube
+          Name: SteppingCube3
+          Properties:
+            Position: [3.2, 0.3, -22]
+            Size: [1.5, 0.6, 1.5]
+            Rotation: [0, 0, 0, 1]
+            Color: [0.4, 0.8, 0.9, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: false
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.5
+            DynamicFriction: 0.5
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+        - ClassName: Cube
+          Name: TinyCube1
+          Properties:
+            Position: [-1.5, 0.2, -14]
+            Size: [0.4, 0.4, 0.4]
+            Rotation: [0, 0, 0, 1]
+            Color: [1, 0.2, 0.6, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: false
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.5
+            DynamicFriction: 0.5
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+        - ClassName: Cube
+          Name: TinyCube2
+          Properties:
+            Position: [0, 0.2, -14.5]
+            Size: [0.4, 0.4, 0.4]
+            Rotation: [0, 0, 0, 1]
+            Color: [1, 0.2, 0.6, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: false
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.5
+            DynamicFriction: 0.5
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+        - ClassName: Cube
+          Name: TinyCube3
+          Properties:
+            Position: [1.5, 0.2, -15]
+            Size: [0.4, 0.4, 0.4]
+            Rotation: [0, 0, 0, 1]
+            Color: [1, 0.2, 0.6, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: false
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.5
+            DynamicFriction: 0.5
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+        - ClassName: Cube
+          Name: TinyCube4
+          Properties:
+            Position: [0.5, 0.15, -17]
+            Size: [0.3, 0.3, 0.3]
+            Rotation: [0, 0, 0, 1]
+            Color: [1, 0.4, 0.8, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: false
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.5
+            DynamicFriction: 0.5
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+        - ClassName: Cube
+          Name: VeryLightCube
+          Properties:
+            Position: [3, 0.5, -10]
+            Size: [1, 1, 1]
+            Rotation: [0, 0, 0, 1]
+            Color: [0.95, 0.7, 0.2, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: false
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 0.2
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.5
+            DynamicFriction: 0.5
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+        - ClassName: SpawnLocation
+          Name: SpawnLocation
+          Properties:
+            Position: [0, 0.1, 0]
+            Size: [4, 0.2, 4]
+            Rotation: [0, 0, 0, 1]
+            Color: [0.2, 0.7, 0.3, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: true
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.5
+            DynamicFriction: 0.5
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+            Enabled: true
+        - ClassName: Sphere
+          Name: Sphere
+          Properties:
+            Position: [-8.2988825, 4, 4.5572214]
+            Size: [8, 8, 8]
+            Rotation: [0, 0, 0, 1]
+            Color: [1, 1, 1, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: false
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.5
+            DynamicFriction: 0.5
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+        - ClassName: Lighting
+          Name: Lighting
+          Properties:
+            Brightness: 1
+            Color: [1, 1, 1, 1]
+            ShadowDistance: 160
+            ShadowFadeDistance: 20
+        - ClassName: Sun
+          Name: Sun
+          Properties:
+            Angle: [135, 35.26439]
+            Color: [1, 0.95, 0.8, 1]
+            Distance: 1000
+            GlowIntensity: 0
+            GlowRadius: 6
+            VeilIntensity: 0
+            VeilFalloff: 6
+            SpikeIntensity: 0
+            SpikeCount: 4
+            SpikeLength: 12
+            SpikeRotation: 0
+            HorizonFade: true
+    - ClassName: MaterialService
+      Name: MaterialService
+    - ClassName: PathfindingService
+      Name: PathfindingService
+      Properties:
+        AgentRadius: 1
+        AgentHeight: 5
+        AgentMaxClimb: 0.6
+        AgentMaxSlope: 50
+        MaxJumpDistance: 6
+        MaxJumpHeight: 4

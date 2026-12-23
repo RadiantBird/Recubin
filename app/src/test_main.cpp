@@ -16488,6 +16488,172 @@ int runCharacterCubeGapRegression() {
     return runCharacterCubeContactRegression(true);
 }
 
+int runInertiaSceneProbe() {
+    auto findByName = [](auto&& self, Instance* root, const std::string& name) -> Instance* {
+        if (!root) return nullptr;
+        if (root->Name == name) return root;
+        for (const auto& [_, child] : root->children) {
+            if (Instance* found = self(self, child.get(), name)) return found;
+        }
+        return nullptr;
+    };
+    auto findByClass = [](auto&& self, Instance* root, const std::string& className) -> Instance* {
+        if (!root) return nullptr;
+        if (root->getClassName() == className) return root;
+        for (const auto& [_, child] : root->children) {
+            if (Instance* found = self(self, child.get(), className)) return found;
+        }
+        return nullptr;
+    };
+
+    const std::filesystem::path scenePath = "assets/scenes/inertia_test.rcbn";
+    auto backend = std::make_unique<FrameRateTestInputBackend>();
+    auto* input = backend.get();
+    auto user = std::make_shared<User>(std::move(backend));
+    auto sceneSystem = std::make_shared<System>();
+    SceneLoader::LoadContext context;
+    context.registerMergeInstance("System", sceneSystem);
+    context.registerMergeInstance("User", user);
+    auto loaded = SceneLoader::loadSceneResult(scenePath.string(), context);
+    if (!loaded) {
+        std::cout << "[InertiaSceneProbe] load failed: " << loaded.message << '\n';
+        return 1;
+    }
+    auto system = std::dynamic_pointer_cast<System>(loaded.root);
+    Instance* workspaceNode = system ? findByClass(findByClass, system.get(), "Workspace") : nullptr;
+    auto workspace = workspaceNode ? std::dynamic_pointer_cast<Workspace>(workspaceNode->shared_from_this()) : nullptr;
+    if (!system || !workspace) {
+        std::cout << "[InertiaSceneProbe] missing System/Workspace\n";
+        return 1;
+    }
+    workspace->initPhysics();
+    Physics* physics = workspace->getPhysicsEngine();
+    if (!physics) {
+        std::cout << "[InertiaSceneProbe] missing Physics\n";
+        return 1;
+    }
+    user->spawnCharacter(system.get(), workspace.get(), Vector3(0.0f, 3.2f, 0.0f));
+    user->setControlMode(User::ControlMode::Character);
+    if (!user->character || !user->humanoid) {
+        std::cout << "[InertiaSceneProbe] character spawn failed\n";
+        return 1;
+    }
+    if (user->character->Parent.expired()) workspace->addChild(user->character);
+    auto root = user->humanoid->getRootPart();
+    if (!root) {
+        std::cout << "[InertiaSceneProbe] missing Root\n";
+        return 1;
+    }
+
+    const char* targetNames[] = {
+        "LightCube1kg", "VeryLightCube",
+        "TinyCube1", "TinyCube2", "TinyCube3", "TinyCube4",
+        "LightBoard", "SteppingCube1", "SteppingCube2", "SteppingCube3"
+    };
+    struct CubeStats {
+        std::string name;
+        BaseCube* cube = nullptr;
+        float maxLinear = 0.0f;
+        float maxAngular = 0.0f;
+    };
+    std::vector<CubeStats> stats;
+    for (const char* name : targetNames) {
+        if (auto* cube = dynamic_cast<BaseCube*>(findByName(findByName, workspace.get(), name))) {
+            stats.push_back({name, cube, 0.0f, 0.0f});
+        }
+    }
+
+    constexpr float dt = 1.0f / 60.0f;
+    float minRootY = std::numeric_limits<float>::max();
+    float maxRootSpeed = 0.0f;
+    auto stepFrames = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            physics->update(*workspace, dt);
+            user->processInput(physics, dt, true, true, true, false);
+            Humanoid::updateAll(workspace->getRenderHumanoids(), dt, physics);
+            const Vector3 pos = root->getWorldPosition();
+            const Vector3 vel = physics->getLinearVelocity(*root);
+            minRootY = std::min(minRootY, pos.y);
+            maxRootSpeed = std::max(maxRootSpeed, vel.length());
+            for (auto& s : stats) {
+                if (s.cube && physics->hasBody(*s.cube)) {
+                    s.maxLinear = std::max(s.maxLinear, physics->getLinearVelocity(*s.cube).length());
+                    s.maxAngular = std::max(s.maxAngular, physics->getAngularVelocity(*s.cube).length());
+                }
+            }
+        }
+    };
+
+    auto teleportCharacter = [&](const Vector3& targetRootPos) {
+        const Vector3 delta = targetRootPos - root->getWorldPosition();
+        for (const auto& body : CharacterRig::collectR6Bodies(user->character.get())) {
+            if (body && physics->hasBody(*body)) {
+                body->teleportTo(body->getPosition() + delta);
+                physics->setLinearVelocity(*body, Vector3());
+                physics->setAngularVelocity(*body, Vector3());
+            }
+        }
+    };
+
+    // Settle on spawn, then walk straight through LightCube1kg, TinyCubes, SteppingCubes
+    stepFrames(60);
+    input->pressedKeys.insert(KeyCode::W);
+    stepFrames(150);
+    input->pressedKeys.clear();
+    stepFrames(30);
+
+    // Teleport over LightBoard (-8, 0.2, -16, size 6x0.4x6 -> top=0.4, so root y=3.4) and walk across it
+    teleportCharacter(Vector3(-8.0f, 3.4f, -13.5f));
+    stepFrames(60);
+    const float boardSettleY = root->getWorldPosition().y;
+    minRootY = std::numeric_limits<float>::max();
+    input->pressedKeys.insert(KeyCode::W);
+    stepFrames(25);
+    const float boardWalkMinY = minRootY;
+    const float boardWalkProgress = -13.5f - root->getWorldPosition().z;
+    input->pressedKeys.clear();
+
+    // Teleport in front of VeryLightCube (3, 0.5, -10) and walk over it
+    teleportCharacter(Vector3(3.0f, 3.0f, -7.0f));
+    stepFrames(30);
+    input->pressedKeys.insert(KeyCode::W);
+    stepFrames(60);
+    input->pressedKeys.clear();
+
+    // Teleport in front of TinyCube2 (0, 0.2, -14.5) and walk over it
+    teleportCharacter(Vector3(0.0f, 3.0f, -12.0f));
+    stepFrames(30);
+    input->pressedKeys.insert(KeyCode::W);
+    stepFrames(60);
+    input->pressedKeys.clear();
+
+    std::cout << "[InertiaSceneProbe] maxRootSpeed=" << maxRootSpeed
+              << " boardSettleY=" << boardSettleY
+              << " boardWalkMinY=" << boardWalkMinY
+              << " boardWalkProgress=" << boardWalkProgress << '\n';
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[InertiaSceneProbe] " << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+    expect(maxRootSpeed <= user->humanoid->WalkSpeed * 2.0f,
+           "character speed stays bounded across dynamic cubes");
+    expect(boardSettleY >= 3.25f && boardWalkMinY >= 3.2f,
+           "character does not sink on backed light board");
+    expect(boardWalkProgress > 4.0f,
+           "character walks normally across backed light board");
+    for (const auto& s : stats) {
+        std::cout << "[InertiaSceneProbe] " << s.name
+                  << " maxLinear=" << s.maxLinear
+                  << " maxAngular=" << s.maxAngular << '\n';
+        if (s.maxLinear > user->humanoid->WalkSpeed * 2.0f || s.maxAngular > 15.0f) {
+            std::cout << "[InertiaSceneProbe] FAIL: excessive motion on " << s.name << '\n';
+            ++failures;
+        }
+    }
+    return failures == 0 ? 0 : 1;
+}
+
 int runFreeCameraStopRegression() {
     int failures = 0;
     auto expect = [&](bool condition, const char* message) {
@@ -21131,6 +21297,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--character-hover-regression", runCharacterHoverRegression),
 #if defined(RCBN_BETA_CHARACTER_INERTIA) && RCBN_BETA_CHARACTER_INERTIA
         REG("--moving-platform-regression", runMovingPlatformRegression),
+        REG("--inertia-scene-probe", runInertiaSceneProbe),
 #endif
         REG("--free-camera-stop-regression", runFreeCameraStopRegression),
         REG("--active-camera-regression", runActiveCameraRegression),

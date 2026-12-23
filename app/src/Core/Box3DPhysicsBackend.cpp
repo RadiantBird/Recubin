@@ -1099,40 +1099,39 @@ bool Box3DPhysicsBackend::isTouchActive(
     return m_activeTouches.contains(normalizePair(&first, &second));
 }
 
-bool Box3DPhysicsBackend::hasSupportContact(
-    const BaseCube& rider, const BaseCube& support) const {
-    const b3BodyId riderBody = bodyId(rider);
-    const b3BodyId supportBody = bodyId(support);
-    if (B3_IS_NULL(riderBody) || B3_IS_NULL(supportBody) ||
-        !b3Body_IsValid(riderBody) || !b3Body_IsValid(supportBody)) {
+namespace {
+
+template <typename SupportPredicate>
+bool hasUpwardContactMatching(b3BodyId body, SupportPredicate&& matchesSupport) {
+    if (B3_IS_NULL(body) || !b3Body_IsValid(body)) {
         return false;
     }
-    const int shapeCount = b3Body_GetShapeCount(riderBody);
+    const int shapeCount = b3Body_GetShapeCount(body);
     if (shapeCount <= 0) return false;
     std::vector<b3ShapeId> shapes(shapeCount);
-    b3Body_GetShapes(riderBody, shapes.data(), shapeCount);
-    for (b3ShapeId riderShape : shapes) {
-        if (b3Shape_IsSensor(riderShape)) continue;
-        const int capacity = b3Shape_GetContactCapacity(riderShape);
+    b3Body_GetShapes(body, shapes.data(), shapeCount);
+    for (b3ShapeId bodyShape : shapes) {
+        if (b3Shape_IsSensor(bodyShape)) continue;
+        const int capacity = b3Shape_GetContactCapacity(bodyShape);
         if (capacity <= 0) continue;
         std::vector<b3ContactData> contacts(capacity);
         const int count = b3Shape_GetContactData(
-            riderShape, contacts.data(), capacity);
+            bodyShape, contacts.data(), capacity);
         for (int index = 0; index < count; ++index) {
             const b3ContactData& contact = contacts[index];
-            const bool riderIsA = shapeIdsEqual(contact.shapeIdA, riderShape);
-            const b3ShapeId supportShape = riderIsA
+            const bool bodyIsA = shapeIdsEqual(contact.shapeIdA, bodyShape);
+            const b3ShapeId otherShape = bodyIsA
                 ? contact.shapeIdB : contact.shapeIdA;
-            if (B3_IS_NULL(supportShape) ||
-                !idsEqual(b3Shape_GetBody(supportShape), supportBody)) {
+            if (B3_IS_NULL(otherShape) || b3Shape_IsSensor(otherShape) ||
+                !matchesSupport(otherShape)) {
                 continue;
             }
             for (int manifoldIndex = 0;
                  manifoldIndex < contact.manifoldCount; ++manifoldIndex) {
                 const b3Manifold& manifold = contact.manifolds[manifoldIndex];
                 const Vector3 normal = fromB3Vector(manifold.normal);
-                const float supportToRiderY = riderIsA ? -normal.y : normal.y;
-                if (!std::isfinite(supportToRiderY) || supportToRiderY < 0.5f) {
+                const float supportToBodyY = bodyIsA ? -normal.y : normal.y;
+                if (!std::isfinite(supportToBodyY) || supportToBodyY < 0.5f) {
                     continue;
                 }
                 for (int pointIndex = 0; pointIndex < manifold.pointCount;
@@ -1147,6 +1146,57 @@ bool Box3DPhysicsBackend::hasSupportContact(
         }
     }
     return false;
+}
+
+} // namespace
+
+bool Box3DPhysicsBackend::hasSupportContact(
+    const BaseCube& rider, const BaseCube& support) const {
+    const b3BodyId riderBody = bodyId(rider);
+    const b3BodyId supportBody = bodyId(support);
+    if (B3_IS_NULL(riderBody) || B3_IS_NULL(supportBody) ||
+        !b3Body_IsValid(riderBody) || !b3Body_IsValid(supportBody)) {
+        return false;
+    }
+    return hasUpwardContactMatching(riderBody, [&](b3ShapeId otherShape) {
+        return idsEqual(b3Shape_GetBody(otherShape), supportBody);
+    });
+}
+
+bool Box3DPhysicsBackend::isSupportedFromBelow(
+    const BaseCube& cube, const Instance* excludeRoot) const {
+    const b3BodyId id = bodyId(cube);
+    if (B3_IS_NULL(id) || !b3Body_IsValid(id)) {
+        RCBN_ERROR("Cannot inspect Box3D support contact for \""
+                   << cube.getFullPath() << "\": invalid body");
+        return false;
+    }
+    if (b3Body_GetType(id) != b3_dynamicBody) {
+        return true;
+    }
+    const float cubeMass = b3Body_GetMass(id);
+    return hasUpwardContactMatching(id, [&](b3ShapeId otherShape) {
+        const auto* instance = static_cast<const Instance*>(
+            b3Shape_GetUserData(otherShape));
+        if (instance && excludeRoot) {
+            for (const Instance* current = instance; current;) {
+                if (current == excludeRoot) {
+                    return false;
+                }
+                const auto parent = current->Parent.lock();
+                current = parent.get();
+            }
+        }
+        const b3BodyId otherBody = b3Shape_GetBody(otherShape);
+        if (B3_IS_NULL(otherBody) || !b3Body_IsValid(otherBody)) {
+            return false;
+        }
+        if (b3Body_GetType(otherBody) != b3_dynamicBody) {
+            return true;
+        }
+        const float otherMass = b3Body_GetMass(otherBody);
+        return std::isfinite(otherMass) && otherMass >= cubeMass;
+    });
 }
 
 std::size_t Box3DPhysicsBackend::getTouchSensorShapeCount() const {

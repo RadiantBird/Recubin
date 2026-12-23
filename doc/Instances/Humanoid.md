@@ -9,9 +9,9 @@
 ## 継承
 Root の移動・回転は Root member のワールド CFrame を基準に行う。身体 Animation は local pose を更新し、Parent や Weld 用の座標補正を行わない。
 
-`RCBN_BETA_CHARACTER_INERTIA`は`Humanoid.hpp`で既定`0`。通常ビルドはa10b9f2導入前の水平速度指定と鉛直ホバーを使用し、
-支持点への反力・床相対の力ベース歩行・有効質量補正は実行しない。Free/Program移行やフォーカス喪失では全身の水平・角速度を止め、鉛直速度を保つ。
-以下の接線力・動的支持反力・床相対慣性制御は、マクロを`1`でビルドしたベータ機能として保持する。
+`RCBN_BETA_CHARACTER_INERTIA`は`Humanoid.hpp`で既定`1`。床相対の力ベース歩行・支持点反力・有効質量補正を有効化している（`0`で無効化可能）。
+動的足場が下方の剛体に支えられている場合はキャラクター側の沈み込み・歩行減衰を行わず、足場へ返す反力のみ足場単体の点有効質量でスケーリングすることで、軽い・小さい物体でのフリングを防止する。
+以下の接線力・動的支持反力・床相対慣性制御の仕様は次のとおり。
 
 接地判定とGroundHeight hoverは同じ1回の下向きshape cast結果を使う。目標distanceは`HipHeight`で、各dynamic R6
 bodyの予約child `CharacterHoverForce`へ質量に比例する支持力と接線力を設定する。支持点の速度には床の並進と回転を含める。

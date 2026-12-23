@@ -120,6 +120,8 @@ public:
     std::size_t getTouchSensorShapeCount() const;
     bool isTouchActive(const BaseCube& first, const BaseCube& second) const;
     bool hasSupportContact(const BaseCube& rider, const BaseCube& support) const;
+    bool isSupportedFromBelow(const BaseCube& cube,
+                              const Instance* excludeRoot = nullptr) const;
     void syncCube(BaseCube& cube);
 
     void enqueueResize(const std::shared_ptr<BaseCube>& cube);

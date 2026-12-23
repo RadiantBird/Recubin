@@ -1472,3 +1472,12 @@
 - Process の SDL ダイアログで Native C++ Process 表示と Quit 終了、Continue 継続と receipt 2 0 0 0 1 を確認。Watcher は Common Controls v6 未指定時に 0xC0000138 で起動失敗したためマニフェストを追加。修正後、単体で監視先の異常終了コード 3 と通知タイトルを確認。
 - 明示的な --enable-crash-test=y の Studio は release/crash-test に分離。検証中だけ SDL_PushEvent でメイン窓に F12 を注入して abort を確認。注入コードを除去して両構成を再ビルド。通常版だけに異常終了ハンドラが含まれないことを確認し、設定は n に復帰。通常版への Windows メッセージでは生存したが、Toolbar が選択され得るため実キーの証拠にはしない。
 - 残件は専用ビルドでの実 F12 → 自動起動 Watcher 通知の一連の確認、通常版での User.Input の F12、Studio のフォーカスと D3D12 再現性。次に分離 Viewport と錐台、親移動、固定比率での実クリックと GetMouseRay、同一プロセスでの別 assetRoot 再読込、Camera 切替時の影・空・GUI・ポスト処理の同時切替を確認する。self-check は固定姿勢のため動的な姿勢の証拠には使わない。これらはマージ前の未確認事項。
+
+## 2026-12-23 Character慣性制御の再開と軽い・小さい動的Cubeでのフリング／沈み込み修正
+
+- `RCBN_BETA_CHARACTER_INERTIA` を `app/include/Instances/Humanoid.hpp` で既定 `1` に変更し、床相対の慣性・動的支持反力制御を再開。
+- テスト用シーン [inertia_test.rcbn](file:///c:/Users/Ryarta/Documents/Recubin/assets/scenes/inertia_test.rcbn) を作成し、軽いCube・小さいCube・軽い板・動く床・回転床・エレベーターを配置。`RecubinTest --inertia-scene-probe` で `VeryLightCube`（`MassDensity: 0.2`）が `149.331 stud/s` / `46.9285 rad/s` でフリングし、`TinyCube` でも `45〜58 rad/s` の異常回転、軽い板で歩行距離が大幅に低下する問題を再現。
+- 原因: `Humanoid::updateGroundHover` が重力支持分 `gravityVertical` をスケーリングせずそのまま `applyForceAtPoint(*support, -force, groundHit.position)` で軽い動的足場の1点へ与えていたため、過大な並進力とトルクでめり込み・フリングが発生。また、床に支えられている動的足場に対しても自由空間の `getPointInverseMass` でホバー補正と接線歩行加速度を縮小していたため、沈み込み・歩行停滞が起きていた。
+- 修正: `IPhysicsBackend` / `Physics` / `Box3DPhysicsBackend` に `isSupportedFromBelow()` を追加（`hasSupportContact` と接触判定ヘルパーを共有）。`support` が下方の静的/十分な質量の剛体に支えられている場合はキャラクター側の法線補正・歩行加速度の縮小を行わず、一方 `support` へ返す反力は常に `pointNormalScale` / `pointTangentScale` でスケーリングして軽量・小型物体への過大反力を防ぐ。
+- 検証: Windows/MSVC xmake Release で `RecubinTest` をビルドし、`--inertia-scene-probe`、`--character-hover-regression`、`--moving-platform-regression`、`--character-cube-fling-probe`、`--character-cube-gap-regression`、`--free-camera-stop-regression` がすべて PASS（`VeryLightCube` 最大速度 `149.331 → 0.00942`、`CharacterCubeFlingProbe` `15.3285 → 0.0267`）。`git diff --check` 成功（CRLF 警告のみ）。
+- 未検証: Studio (`Recubin.exe`) 実画面での `inertia_test.rcbn` の体感操作、および全回帰テスト。

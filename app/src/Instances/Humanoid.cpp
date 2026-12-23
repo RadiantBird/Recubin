@@ -714,23 +714,28 @@ void Humanoid::updateGroundHover(
         return 1.0f / denominator;
     };
 
-    float normalScale = 1.0f;
-    if (!nativeSupport && std::abs(verticalCorrection) > 0.0f) {
-        const auto scale = getSupportScale(normal);
-        if (!scale) {
+    std::optional<float> pointNormalScale = 1.0f;
+    if (support && !support->Anchored) {
+        pointNormalScale = getSupportScale(normal);
+        if (!pointNormalScale) {
             setHoverForces(physics, false, {});
             isGrounded = false;
             return;
         }
-        normalScale = *scale;
     }
+    const bool supportBacked = !support || support->Anchored ||
+        physics->isSupportedFromBelow(*support, character.get());
+    const float charNormalScale =
+        (!nativeSupport && !supportBacked) ? *pointNormalScale : 1.0f;
     // Effective mass governs relative motion corrections, not the load needed
     // to balance Character gravity. Scaling that load makes a supported rig sink.
     const float normalLoad = std::clamp(
-        gravityVertical + verticalCorrection * normalScale,
+        gravityVertical + verticalCorrection * charNormalScale,
         0.0f, settings.maxUpwardAcceleration);
     const float normalAcceleration = nativeSupport ? 0.0f : normalLoad / normal.y;
     Vector3 acceleration = normal * normalAcceleration;
+    Vector3 supportReactionForce =
+        normal * (normalAcceleration * totalMass * *pointNormalScale);
     if (isGrounded && (normalAcceleration > 0.0f || (nativeSupport && m_hasWalkInput))) {
         const Vector3 error = groundHit.pointVelocity + desiredVelocity -
                               physics->getLinearVelocity(*root);
@@ -744,13 +749,15 @@ void Humanoid::updateGroundHover(
             const float driveLoad = nativeSupport ? gravityMagnitude / normal.y : normalAcceleration;
             const float gain = std::min(
                 1.0f / CONTROL_STEP, friction * driveLoad / speedError);
-            const auto tangentScale = getSupportScale(tangentError / speedError);
-            if (!tangentScale) {
+            const auto pointTangentScale = getSupportScale(tangentError / speedError);
+            if (!pointTangentScale) {
                 setHoverForces(physics, false, {});
                 isGrounded = false;
                 return;
             }
-            acceleration += tangentError * (gain * *tangentScale);
+            const float charTangentScale = supportBacked ? 1.0f : *pointTangentScale;
+            acceleration += tangentError * (gain * charTangentScale);
+            supportReactionForce += tangentError * (gain * *pointTangentScale * totalMass);
         }
     }
     const float accelerationLengthSquared = acceleration.lengthSquared();
@@ -766,9 +773,10 @@ void Humanoid::updateGroundHover(
         setHoverForces(physics, false, {});
         return;
     }
-    const Vector3 force = setHoverForces(physics, true, acceleration);
-    if (support && force.lengthSquared() > 0.0f &&
-        !physics->applyForceAtPoint(*support, -force, groundHit.position)) {
+    setHoverForces(physics, true, acceleration);
+    if (support && !support->Anchored &&
+        supportReactionForce.lengthSquared() > 0.0f &&
+        !physics->applyForceAtPoint(*support, -supportReactionForce, groundHit.position)) {
         setHoverForces(physics, false, {});
         isGrounded = false;
     }
