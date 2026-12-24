@@ -24,6 +24,11 @@
 `StudsPerTileU/V` が正なら、対象面の stud 寸法をその値で割った回数だけ繰り返す。0 以下は繰り返しなしとする。
 詳細は [仕様書](../../spec.md) の「シーン用テクスチャ」節に従う。
 
+読込済み `MeshCube` の子 `Texture` では、`Face` は Cube の平面ではなくローカル AABB の箱投影である。
+繰り返しの stud 寸法は `Size` とローカル AABB 辺長の積を使う。同じ面の Face モード `Decal` は Texture より優先し、
+UV モード `Decal` は Texture の上に合成する。フォールバック中の `MeshCube` は Cube と同じ 6 面 Texture 経路を使う。
+Material の子 `Texture` は MeshCube へ投影しない。
+
 ## メソッド
 
 | メソッド | 説明 |

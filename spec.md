@@ -234,6 +234,11 @@ Viewメニューの「音声デバッグ」で開く、音声の異常（ノイ�
 - 縮小は mip 間も含めた線形補間（`LINEAR_MIPMAP_LINEAR` 相当）、拡大は線形補間、繰り返しは REPEAT とする。
 - `Texture` は `StudsPerTileU` / `StudsPerTileV`（既定 1 stud）ごとに対象面へ繰り返す。
   0 以下の値は繰り返しなしとして扱う。
+- 読込済み `MeshCube` 直下の `Texture` は、`Face` を既存の Face Decal と同じローカル AABB 箱投影で貼る。
+  繰り返しに使う面の stud 寸法は、`Size` とローカル AABB 辺長の積とする。同じ面にパス付きの Face モード
+  `Decal` があるときは Texture を出さない。UV モード `Decal` は Texture の上に乗る。Material の子
+  `Texture` は MeshCube へ投影しない。
+- フォールバック中の `MeshCube` は Cube と同じ 6 面の頂点 UV とインデックス範囲で `Texture` を貼る。
 - Material の画像マップはワールド基準の triplanar で、`TextureScale`（既定 4 stud）ごとに繰り返す。
 - GUI ベイク、Viewport 表示、影、SurfaceMark の投影深度、Canvas は mip を持たない。GUI と Viewport 表示は
   線形補間と CLAMP、影・SurfaceMark 深度・Canvas は最近傍とする。SurfaceMark の投影画像はファイル画像と同じ

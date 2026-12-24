@@ -38,6 +38,9 @@ cbuffer ShadowUniforms : register(b0, space3) {
     float4 meshDecalMinimumAndCount;
     float4 meshDecalMaximum;
     MeshDecalUniform meshDecals[8];
+    float4 meshTextureMask;
+    float4 meshTextureTints[6];
+    float4 meshTextureUvScales[6];
 };
 
 VSOutput VSMain(VSInput input) {
@@ -101,6 +104,54 @@ Texture2D<float> shadowTexture2 : register(t10, space2);
 [[vk::combinedImageSampler]]
 #endif
 SamplerState shadowSampler2 : register(s10, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+Texture2D<float4> meshTexture0 : register(t11, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+SamplerState meshTextureSampler0 : register(s11, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+Texture2D<float4> meshTexture1 : register(t12, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+SamplerState meshTextureSampler1 : register(s12, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+Texture2D<float4> meshTexture2 : register(t13, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+SamplerState meshTextureSampler2 : register(s13, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+Texture2D<float4> meshTexture3 : register(t14, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+SamplerState meshTextureSampler3 : register(s14, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+Texture2D<float4> meshTexture4 : register(t15, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+SamplerState meshTextureSampler4 : register(s15, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+Texture2D<float4> meshTexture5 : register(t16, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+SamplerState meshTextureSampler5 : register(s16, space2);
 #ifdef __spirv__
 [[vk::combinedImageSampler]]
 #endif
@@ -333,6 +384,38 @@ float4 sampleMeshDecal(float4 projection, float4 tint, float layer, float2 meshU
     return sample;
 }
 
+float4 sampleMeshTextureFace(uint face, float4 tint, float2 uvScale,
+                             float3 localPosition, float3 localNormal) {
+    const float normalLength = length(localNormal);
+    const float3 normal = normalLength > 0.0001 ? localNormal / normalLength : float3(0.0, 0.0, 0.0);
+    const float3 faceNormals[6] = {
+        float3(0.0, 0.0, -1.0), float3(0.0, 0.0, 1.0),
+        float3(0.0, 1.0, 0.0), float3(0.0, -1.0, 0.0),
+        float3(1.0, 0.0, 0.0), float3(-1.0, 0.0, 0.0)};
+    const float3 extent = max(meshDecalMaximum.xyz - meshDecalMinimumAndCount.xyz, 0.0001);
+    const float3 local = saturate((localPosition - meshDecalMinimumAndCount.xyz) / extent);
+    float2 uv = float2(0.0, 0.0);
+    const float mask = smoothstep(0.35, 0.6, dot(normal, faceNormals[face]));
+    if (face == 0u) uv = float2(1.0 - local.x, local.y);
+    if (face == 1u) uv = float2(local.x, local.y);
+    if (face == 2u) uv = float2(1.0 - local.x, local.z);
+    if (face == 3u) uv = float2(1.0 - local.x, 1.0 - local.z);
+    if (face == 4u) uv = float2(1.0 - local.z, local.y);
+    if (face == 5u) uv = float2(local.z, local.y);
+    if (mask <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);
+    const float2 tiled = float2(uv.x * uvScale.x, uv.y * uvScale.y);
+    float4 sample = float4(0.0, 0.0, 0.0, 0.0);
+    if (face == 0u) sample = meshTexture0.Sample(meshTextureSampler0, tiled);
+    if (face == 1u) sample = meshTexture1.Sample(meshTextureSampler1, tiled);
+    if (face == 2u) sample = meshTexture2.Sample(meshTextureSampler2, tiled);
+    if (face == 3u) sample = meshTexture3.Sample(meshTextureSampler3, tiled);
+    if (face == 4u) sample = meshTexture4.Sample(meshTextureSampler4, tiled);
+    if (face == 5u) sample = meshTexture5.Sample(meshTextureSampler5, tiled);
+    sample.rgb *= tint.rgb;
+    sample.a *= tint.a * mask;
+    return sample;
+}
+
 float4 PSMain(VSOutput input) : SV_Target0 {
     float4 diffuse = diffuseTexture.Sample(diffuseSampler, input.uv);
     if (shadowParams.z >= 0.0 && diffuse.a < shadowParams.z) {
@@ -397,6 +480,15 @@ float4 PSMain(VSOutput input) : SV_Target0 {
                                1.0 - (1.0 - input.uv.y) * faceUvScale.y);
         float4 overlay = surfaceTexture.Sample(surfaceSampler, faceUv);
         result.rgb = lerp(result.rgb, overlay.rgb * faceTint.rgb, overlay.a * faceTint.a);
+    }
+    const uint meshTextureMaskBits = (uint)meshTextureMask.x;
+    [unroll]
+    for (uint face = 0u; face < 6u; ++face) {
+        if ((meshTextureMaskBits & (1u << face)) == 0u) continue;
+        const float4 overlay = sampleMeshTextureFace(face, meshTextureTints[face],
+                                                     meshTextureUvScales[face].xy,
+                                                     input.localPosition, input.localNormal);
+        result.rgb = lerp(result.rgb, overlay.rgb, overlay.a);
     }
     const uint meshDecalCount = min((uint)meshDecalMinimumAndCount.w, 8u);
     for (uint i = 0u; i < meshDecalCount; ++i) {

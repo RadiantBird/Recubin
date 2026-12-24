@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL.h>
 #include <Core/SdlMeshDecalData.hpp>
+#include <Core/SdlMeshTextureData.hpp>
 #include <Core/SdlMaterialLighting.hpp>
 #include <Core/SdlCelestialDraw.hpp>
 #include <Core/SdlSurfaceMarkDraw.hpp>
@@ -50,6 +51,7 @@ struct SdlBasicCube {
     std::array<float, 4> faceTint{1.0f, 1.0f, 1.0f, 1.0f};
     std::array<float, 2> faceUvScale{1.0f, 1.0f};
     const SdlMeshDecalData* meshDecals = nullptr;
+    const SdlMeshTextureData* meshTextures = nullptr;
     bool blend = false;
     bool useTextureAlpha = true;
     bool liquid = false;

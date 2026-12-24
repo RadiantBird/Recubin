@@ -1571,3 +1571,11 @@
 - 変更: `RCBN.luah`、`RecubinLuauDefinitions.cpp/.hpp`、`xmake.lua`（Studio 出力へコピー）、`Packager.cpp`（パッケージへコピー）、`doc/Editor/CodeEditorPanel.md`、`doc/Editor/EditorManager.md`。
 - 検証: この Linux 環境では Windows/MSVC Studio を起動できない。固定した Luau submodule で `luau-analyze` 相当の Frontend を Old solver で動かし、`RCBN.luah` の定義読み込み、`User.CharacterAdded:Connect`、シーンツリーの `workspace.Cube`、削除した `CameraCFrame` と number 扱いの `ControlMode` がエラーになることを確認。`RecubinLuauDefinitions.cpp` の `g++ -std=c++23 -fsyntax-only` と `git diff --check` は成功。定義生成の既存回帰テストは無い。
 - 未検証: Windows Studio での実画面診断、xmake による Studio 出力へのコピー、Packager 実行。全回帰は未実行。
+
+## 2026-12-25 MeshCube の子 Texture 描画
+
+- 読込済み MeshCube の直下 Texture を面ごとに集め、Face Decal と同じローカル AABB 投影で、GLB 色のあと Mesh Decal の前に合成する。画像はシーン画像の mip / REPEAT。繰り返し寸法は Size と AABB 辺長の積。同じ面の Face モード Decal は Texture を隠し、UV モード Decal は上に残る。Texture は Decal アトラスへ入れず、基本パイプラインの sampler を 11 から 17 へ増やした。
+- フォールバック MeshCube は Cube と同じ 6 面 Texture 経路。Material の子 Texture は MeshCube へ投影しない。Cube 面、読込済み Mesh Decal アトラス、GLB 埋め込み画像は未変更。
+- 変更: `shaders/sdl_gpu/basic.hlsl`、`SdlMeshTextureData.hpp`、`SdlBasicRenderer.hpp/.cpp`、`SdlScenePreview.cpp`、`spec.md`、`doc/Instances/Texture.md`。
+- 検証: この Linux 環境では Windows x64 MSVC の公式ビルドと dxc が無い。`git diff --check` を実行する。
+- 未検証: MSVC ビルド、Vulkan/D3D12 での Front Texture の向きと繰り返し、Face Decal 優先、UV Decal の上乗せ、フォールバックの Cube 面見た目、既存 Cube Texture と Mesh Decal の非回帰。
