@@ -20861,7 +20861,7 @@ int runDeterministicRcbnSerializationRegression() {
     std::cout << "[DeterministicRcbn] " << (failures == 0 ? "all passed" : "failures present")
               << " (failures=" << failures << ")\n";
     return failures == 0 ? 0 : 1;
-#endif
+#else
     expect(static_cast<bool>(firstConversion) && static_cast<bool>(reversedConversion),
            "RBXLX inputs convert successfully");
     if (firstConversion && reversedConversion) {
@@ -20920,6 +20920,7 @@ int runDeterministicRcbnSerializationRegression() {
     std::cout << "[DeterministicRcbn] " << (failures == 0 ? "all passed" : "failures present")
               << " (failures=" << failures << ")\n";
     return failures == 0 ? 0 : 1;
+#endif
 }
 
 // assets/scenes/AddonTest.rbxlx を変換し、SceneLoader で読み直して中身を確かめる。
@@ -20946,8 +20947,7 @@ int runRbxlxConvertRegression() {
     std::cout << "[RbxlxConvert] " << (failures == 0 ? "all passed" : "failures present")
               << " (failures=" << failures << ")\n";
     return failures == 0 ? 0 : 1;
-#endif
-
+#else
     const fs::path input = "assets/scenes/AddonTest.rbxlx";
     std::error_code ec;
     const fs::path work = fs::temp_directory_path(ec) / "recubin_rbxlx_convert_regression";
@@ -21296,6 +21296,7 @@ int runRbxlxConvertRegression() {
     std::cout << "[RbxlxConvert] " << (failures == 0 ? "all passed" : "failures present")
               << " (failures=" << failures << ")\n";
     return failures == 0 ? 0 : 1;
+#endif
 }
 
 static int runProcessPackagerRegression() {
@@ -21352,7 +21353,7 @@ static int runProcessPackagerRegression() {
     fs::current_path(oldCwd, ec);
     fs::remove_all(root, ec);
     return failures == 0 ? 0 : 1;
-#endif
+#else
     const fs::path packageRoot = root / "out" / "ProcessPackage";
     const std::string packagedScene = FileLoader::readText(
         fs::relative(packageRoot / "assets/scenes/ProcessPackage.rcbn", root).generic_string());
@@ -21381,6 +21382,7 @@ static int runProcessPackagerRegression() {
     fs::current_path(oldCwd, ec);
     fs::remove_all(root, ec);
     return failures == 0 ? 0 : 1;
+#endif
 }
 
 static int runProcessRegression() {
@@ -21413,8 +21415,7 @@ static int runProcessRegression() {
     std::error_code error;
     std::filesystem::remove(scenePath, error);
     return failures == 0 ? 0 : 1;
-#endif
-
+#else
     expect(ProcessBuilder::compilerKindForPath("C:/toolchains/cl.exe") ==
                ProcessBuilder::CompilerKind::Msvc &&
            ProcessBuilder::compilerKindForPath("C:/toolchains/clang-cl.exe") ==
@@ -21571,6 +21572,7 @@ static int runProcessRegression() {
     }
     fs::remove(runtimeLog, error);
     return failures == 0 ? 0 : 1;
+#endif
 }
 
 struct RegressionEntry {
