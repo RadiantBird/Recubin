@@ -7,9 +7,11 @@
 #include <Instances/ParticleEmitter.hpp>
 #include <Instances/PathfindingService.hpp>
 #include <Instances/System.hpp>
+#include <Instances/Workspace.hpp>
 #include <Instances/Weather.hpp>
 #include <Core/SceneRuntime.hpp>
 #include <Util/FrameProfiler.hpp>
+#include <Util/Logger.hpp>
 
 namespace RuntimeFrame {
 
@@ -38,6 +40,38 @@ bool simulateScripts(LuauEngine& luau, Workspace& workspace,
     if (!safe) return false;
 
     return true;
+}
+
+void syncCharacterWorkspace(User& user, std::shared_ptr<Workspace>& workspace,
+                            LuauEngine& luau) {
+    if (!workspace) {
+        RCBN_ERROR("RuntimeFrame::syncCharacterWorkspace: active Workspace is unset");
+        return;
+    }
+
+    Workspace* characterWorkspace = user.getCharacterWorkspace();
+    if (!characterWorkspace || characterWorkspace == workspace.get()) {
+        user.followCharacterCameraWorkspace();
+        return;
+    }
+
+    auto rebound = std::dynamic_pointer_cast<Workspace>(characterWorkspace->shared_from_this());
+    if (!rebound) {
+        RCBN_ERROR("RuntimeFrame::syncCharacterWorkspace: Character Workspace '"
+                   << characterWorkspace->Name << "' is not shared");
+        return;
+    }
+
+    workspace = std::move(rebound);
+    if (!workspace->getPhysicsEngine()) {
+        workspace->initPhysics();
+    }
+    if (!workspace->getPhysicsEngine()) {
+        RCBN_ERROR("RuntimeFrame::syncCharacterWorkspace: physics is unavailable for Workspace '"
+                   << workspace->Name << "'");
+    }
+    luau.setWorkspace(workspace);
+    user.followCharacterCameraWorkspace();
 }
 
 bool processInput(User& user, Workspace& workspace, System& system,

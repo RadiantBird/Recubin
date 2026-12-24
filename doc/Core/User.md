@@ -36,6 +36,7 @@ Free中に`User.Camera`の姿勢を変更しても表示は切り替わらず、
 表示へ反映する。Characterの移動方向も active Cameraの向きから計算する。
 Programの姿勢は組み込み入力で上書きしない。
 Studioでは起動・編集用Scene読込の完了時にFreeへ切り替える。保存されたControlModeは編集視点を固定しない。
+Studio Play 開始時は ControlMode を変更せず、Free のまま Play を始める。
 `Camera.Workspace`のLuau APIはWorkspace Instanceまたはnilであり、使用中Cameraの参照がnilなら
 No Signalを表示する。
 

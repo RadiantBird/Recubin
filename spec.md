@@ -537,7 +537,8 @@ Viewメニューの「音声デバッグ」で開く、音声の異常（ノイ�
   ズームは距離変更で、最小は `minCameraDistance`（既定 0.5）。I は距離を減らし、O は距離を増やす。
 - Program では組み込みの回転・ズームを無視し、Luau が `Camera.CFrame` を制御する。
 - L で Free / Character を切り替える。Studio の起動および編集用 Scene 読込後は、保存された
-  ControlMode にかかわらず Free で編集を開始する。
+  ControlMode にかかわらず Free で編集を開始する。Studio Play 開始時は ControlMode を変更せず、
+  編集開始時の Free のまま Play を始める。
 - Secondary Viewport は独立カメラを使う。F はフォーカス中 Viewport の表示カメラを、選択中 Spatial へ
   寄せる。距離は `max(Size の最大成分 * 3, 5)`。Ctrl 押下中の F は実行しない。Ctrl+F はすべての
   Instance で Explorer 表示に使用する。Character の CtrlLock オフセット左右切替も F を使う。
@@ -563,7 +564,7 @@ Viewメニューの「音声デバッグ」で開く、音声の異常（ノイ�
   YAML/Luauからの設定値は`[0,1]`へクランプし、非有限値は既定値に戻す。ネットワークの入力パケットには
   含めず、HostはリモートUser生成時にシーン権威のローカルUser値を引き継ぐ。
 - ControlMode
-    - エディターではデフォルトでFree
+    - エディターではデフォルトでFree。Studio Play も ControlMode を変えず Free のまま開始する。
     - ゲームランタイムではSystem.DefaultCameraMode（Free/Character/Program、既定Character）を
       Userの起動カメラモードへ適用する。System.AutoSpawnPlayerCharacterがfalseの場合はFreeを優先する。
       旧シーンや未知の値はCharacterへフォールバックする。

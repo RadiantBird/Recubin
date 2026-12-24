@@ -275,11 +275,25 @@ bool Engine::step(float deltaSeconds) {
         (windowFlags & SDL_WINDOW_INPUT_FOCUS) != 0;
     SystemState::get().deltaTime = deltaSeconds;
     m_impl->effectTime += deltaSeconds;
+    if (!m_impl->user || !m_impl->luau || !m_impl->system) {
+        m_impl->error = "Engine runtime objects are unset";
+        return false;
+    }
+    RuntimeFrame::syncCharacterWorkspace(*m_impl->user, m_impl->workspace, *m_impl->luau);
+    if (!m_impl->workspace) {
+        m_impl->error = "Engine is not initialized";
+        return false;
+    }
     m_impl->luau->pollPathfindingRequests();
     bool navMeshBusy = PathfindingService::IsBuildActive();
     const bool simulationOk = navMeshBusy || RuntimeFrame::simulateScripts(
         *m_impl->luau, *m_impl->workspace, deltaSeconds,
         m_impl->workspace->getPhysicsEngine());
+    RuntimeFrame::syncCharacterWorkspace(*m_impl->user, m_impl->workspace, *m_impl->luau);
+    if (!m_impl->workspace) {
+        m_impl->error = "Engine is not initialized";
+        return false;
+    }
     if (!simulationOk) {
         m_impl->error = "Luau safety halt requested";
         m_impl->stopRequested = true;
