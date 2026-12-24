@@ -1039,6 +1039,7 @@ bool SdlLiveScene::initialize(SDL_GPUDevice& device, std::string& error) {
 }
 
 Workspace* SdlLiveScene::resolveCameraWorkspace(User& user) {
+    user.recoverFreeCameraWorkspace();
     const auto camera = user.getActiveCamera();
     Workspace* workspace = camera ? camera->getReferencedWorkspace() : nullptr;
     if (workspace) {

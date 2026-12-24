@@ -103,6 +103,7 @@
 #include <Core/Terrain.hpp>
 #include <Core/TerrainStreamer.hpp>
 #include <Core/User.hpp>
+#include <Core/SystemState.hpp>
 #include <Editor/CommandHistory.hpp>
 #include <Editor/GuiAutomationCommand.hpp>
 #include <Editor/AutosaveManager.hpp>
@@ -16406,6 +16407,234 @@ int runActiveCameraRegression() {
                    "test_scene Free to Character switch does not jump to z=966");
         }
     }
+
+    auto refBackend = std::make_unique<FrameRateTestInputBackend>();
+    auto refUser = std::make_shared<User>(std::move(refBackend));
+    auto refSystem = std::make_shared<System>();
+    auto refWorkspace = std::make_shared<Workspace>();
+    refWorkspace->Name = "Workspace";
+    refSystem->addChild(refWorkspace);
+    auto refUsers = std::make_shared<Users>();
+    refSystem->addChild(refUsers);
+    refUsers->addChild(refUser);
+    refUser->initializeInventory();
+    refUser->setControlMode(User::ControlMode::Free);
+    refUser->getCamera()->WorkspacePath = "MissingWorkspace";
+    refUser->getCamera()->markWorkspaceReferenceAssigned();
+    refUser->getCamera()->setRuntimeWorkspace(refWorkspace.get());
+    refUser->getCamera()->WorkspacePath = "MissingWorkspace";
+    expect(!refUser->getCamera()->getReferencedWorkspace(),
+           "invalid Camera path wins over a stale runtime Workspace");
+    refUser->setFreeCameraFrom(*refUser->getCamera());
+    expect(refUser->getFreeCamera()->WorkspacePath == "MissingWorkspace",
+           "invalid Camera path is preserved on FreeCamera");
+    expect(!refUser->getFreeCamera()->getReferencedWorkspace(),
+           "invalid FreeCamera path stays unresolved");
+    refUser->getCamera()->WorkspacePath = "Workspace";
+    refUser->recoverFreeCameraWorkspace();
+    expect(refUser->getCamera()->getReferencedWorkspace() == refWorkspace.get(),
+           "valid Camera path resolves after an invalid reference");
+    expect(refUser->getFreeCamera()->getReferencedWorkspace() == refWorkspace.get(),
+           "FreeCamera recovers after the Camera reference becomes valid");
+
+    const PropertyDesc* cameraWorkspaceDesc = nullptr;
+    for (const PropertyDesc* desc : PropertyRegistry::collectSchema("Camera")) {
+        if (desc && desc->name == "Workspace") {
+            cameraWorkspaceDesc = desc;
+            break;
+        }
+    }
+    expect(cameraWorkspaceDesc && cameraWorkspaceDesc->set,
+           "Camera Workspace property is writable");
+    if (cameraWorkspaceDesc && cameraWorkspaceDesc->set) {
+        PropertyRegistry::writeValue(
+            refUser->getCamera().get(), *cameraWorkspaceDesc, PropValue(std::string{}));
+        expect(refUser->getCamera()->WorkspacePath.empty() &&
+                   !refUser->getCamera()->getReferencedWorkspace(),
+               "live Camera Workspace clear empties User.Camera");
+        expect(refUser->getFreeCamera()->WorkspacePath.empty() &&
+                   !refUser->getFreeCamera()->getReferencedWorkspace(),
+               "live Camera Workspace clear empties the following FreeCamera");
+        PropertyRegistry::writeValue(
+            refUser->getCamera().get(), *cameraWorkspaceDesc, PropValue(std::string("Workspace")));
+        expect(refUser->getCamera()->getReferencedWorkspace() == refWorkspace.get(),
+               "live Camera Workspace restore resolves User.Camera");
+        expect(refUser->getFreeCamera()->getReferencedWorkspace() == refWorkspace.get(),
+               "live Camera Workspace restore resolves the following FreeCamera");
+    }
+
+    auto otherWorkspace = std::make_shared<Workspace>();
+    otherWorkspace->Name = "OtherWorkspace";
+    refSystem->addChild(otherWorkspace);
+    Camera movedViewCamera;
+    movedViewCamera.WorkspacePath = "OtherWorkspace";
+    movedViewCamera.markWorkspaceReferenceAssigned();
+    refUser->setFreeCameraFrom(movedViewCamera);
+    expect(refUser->getFreeCamera()->getReferencedWorkspace() == otherWorkspace.get(),
+           "move-view copies the source Camera Workspace onto FreeCamera");
+    if (cameraWorkspaceDesc && cameraWorkspaceDesc->set) {
+        PropertyRegistry::writeValue(
+            refUser->getCamera().get(), *cameraWorkspaceDesc, PropValue(std::string{}));
+        expect(refUser->getCamera()->WorkspacePath.empty() &&
+                   !refUser->getCamera()->getReferencedWorkspace(),
+               "clearing User.Camera still empties User.Camera after move-view");
+        expect(refUser->getFreeCamera()->WorkspacePath == "OtherWorkspace" &&
+                   refUser->getFreeCamera()->getReferencedWorkspace() == otherWorkspace.get(),
+               "moved FreeCamera keeps its Workspace after User.Camera is cleared");
+    }
+    refUser->setFreeCameraFrom(*refUser->getCamera());
+
+    refUser->getCamera()->WorkspacePath.clear();
+    refUser->getCamera()->markWorkspaceReferenceAssigned();
+    expect(!refUser->getCamera()->getReferencedWorkspace(),
+           "cleared Camera path ignores a leftover runtime Workspace");
+
+    const auto refScenePath = std::filesystem::temp_directory_path() /
+        "recubin_camera_workspace_ref.yaml";
+    refUser->getCamera()->WorkspacePath.clear();
+    refUser->getCamera()->markWorkspaceReferenceAssigned();
+    expect(SceneLoader::saveSceneResult(refSystem.get(), refScenePath.string()),
+           "cleared Camera Workspace saves");
+    auto loadedSystem = std::make_shared<System>();
+    auto loadedUser = std::make_shared<User>(std::make_unique<NullInputBackend>());
+    auto stagedCleared = SceneRuntime::stageSceneLoad(
+        refScenePath.string(), loadedSystem, loadedUser);
+    expect(static_cast<bool>(stagedCleared), "cleared Camera Workspace scene stages");
+    if (stagedCleared) {
+        LuauEngine engine;
+        const auto boundCleared = SceneRuntime::commitAndBind(
+            std::move(stagedCleared), loadedSystem, loadedUser, engine);
+        expect(static_cast<bool>(boundCleared.workspace),
+               "cleared Camera Workspace scene binds");
+        expect(loadedUser->getCamera() && loadedUser->getCamera()->WorkspacePath.empty(),
+               "cleared Camera Workspace stays empty after load");
+        expect(loadedUser->getCamera() && !loadedUser->getCamera()->getReferencedWorkspace(),
+               "cleared Camera Workspace stays unresolved after load");
+        expect(loadedUser->getFreeCamera() &&
+                   loadedUser->getFreeCamera()->WorkspacePath.empty() &&
+                   !loadedUser->getFreeCamera()->getReferencedWorkspace(),
+               "cleared Camera Workspace stays empty on FreeCamera after load");
+    }
+
+    const auto legacyScenePath = std::filesystem::temp_directory_path() /
+        "recubin_camera_workspace_legacy.yaml";
+    {
+        std::ofstream legacyOut(legacyScenePath);
+        legacyOut <<
+            "Root:\n"
+            "  ClassName: System\n"
+            "  Children:\n"
+            "    - ClassName: Users\n"
+            "      Name: Users\n"
+            "      Children:\n"
+            "        - ClassName: User\n"
+            "          Name: User\n"
+            "          Children:\n"
+            "            - ClassName: Camera\n"
+            "              Name: Camera\n"
+            "              Properties:\n"
+            "                CameraDistance: 10\n"
+            "    - ClassName: Workspace\n"
+            "      Name: Workspace\n";
+    }
+    auto legacySystem = std::make_shared<System>();
+    auto legacyUser = std::make_shared<User>(std::make_unique<NullInputBackend>());
+    auto stagedLegacy = SceneRuntime::stageSceneLoad(
+        legacyScenePath.string(), legacySystem, legacyUser);
+    expect(static_cast<bool>(stagedLegacy), "legacy Camera without Workspace stages");
+    if (stagedLegacy) {
+        LuauEngine engine;
+        const auto boundLegacy = SceneRuntime::commitAndBind(
+            std::move(stagedLegacy), legacySystem, legacyUser, engine);
+        expect(boundLegacy.workspace && legacyUser->getCamera() &&
+                   legacyUser->getCamera()->WorkspacePath == boundLegacy.workspace->Name,
+               "legacy Camera without Workspace still receives the default reference");
+    }
+    std::error_code refRemoveError;
+    std::filesystem::remove(refScenePath, refRemoveError);
+    std::filesystem::remove(legacyScenePath, refRemoveError);
+
+    const bool previousPlaying = SystemState::get().isPlaying;
+    SystemState::get().isPlaying = true;
+    auto followBackend = std::make_unique<FrameRateTestInputBackend>();
+    auto followUser = std::make_shared<User>(std::move(followBackend));
+    auto followSystem = std::make_shared<System>();
+    auto followWorkspaceA = std::make_shared<Workspace>();
+    auto followWorkspaceB = std::make_shared<Workspace>();
+    followWorkspaceA->Name = "WorkspaceA";
+    followWorkspaceB->Name = "WorkspaceB";
+    followSystem->addChild(followWorkspaceA);
+    followSystem->addChild(followWorkspaceB);
+    auto followUsers = std::make_shared<Users>();
+    followSystem->addChild(followUsers);
+    followUsers->addChild(followUser);
+    followUser->initializeInventory();
+    followUser->setControlMode(User::ControlMode::Free);
+    followUser->getCamera()->setWorkspaceReference("WorkspaceB");
+    followUser->setFreeCameraFrom(*followUser->getCamera());
+    followUser->spawnCharacter(followSystem.get(), followWorkspaceA.get());
+    if (followUser->character && followUser->character->Parent.expired()) {
+        followWorkspaceA->addChild(followUser->character);
+    }
+    followUser->setControlMode(User::ControlMode::Character);
+    followUser->followCharacterCameraWorkspace();
+    expect(followUser->getCamera()->getReferencedWorkspace() == followWorkspaceA.get(),
+           "Character mode start follows the Character Workspace");
+
+    followUser->getCamera()->setWorkspaceReference("WorkspaceB");
+    expect(followUser->getCamera()->getReferencedWorkspace() == followWorkspaceA.get(),
+           "Character mode rejects User.Camera Workspace writes");
+    if (cameraWorkspaceDesc && cameraWorkspaceDesc->set) {
+        PropertyRegistry::writeValue(
+            followUser->getCamera().get(), *cameraWorkspaceDesc, PropValue(std::string{}));
+        expect(followUser->getCamera()->getReferencedWorkspace() == followWorkspaceA.get(),
+               "Character mode rejects User.Camera Workspace clear");
+    }
+
+    expect(followUser->moveCharacterToWorkspace(*followWorkspaceB) &&
+               followUser->getCharacterWorkspace() == followWorkspaceB.get(),
+           "Character can move to the second Workspace");
+    followUser->followCharacterCameraWorkspace();
+    expect(followUser->getCamera()->getReferencedWorkspace() == followWorkspaceB.get(),
+           "Character Parent move rebinds User.Camera Workspace");
+
+    followUser->character->setParent(nullptr);
+    followUser->followCharacterCameraWorkspace();
+    expect(followUser->getCharacterWorkspace() == nullptr &&
+               followUser->getCamera()->getReferencedWorkspace() == followWorkspaceB.get(),
+           "detached Character keeps the last Camera Workspace");
+    followWorkspaceA->addChild(followUser->character);
+    followUser->followCharacterCameraWorkspace();
+    expect(followUser->getCamera()->getReferencedWorkspace() == followWorkspaceA.get(),
+           "reattached Character rebinds User.Camera Workspace");
+
+    followUser->setControlMode(User::ControlMode::Free);
+    followUser->getCamera()->setWorkspaceReference("WorkspaceA");
+    followUser->moveCharacterToWorkspace(*followWorkspaceB);
+    followUser->followCharacterCameraWorkspace();
+    expect(followUser->getCamera()->getReferencedWorkspace() == followWorkspaceA.get(),
+           "Free mode does not rebind User.Camera when Character moves");
+    followUser->setControlMode(User::ControlMode::Character);
+    expect(followUser->getCamera()->getReferencedWorkspace() == followWorkspaceB.get(),
+           "entering Character mode rebinds User.Camera to the Character Workspace");
+
+    followUser->setControlMode(User::ControlMode::Program);
+    followUser->getCamera()->setWorkspaceReference("WorkspaceA");
+    followUser->moveCharacterToWorkspace(*followWorkspaceA);
+    followUser->followCharacterCameraWorkspace();
+    expect(followUser->getCamera()->getReferencedWorkspace() == followWorkspaceA.get(),
+           "Program mode keeps the explicit User.Camera Workspace");
+    followUser->moveCharacterToWorkspace(*followWorkspaceB);
+    followUser->followCharacterCameraWorkspace();
+    expect(followUser->getCamera()->getReferencedWorkspace() == followWorkspaceA.get(),
+           "Program mode does not rebind User.Camera when Character moves");
+
+    SystemState::get().isPlaying = false;
+    followUser->setControlMode(User::ControlMode::Character);
+    followUser->getCamera()->setWorkspaceReference("WorkspaceA");
+    expect(followUser->getCamera()->WorkspacePath == "WorkspaceA",
+           "edit mode still allows User.Camera Workspace writes");
+    SystemState::get().isPlaying = previousPlaying;
     return failures ? 1 : 0;
 }
 

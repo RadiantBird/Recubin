@@ -1,11 +1,19 @@
 #include "Instances/Camera.hpp"
 #include "Instances/Workspace.hpp"
 #include "Core/PropertyRegistry.hpp"
+#include "Core/SystemState.hpp"
+#include "Core/User.hpp"
+#include "Util/Logger.hpp"
 #include <cmath>
 
 namespace {
 const bool s_cameraRegistered = [] {
     using namespace PropertyRegistry;
+    PropertyDesc workspaceRef =
+        instanceRefField<&Camera::WorkspacePath>("Workspace", "Workspace");
+    workspaceRef.set = [](Instance* obj, const PropValue& value) {
+        static_cast<Camera*>(obj)->setWorkspaceReference(std::get<std::string>(value));
+    };
     registerClass("Camera", "Spatial", {
         field<&Camera::rotationSpeed>("RotationSpeed", 0.0f, 10.0f, 0.01f),
         field<&Camera::mouseRotationSpeed>("MouseRotationSpeed", 0.0f, 2.0f, 0.01f),
@@ -15,7 +23,24 @@ const bool s_cameraRegistered = [] {
         field<&Camera::firstPersonThreshold>("FirstPersonThreshold", 0.0f, 50.0f, 0.1f),
         field<&Camera::minCameraDistance>("MinCameraDistance", 0.0f, 50.0f, 0.1f),
         field<&Camera::ctrlLockOffsetDistance>("CtrlLockOffsetDistance", 0.0f, 50.0f, 0.1f),
-        instanceRefField<&Camera::WorkspacePath>("Workspace", "Workspace")
+        workspaceRef
+            .yamlReadWith([](Instance* obj, const YAML::Node& value) {
+                auto* camera = static_cast<Camera*>(obj);
+                if (!value || !value.IsScalar()) {
+                    RCBN_WARN("Camera '" << camera->getFullPath()
+                              << "' Workspace YAML value is not a scalar");
+                    return false;
+                }
+                camera->WorkspacePath = value.as<std::string>();
+                camera->markWorkspaceReferenceAssigned();
+                camera->clearRuntimeWorkspace();
+                return true;
+            })
+            .copyStateWith([](const Instance* src, Instance* dst) {
+                if (static_cast<const Camera*>(src)->hasAssignedWorkspaceReference()) {
+                    static_cast<Camera*>(dst)->markWorkspaceReferenceAssigned();
+                }
+            })
     });
     return true;
 }();
@@ -31,7 +56,14 @@ bool Camera::IsA(std::string className) {
 }
 
 void Camera::setProperty(const std::string& name, const YAML::Node& value) {
-    if (name == "Workspace") setRuntimeWorkspace(nullptr);
+    if (name == "Workspace") {
+        if (!value || !value.IsScalar()) {
+            RCBN_WARN("Camera '" << getFullPath() << "' Workspace value is not a scalar");
+            return;
+        }
+        setWorkspaceReference(value.as<std::string>());
+        return;
+    }
     if (PropertyRegistry::loadProperty(this, "Camera", name, value)) return;
     Spatial::setProperty(name, value);
 }
@@ -50,6 +82,7 @@ std::shared_ptr<Instance> Camera::clone() const {
     result->minCameraDistance = minCameraDistance;
     result->ctrlLockOffsetDistance = ctrlLockOffsetDistance;
     result->WorkspacePath = WorkspacePath;
+    if (m_workspaceReferenceAssigned) result->markWorkspaceReferenceAssigned();
     return result;
 }
 
@@ -64,11 +97,32 @@ void Camera::setCFrame(const CFrame& value) {
     Spatial::commitCFrame(value, SpatialUpdateOrigin::Script);
 }
 
-Workspace* Camera::getReferencedWorkspace() const {
-    if (auto runtime = m_runtimeWorkspace.lock()) return runtime.get();
-    if (WorkspacePath.empty()) return nullptr;
-    Instance* root = const_cast<Camera*>(this);
+namespace {
+bool workspaceMatchesPath(Workspace& workspace, const std::string& path) {
+    if (path.empty()) return false;
+    if (workspace.Name == path) return true;
+    if (!workspace.Parent.lock()) return false;
+    return workspace.getWorkspaceRelativePath() == path;
+}
+
+Instance* cameraResolveRoot(const Camera& camera) {
+    Instance* root = const_cast<Camera*>(&camera);
     while (auto parent = root->Parent.lock()) root = parent.get();
+    if (root != &camera) return root;
+    User* user = User::getInstance();
+    if (!user || user->getFreeCamera().get() != &camera) return root;
+    root = user;
+    while (auto parent = root->Parent.lock()) root = parent.get();
+    return root;
+}
+}
+
+Workspace* Camera::getReferencedWorkspace() const {
+    if (WorkspacePath.empty()) return nullptr;
+    if (auto runtime = m_runtimeWorkspace.lock()) {
+        if (workspaceMatchesPath(*runtime, WorkspacePath)) return runtime.get();
+    }
+    Instance* root = cameraResolveRoot(*this);
     Instance* found = root->getChildByPath(WorkspacePath);
     if (!found || !found->IsA("Workspace")) {
         return nullptr;
@@ -76,14 +130,75 @@ Workspace* Camera::getReferencedWorkspace() const {
     return static_cast<Workspace*>(found);
 }
 
+bool Camera::isWorkspaceReferenceLocked() const {
+    if (!SystemState::get().isPlaying) return false;
+    auto parent = Parent.lock();
+    if (!parent) return false;
+    auto* user = dynamic_cast<User*>(parent.get());
+    if (!user) return false;
+    if (user->getCamera().get() != this) return false;
+    return user->getControlMode() == User::ControlMode::Character;
+}
+
+bool Camera::setWorkspaceReference(const std::string& path) {
+    if (isWorkspaceReferenceLocked()) {
+        RCBN_WARN("Camera '" << getFullPath()
+                  << "' Workspace is owned by Character mode follow; write rejected: " << path);
+        return false;
+    }
+    const std::string previousPath = WorkspacePath;
+    WorkspacePath = path;
+    markWorkspaceReferenceAssigned();
+    clearRuntimeWorkspace();
+    auto parent = Parent.lock();
+    if (!parent) return true;
+    auto* user = dynamic_cast<User*>(parent.get());
+    if (!user) return true;
+    if (user->getCamera().get() != this) return true;
+    user->followCameraWorkspaceReference(previousPath);
+    return true;
+}
+
+void Camera::applyEngineWorkspaceReference(Workspace& workspace) {
+    const std::string previousPath = WorkspacePath;
+    WorkspacePath = workspace.Name;
+    markWorkspaceReferenceAssigned();
+    try {
+        m_runtimeWorkspace = std::static_pointer_cast<Workspace>(workspace.shared_from_this());
+    } catch (const std::bad_weak_ptr&) {
+        RCBN_WARN("Camera '" << getFullPath()
+                  << "' cannot retain Character Workspace '" << workspace.Name
+                  << "' without ownership");
+        m_runtimeWorkspace.reset();
+    }
+    auto parent = Parent.lock();
+    if (!parent) return;
+    auto* user = dynamic_cast<User*>(parent.get());
+    if (!user) return;
+    if (user->getCamera().get() != this) return;
+    user->followCameraWorkspaceReference(previousPath);
+}
+
+void Camera::clearRuntimeWorkspace() {
+    m_runtimeWorkspace.reset();
+}
+
+void Camera::markWorkspaceReferenceAssigned() {
+    m_workspaceReferenceAssigned = true;
+}
+
+bool Camera::hasAssignedWorkspaceReference() const {
+    return m_workspaceReferenceAssigned;
+}
+
 void Camera::setRuntimeWorkspace(Workspace* workspace) {
     if (!workspace) {
-        m_runtimeWorkspace.reset();
-        WorkspacePath.clear();
+        setWorkspaceReference("");
         return;
     }
     try {
         m_runtimeWorkspace = std::static_pointer_cast<Workspace>(workspace->shared_from_this());
+        m_workspaceReferenceAssigned = true;
     } catch (const std::bad_weak_ptr&) {
         RCBN_WARN("Camera '" << getFullPath() << "' cannot retain runtime Workspace without ownership");
         m_runtimeWorkspace.reset();

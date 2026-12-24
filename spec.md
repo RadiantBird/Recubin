@@ -517,7 +517,9 @@ Viewメニューの「音声デバッグ」で開く、音声の異常（ノイ�
 - Cameraを持つ
 - 視点の正本は active Camera とする。Character / Program では `User.Camera`、Free では保存対象外の内部
   `User.FreeCamera` を使う。`Camera` は `Spatial` Instanceで、User直下に既定Cameraを1つ生成する。
-  `User.Camera` が使用視点を参照し、Cameraは明示したWorkspaceをワールド座標で描画する。
+  `User.Camera` が使用視点を参照し、Cameraは参照したWorkspaceをワールド座標で描画する。
+  Play中かつ Character モードの `User.Camera.Workspace` はエンジンが維持する追従参照とし、
+  Character の最寄りの祖先 Workspace へ合わせ続ける。Free / Program と Studio 編集中は明示参照のままにする。
   CameraのCFrameは親階層の変形や付替えの影響を受けない。回転・ズーム・一人称・CtrlLockの設定も
   Camera側に保存する。
 - `User::processInput` はフレーム開始時に active Camera から姿勢とズーム設定を読み、入力処理後に
@@ -528,7 +530,8 @@ Viewメニューの「音声デバッグ」で開く、音声の異常（ノイ�
   Workspace を引き継ぐ。右ドラッグ、Alt フリールック、矢印キーで回転し、WASD で前後左右、
   Q/E で上下へ移動する。I/O とホイールは視線方向の移動とする。Ctrl 押下中は WASD 移動を行わない。
   Free 中に `User.Camera` の姿勢を変えても表示は切り替わらず、内部 FreeCamera の姿勢変更が表示へ反映する。
-- Character ではカメラが Root に追従する。一人称でないときは Root 位置 + `(0, 2, 0)` から視線後方へ
+- Character ではカメラが Root に追従し、`User.Camera.Workspace` は Character の所属 Workspace へ追従する。
+  一人称でないときは Root 位置 + `(0, 2, 0)` から視線後方へ
   `cameraDistance` だけ離し、CtrlLock 中はさらに `right * ctrlLockOffsetDistance` を左右へ加える。
   `cameraDistance <= firstPersonThreshold`（既定 1.5）で一人称になり、Root 位置 + `(0, 2.5, 0)` を使う。
   ズームは距離変更で、最小は `minCameraDistance`（既定 0.5）。I は距離を減らし、O は距離を増やす。
@@ -540,6 +543,7 @@ Viewメニューの「音声デバッグ」で開く、音声の異常（ノイ�
   Instance で Explorer 表示に使用する。Character の CtrlLock オフセット左右切替も F を使う。
 - Camera または Workspace 参照が不正なら青背景の“No Signal”を表示して理由をログへ記録する。
   視点切り替えだけで物理、スクリプト、ネットワークの対象を変更しない。
+  Play中の Character モードでは `User.Camera.Workspace` の Properties / Luau / Clear 書き込みを拒否し、警告する。
 - Camera専用の右クリックメニュー「このカメラの視点へ移動」は、姿勢とWorkspaceを対象ViewportのFreeCameraへコピーする。
   User.Cameraは変更せず、以後のCamera変更にも追従しない。
   描画デバッグでは、表示Workspaceを参照するCameraを短い錐台・前方向・上方向の線で表示する。
@@ -642,10 +646,15 @@ Class Pickerのpopupは選択変更時に旧クラスの承認だけを破棄し
 ## Play 中の複数 Workspace
 
 Play 中はローカル User の Character が属する最寄りの Workspace をアクティブ Workspace とする。
-Luau の `Character.Parent` 変更は同一フレーム内に検出し、カメラ、入力、物理、Terrain、Weather、Particle、
-Replication、Luau の `workspace`、Primary Viewport、Explorer を追従させる。Character が未生成または
-一時的に Workspace 外にある場合は現在のアクティブ Workspace を維持する。Free/Program カメラの変換は
-移動先へテレポートせず、セカンダリ Viewport は開いた Workspace に固定する。
+Luau の `Character.Parent` 変更は同一フレーム内に検出し、入力、物理、Terrain、Weather、Particle、
+Replication、Luau の `workspace`、Explorer を追従させる。Primary Viewport の描画先は active Camera の
+Workspace 参照で決まる。Play 中かつ Character モードでは `User.Camera.Workspace` を Character の所属
+Workspace へ追従させ、開始時から Character モードの場合も開始時点で合わせる。Free または Program から
+Character へ入った時点でも追従を開始する。Character が未生成または一時的に Workspace 外にある場合は
+現在のアクティブ Workspace と Camera 参照を維持する。再び Workspace へ付いたら Camera 参照をその所属へ
+合わせる。Free / Program と Studio 編集中は Camera 参照を自動変更しない。Free/Program カメラの変換は
+移動先へテレポートせず、セカンダリ Viewport は開いた Workspace に固定する。Character モードを抜けた
+時点の追従先は、その後の明示参照として残す。
 
 ## Editor GUI automation
 

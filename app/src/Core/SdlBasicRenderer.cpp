@@ -184,7 +184,47 @@ SDL_GPUTexture* createFallbackCubemap(SDL_GPUDevice& device, std::string& error)
             }
         }
     }
-    std::size_t offset = 0;
+    struct CubemapUpload {
+        unsigned mip = 0;
+        unsigned face = 0;
+        unsigned size = 0;
+        std::size_t tightOffset = 0;
+        std::size_t offset = 0;
+        unsigned pixelsPerRow = 0;
+    };
+    std::vector<CubemapUpload> uploads;
+    std::size_t alignedBytes = 0;
+    std::size_t tightOffset = 0;
+    for (unsigned mip = 0; mip < ENVIRONMENT_FALLBACK_MIPS; ++mip) {
+        const unsigned size = std::max(1u, ENVIRONMENT_FALLBACK_SIZE >> mip);
+        const std::size_t tightPitch = static_cast<std::size_t>(size) * bytesPerPixel;
+        const std::size_t alignedPitch = alignUp(tightPitch, SDL_D3D12_ROW_PITCH_ALIGNMENT);
+        const std::size_t faceBytes = alignedPitch * size;
+        for (unsigned face = 0; face < 6; ++face) {
+            const std::size_t alignedOffset = alignUp(alignedBytes, SDL_D3D12_OFFSET_ALIGNMENT);
+            uploads.push_back(CubemapUpload{mip, face, size, tightOffset, alignedOffset,
+                                            static_cast<unsigned>(alignedPitch / bytesPerPixel)});
+            alignedBytes = alignedOffset + faceBytes;
+            tightOffset += static_cast<std::size_t>(size) * size * bytesPerPixel;
+        }
+    }
+    if (alignedBytes > std::numeric_limits<Uint32>::max()) {
+        error = "SDL environment fallback cubemap aligned upload exceeds transfer buffer size";
+        return nullptr;
+    }
+    std::vector<std::uint8_t> aligned(alignedBytes, 0);
+    for (const CubemapUpload& upload : uploads) {
+        const std::size_t tightPitch = static_cast<std::size_t>(upload.size) * bytesPerPixel;
+        const std::size_t alignedPitch = static_cast<std::size_t>(upload.pixelsPerRow) * bytesPerPixel;
+        const std::uint8_t* src = pixels.data() + upload.tightOffset;
+        std::uint8_t* dst = aligned.data() + upload.offset;
+        for (unsigned row = 0; row < upload.size; ++row) {
+            std::memcpy(dst + static_cast<std::size_t>(row) * alignedPitch,
+                        src + static_cast<std::size_t>(row) * tightPitch,
+                        tightPitch);
+        }
+    }
+
     SDL_GPUTextureCreateInfo textureInfo{};
     textureInfo.type = SDL_GPU_TEXTURETYPE_CUBE;
     textureInfo.format = COLOR_FORMAT;
@@ -200,7 +240,7 @@ SDL_GPUTexture* createFallbackCubemap(SDL_GPUDevice& device, std::string& error)
     }
     SDL_GPUTransferBufferCreateInfo transferInfo{};
     transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    transferInfo.size = static_cast<Uint32>(totalBytes);
+    transferInfo.size = static_cast<Uint32>(alignedBytes);
     SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(&device, &transferInfo);
     if (!transfer) {
         SDL_ReleaseGPUTexture(&device, texture);
@@ -214,9 +254,9 @@ SDL_GPUTexture* createFallbackCubemap(SDL_GPUDevice& device, std::string& error)
         error = sdlError("SDL_MapGPUTransferBuffer(environment fallback cubemap)");
         return nullptr;
     }
-    assert(pixels.size() == totalBytes);
-    assert(transferInfo.size == static_cast<Uint32>(totalBytes));
-    std::memcpy(mapped, pixels.data(), totalBytes);
+    assert(aligned.size() == alignedBytes);
+    assert(transferInfo.size == static_cast<Uint32>(alignedBytes));
+    std::memcpy(mapped, aligned.data(), alignedBytes);
     SDL_UnmapGPUTransferBuffer(&device, transfer);
     SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(&device);
     if (!command) {
@@ -233,22 +273,18 @@ SDL_GPUTexture* createFallbackCubemap(SDL_GPUDevice& device, std::string& error)
         error = sdlError("SDL_BeginGPUCopyPass(environment fallback cubemap)");
         return nullptr;
     }
-    offset = 0;
-    for (unsigned mip = 0; mip < ENVIRONMENT_FALLBACK_MIPS; ++mip) {
-        const unsigned size = std::max(1u, ENVIRONMENT_FALLBACK_SIZE >> mip);
-        for (unsigned face = 0; face < 6; ++face) {
-            SDL_GPUTextureTransferInfo source{};
-            source.transfer_buffer = transfer;
-            source.offset = static_cast<Uint32>(offset);
-            source.pixels_per_row = size;
-            source.rows_per_layer = size;
-            assertSdlTextureUploadFitsTransferBuffer(static_cast<Uint32>(totalBytes),
-                                                     source.offset, source.pixels_per_row,
-                                                     source.rows_per_layer);
-            SDL_GPUTextureRegion destination{texture, mip, face, 0, 0, 0, size, size, 1};
-            SDL_UploadToGPUTexture(copy, &source, &destination, false);
-            offset += static_cast<std::size_t>(size) * size * bytesPerPixel;
-        }
+    for (const CubemapUpload& upload : uploads) {
+        SDL_GPUTextureTransferInfo source{};
+        source.transfer_buffer = transfer;
+        source.offset = static_cast<Uint32>(upload.offset);
+        source.pixels_per_row = upload.pixelsPerRow;
+        source.rows_per_layer = upload.size;
+        assertSdlTextureUploadFitsTransferBuffer(static_cast<Uint32>(alignedBytes),
+                                                 source.offset, source.pixels_per_row,
+                                                 source.rows_per_layer);
+        SDL_GPUTextureRegion destination{texture, upload.mip, upload.face, 0, 0, 0,
+                                         upload.size, upload.size, 1};
+        SDL_UploadToGPUTexture(copy, &source, &destination, false);
     }
     SDL_EndGPUCopyPass(copy);
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);

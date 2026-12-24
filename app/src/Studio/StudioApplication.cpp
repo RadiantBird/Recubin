@@ -744,6 +744,9 @@ private:
             return;
         }
         bindWorkspace(*workspace, playing, false);
+        if (playing) {
+            m_user->followCharacterCameraWorkspace();
+        }
     }
 
     void restorePlaySnapshot()
@@ -972,6 +975,7 @@ private:
         if (workspace && workspace != m_workspace.get()) {
             bindWorkspace(*workspace, true, true);
         }
+        m_user->followCharacterCameraWorkspace();
     }
 
     bool cycleWorkspace(const FrameState& frame)
@@ -995,6 +999,7 @@ private:
                 return false;
             }
             bindWorkspace(**next, true, true);
+            m_user->followCharacterCameraWorkspace();
         }
         return true;
     }
@@ -1199,6 +1204,7 @@ private:
                 m_workspace->addChild(m_user->character);
             }
         }
+        m_user->followCharacterCameraWorkspace();
         return true;
     }
 

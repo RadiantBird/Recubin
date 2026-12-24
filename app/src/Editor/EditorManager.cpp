@@ -763,7 +763,23 @@ void EditorManager::render() {
 }
 
 void EditorManager::openSecondaryViewport(Workspace* ws) {
-    if (!ws) return;
+    if (!ws) {
+        RCBN_WARN("EditorManager::openSecondaryViewport: Workspace is null");
+        return;
+    }
+    if (ws->Parent.expired()) {
+        RCBN_WARN("EditorManager::openSecondaryViewport: Workspace '" << ws->Name
+                  << "' has no parent");
+        return;
+    }
+    if (!m_user) {
+        RCBN_WARN("EditorManager::openSecondaryViewport: User is null");
+        return;
+    }
+    if (!hierarchyPanel) {
+        RCBN_WARN("EditorManager::openSecondaryViewport: hierarchy panel is null");
+        return;
+    }
     auto panel = std::make_unique<ViewportPanel>();
     panel->isOpen = true;
     panel->setSceneRenderer(viewportPanel ? viewportPanel->sceneRenderer() : nullptr);

@@ -183,6 +183,8 @@ SettingsメニューのVSync診断トグルは既定で有効とし、変更時�
 
 # Play 中の Workspace 追従
 
-Play 中はローカル Character の所属 Workspace が Primary Viewport と Explorer の表示対象になる。
-Character が Workspace 外にある間は現在の対象を維持する。Secondary Viewport は開いた Workspace に固定され、
-Free/Program カメラの変換は Workspace 切替時にテレポートしない。
+Play 中はローカル Character の所属 Workspace が Explorer とアクティブ Workspace の対象になる。
+Primary Viewport の描画先は active Camera の Workspace 参照で決まる。Play 中かつ Character モードでは
+`User.Camera.Workspace` が Character の所属 Workspace へ追従する。Free / Program と Studio 編集中は
+Camera 参照を自動変更しない。Character が Workspace 外にある間は現在の対象と Camera 参照を維持する。
+Secondary Viewport は開いた Workspace に固定され、Free/Program カメラの変換は Workspace 切替時にテレポートしない。

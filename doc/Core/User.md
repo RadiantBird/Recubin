@@ -5,7 +5,9 @@
 `getCharacterWorkspace()` は Character の最寄りの祖先 Workspace を返す。`moveCharacterToWorkspace()` は
 Weld を同期してワールド CFrame を維持したまま移動する。同じ Workspace は成功する no-op とし、Character が
 一時的に Workspace 外にある場合は自動追従を行わない。Play 中のアクティブ Workspace は Character の所属先に
-自動追従する。Free/Program カメラの変換は移動先へテレポートせず、セカンダリ Viewport は指定 Workspace に固定される。
+自動追従する。Play 中かつ Character モードでは `User.Camera.Workspace` も同じ所属先へ追従する。
+Character が Workspace 外にある間は Camera 参照を維持する。Free/Program と Studio 編集中は Camera 参照を
+自動変更しない。Free/Program カメラの変換は移動先へテレポートせず、セカンダリ Viewport は指定 Workspace に固定される。
 
 `include/Core/User.hpp`
 
@@ -21,7 +23,9 @@ Weld を同期してワールド CFrame を維持したまま移動する。同�
 | `MovementInputEnabled` / `CameraInputEnabled` / `HotkeyInputEnabled` / `ToolInputEnabled` | `bool` | 既定`true`の保存対象カテゴリ。対応する組み込み入力だけを停止し、`User.Input`の生イベントとDirect APIは停止しない |
 
 `Camera` Instanceの`CFrame`/`Position`/`Rotation`が視点姿勢を持つ。回転・ズーム・一人称・CtrlLockの設定も
-Camera側に保存する。`Camera.Workspace`は明示参照で、Cameraの座標は親階層に影響されない。
+Camera側に保存する。`Camera.Workspace`は通常は明示参照で、Cameraの座標は親階層に影響されない。
+Play中かつ Character モードの `User.Camera.Workspace` はエンジンが Character の所属 Workspace へ合わせ続け、
+Properties / Luau / Clear からの書き込みは拒否して警告する。Character モードを抜けた時点の追従先は明示参照として残る。
 Programスクリプトは`User.Camera.CFrame`を読み書きする。
 
 視点の正本は active Camera である。Character/Programでは`User.Camera`、

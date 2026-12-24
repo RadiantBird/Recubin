@@ -771,12 +771,16 @@ int main(int argc, char* argv[]) {
 
     auto syncCharacterWorkspace = [&] {
         Workspace* characterWorkspace = user->getCharacterWorkspace();
-        if (!characterWorkspace || characterWorkspace == workspace.get()) return;
+        if (!characterWorkspace || characterWorkspace == workspace.get()) {
+            user->followCharacterCameraWorkspace();
+            return;
+        }
         workspace = std::static_pointer_cast<Workspace>(characterWorkspace->shared_from_this());
         if (!workspace->getPhysicsEngine()) workspace->initPhysics();
         replication.setWorkspace(workspace);
         luauEngine->setGlobalInstance("workspace", workspace);
         luauEngine->setWorkspace(workspace);
+        user->followCharacterCameraWorkspace();
     };
 
     // ---- ゲーム開始 ----
@@ -825,6 +829,7 @@ int main(int argc, char* argv[]) {
     SystemState::get().isPlaying       = true;
     SystemState::get().viewportFocused = true;
     SystemState::get().inputState      = InputState::Gameplay;
+    user->followCharacterCameraWorkspace();
 
     using FrameClock = std::chrono::steady_clock;
     auto lastFrame = FrameClock::now();
@@ -993,6 +998,7 @@ int main(int argc, char* argv[]) {
                     replication.setWorkspace(workspace);
                     luauEngine->setGlobalInstance("workspace", workspace);
                     luauEngine->setWorkspace(workspace);
+                    user->followCharacterCameraWorkspace();
                 }
             }
         }

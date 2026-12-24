@@ -31,8 +31,9 @@
 スクリプト登録などの実行時状態は複製せず、新しい祖先関係により必要な登録が行われる。
 
 Cameraは`Workspace`参照プロパティで描画対象を指定する。Instance階層に置かれた位置とは独立して、
-CameraのCFrameはそのWorkspaceに対するワールド姿勢として扱う。Characterの移動先Workspaceが変わっても
-Cameraの参照は自動変更しない。
+CameraのCFrameはそのWorkspaceに対するワールド姿勢として扱う。Play中かつ Character モードでは
+`User.Camera.Workspace` が Character の所属 Workspace へ追従する。Free / Program と Studio 編集中、
+および他の Camera Instance の参照は自動変更しない。
 
 ## フレンドクラス
 

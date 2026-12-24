@@ -109,7 +109,20 @@ void ViewportPanel::onSceneWorkspaceChanged(Workspace* newWorkspace) {
     if (m_useOwnCamera) {
         m_ownWorkspace.reset();
         if (newWorkspace) {
-            m_ownWorkspace = std::static_pointer_cast<Workspace>(newWorkspace->shared_from_this());
+            if (newWorkspace->Parent.expired()) {
+                RCBN_WARN("ViewportPanel: secondary Workspace '" << newWorkspace->Name
+                          << "' has no parent");
+                workspace = nullptr;
+            } else {
+                try {
+                    m_ownWorkspace = std::static_pointer_cast<Workspace>(
+                        newWorkspace->shared_from_this());
+                } catch (const std::bad_weak_ptr&) {
+                    RCBN_WARN("ViewportPanel: secondary Workspace '" << newWorkspace->Name
+                              << "' is not owned by a shared pointer");
+                    workspace = nullptr;
+                }
+            }
         }
     }
     m_noSignal = false;
@@ -209,6 +222,7 @@ ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
     const auto ownWorkspace = m_ownWorkspace.lock();
     Workspace* renderWorkspace = nullptr;
     if (!m_useOwnCamera) {
+        if (user) user->recoverFreeCameraWorkspace();
         auto camera = user ? user->getActiveCamera() : nullptr;
         renderWorkspace = camera ? camera->getReferencedWorkspace() : nullptr;
         workspace = renderWorkspace;

@@ -31,8 +31,15 @@ public:
     void setCFrame(const CFrame& value) override;
 
     Workspace* getReferencedWorkspace() const;
+    bool setWorkspaceReference(const std::string& path);
+    void applyEngineWorkspaceReference(Workspace& workspace);
+    bool isWorkspaceReferenceLocked() const;
     void setRuntimeWorkspace(Workspace* workspace);
+    void clearRuntimeWorkspace();
+    void markWorkspaceReferenceAssigned();
+    bool hasAssignedWorkspaceReference() const;
 
 private:
     std::weak_ptr<Workspace> m_runtimeWorkspace;
+    bool m_workspaceReferenceAssigned = false;
 };

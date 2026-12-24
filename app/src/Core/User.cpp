@@ -13,6 +13,7 @@
 #include <include/Core/Physics.hpp>
 #include <include/Core/LuauEngine.hpp>
 #include <include/Core/PropertyRegistry.hpp>
+#include <include/Core/SystemState.hpp>
 #include <algorithm>
 
 User* User::s_instance = nullptr;
@@ -169,7 +170,14 @@ void User::setControlMode(ControlMode mode) {
         Camera->minCameraDistance = FreeCamera->minCameraDistance;
         Camera->ctrlLockOffsetDistance = FreeCamera->ctrlLockOffsetDistance;
         Camera->WorkspacePath = FreeCamera->WorkspacePath;
-        Camera->setRuntimeWorkspace(FreeCamera->getReferencedWorkspace());
+        if (FreeCamera->hasAssignedWorkspaceReference()) {
+            Camera->markWorkspaceReferenceAssigned();
+        }
+        Camera->clearRuntimeWorkspace();
+        if (Workspace* workspace = FreeCamera->getReferencedWorkspace()) {
+            Camera->setRuntimeWorkspace(workspace);
+            Camera->WorkspacePath = FreeCamera->WorkspacePath;
+        }
         Camera->cameraDistance = FreeCamera->cameraDistance;
         if (humanoid) {
             if (humanoid->getRootPart()) {
@@ -192,6 +200,9 @@ void User::setControlMode(ControlMode mode) {
         updateVectors();
     }
     m_controlMode = mode;
+    if (m_controlMode == ControlMode::Character) {
+        followCharacterCameraWorkspace();
+    }
 }
 
 std::shared_ptr<::Camera> User::getActiveCamera() const {
@@ -210,7 +221,61 @@ void User::setFreeCameraFrom(const ::Camera& source) {
     FreeCamera->minCameraDistance = source.minCameraDistance;
     FreeCamera->ctrlLockOffsetDistance = source.ctrlLockOffsetDistance;
     FreeCamera->WorkspacePath = source.WorkspacePath;
-    FreeCamera->setRuntimeWorkspace(source.getReferencedWorkspace());
+    if (source.hasAssignedWorkspaceReference()) {
+        FreeCamera->markWorkspaceReferenceAssigned();
+    }
+    FreeCamera->clearRuntimeWorkspace();
+    if (Workspace* workspace = source.getReferencedWorkspace()) {
+        FreeCamera->setRuntimeWorkspace(workspace);
+        FreeCamera->WorkspacePath = source.WorkspacePath;
+    }
+}
+
+void User::recoverFreeCameraWorkspace() {
+    if (m_controlMode != ControlMode::Free || !FreeCamera || !Camera) return;
+    if (FreeCamera->getReferencedWorkspace()) return;
+    Workspace* workspace = Camera->getReferencedWorkspace();
+    if (!workspace) return;
+    FreeCamera->WorkspacePath = Camera->WorkspacePath;
+    if (Camera->hasAssignedWorkspaceReference()) {
+        FreeCamera->markWorkspaceReferenceAssigned();
+    }
+    FreeCamera->setRuntimeWorkspace(workspace);
+    FreeCamera->WorkspacePath = Camera->WorkspacePath;
+}
+
+void User::followCharacterCameraWorkspace() {
+    if (!SystemState::get().isPlaying) return;
+    if (m_controlMode != ControlMode::Character) return;
+    if (!Camera) {
+        RCBN_WARN("User::followCharacterCameraWorkspace: Camera is unset");
+        return;
+    }
+    Workspace* workspace = getCharacterWorkspace();
+    if (!workspace) return;
+    if (Camera->getReferencedWorkspace() == workspace &&
+        Camera->WorkspacePath == workspace->Name) {
+        return;
+    }
+    Camera->applyEngineWorkspaceReference(*workspace);
+}
+
+void User::followCameraWorkspaceReference(const std::string& previousPath) {
+    if (!FreeCamera || !Camera) {
+        RCBN_WARN("User::followCameraWorkspaceReference: Camera or FreeCamera is unset");
+        return;
+    }
+    if (FreeCamera.get() == Camera.get()) return;
+    if (FreeCamera->WorkspacePath != previousPath) return;
+    FreeCamera->WorkspacePath = Camera->WorkspacePath;
+    if (Camera->hasAssignedWorkspaceReference()) {
+        FreeCamera->markWorkspaceReferenceAssigned();
+    }
+    FreeCamera->clearRuntimeWorkspace();
+    if (Workspace* workspace = Camera->getReferencedWorkspace()) {
+        FreeCamera->setRuntimeWorkspace(workspace);
+        FreeCamera->WorkspacePath = Camera->WorkspacePath;
+    }
 }
 
 std::shared_ptr<User> User::createRemoteUser(uint32_t peerId) {
@@ -981,6 +1046,8 @@ void User::processMouse(bool isGameplayInput) {
 
 void User::processInput(Physics* physics, float deltaTime, bool viewportFocused,
                         bool viewportHovered, bool isGameplayInput, bool wantsTextInput) {
+    recoverFreeCameraWorkspace();
+    followCharacterCameraWorkspace();
     auto activeCamera = getActiveCamera();
     const ControlMode processingMode = getControlMode();
     if (activeCamera) {
@@ -1175,6 +1242,7 @@ void User::setCharacterFromScript(std::shared_ptr<Model> newCharacter) {
     if (humanoid) humanoid->resolveParts(character.get());
 
     if (getControlMode() == ControlMode::Free) setControlMode(ControlMode::Character);
+    followCharacterCameraWorkspace();
 
     if (CharacterAdded) {
         auto self = character;

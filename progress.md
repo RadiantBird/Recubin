@@ -1539,3 +1539,28 @@
 - 変更: `app/src/Core/User.cpp`、`app/src/test_main.cpp`。マウスロック、仮想ポインタ、高速スイング時の UI 無視、転送バッファ assert とあわせてコミットする。
 - 検証: Windows/MSVC xmake Release で Recubin / RecubinTest をビルド。`--active-camera-regression` は Play 相当の切替と `test_scene.yaml` 読込を含め PASS。`--free-camera-stop-regression` PASS。対象ファイルの `git diff --check` 成功。Studio で `test_scene.yaml` を開き Play 後に L を送り、ログ `Control Mode: Character` を確認。L 後の Viewport はキャラクター付近の地面とオブジェクトを表示し、z=966 / 距離 958 への飛びは見えない。GCC 構文検査は MSVC / SDL 依存のため省略。
 - Redbird が Studio の Play 後 L 切替で視点が飛ばないことを確認した。L 後は仕様どおり Root 追従位置へ寄るため、編集 Free 視点が追従線上に無い場合は追従位置へ移動する。Engine / Runtime は起動時から Character のため、この Free→Character コピー経路を通らない。`test_scene.yaml` の CameraDistance 958 は未変更。全回帰は未実行。push / PR は未実施。
+
+## 2026-12-25 Camera 参照の No Signal 残留、新規 Viewport、空参照の保存読込
+
+- 不正参照のあと有効な参照を入れても No Signal が残る原因は二つ。`getReferencedWorkspace` が `WorkspacePath` より古い runtime Workspace を優先していた。加えて `setFreeCameraFrom` が解決失敗時に `setRuntimeWorkspace(nullptr)` を呼び、FreeCamera のパスまで消していた。編集の Pick はパスだけ書くので、Free 表示は古いコピーのまま残る。
+- 不正参照のまま新規 Viewport を開くと、2026-12-25 01:05 JST のダンプは `SDL3.dll` の 256 バイト memcpy 読み越しだった。Secondary Viewport は新しい `SdlLiveScene` を初期化し、`createFallbackCubemap` がまだ密詰めアップロードだった。Primary が No Signal だとこの初期化が新規 Viewport 側で初めて走ることがある。あわせて null / 親なし Workspace と null User を警告して開かないようにした。
+- Clear して保存し、読み込むと参照が戻る原因は、`commitAndBind` が空の `WorkspacePath` を常に先頭 Workspace 名で埋めていたこと。明示的な空参照と、Workspace キーが無い旧シーンを区別していなかった。
+- 修正: パスを正本にし、空パスは未設定とする。FreeCamera は解決失敗でもパスを残す。Free 中に FreeCamera が解決できず `User.Camera` が解決できるときは Workspace だけ戻す。YAML の Workspace 読込と明示 Clear は割当済みとして記録し、旧シーンだけ既定 Workspace を補う。cubemap アップロードは pitch 256 / offset 512 に揃えた。
+- 変更: `Camera.hpp/.cpp`、`User.hpp/.cpp`、`SceneRuntime.cpp`、`ViewportPanel.cpp`、`EditorManager.cpp`、`SdlScenePreview.cpp`、`SdlBasicRenderer.cpp`、`test_main.cpp`。`.vscode/launch.json`、`test_scene.yaml`、`workspaceShift.yaml` は未変更。未コミット。commit / push / PR なし。
+- 検証: Windows/MSVC xmake Release で Recubin / RecubinTest をビルド。`--active-camera-regression` は参照復旧、空参照の保存読込、旧シーン補完を含め PASS。`--free-camera-stop-regression` PASS。対象ファイルの `git diff --check` 成功。Studio で `Workspace: ""` のシーンを開き、保存結果が空のまま、警告 `FreeCamera Workspace ''` を確認。不正パスのシーンで新規 Viewport を開き、`SecVP_1` が開いて access violation なし。GCC 構文検査は MSVC / SDL 依存のため省略。
+- 未検証: Properties で Clear した直後に Primary が No Signal になるか、Pick で有効参照に戻した直後に表示が戻るかの手動確認。旧シーンを Workspace キーなしで開いたときの既定参照。全回帰は未実行。
+
+## 2026-12-25 Camera Workspace の live Clear が No Signal にならない問題
+
+- Redbird の再確認どおり、Properties で Workspace を Clear しても Primary はシーンを描いたまま残り、保存して読み込むと No Signal になった。Studio 編集の Primary は FreeCamera を表示する。Clear は `instanceRefField` 経由で `User.Camera.WorkspacePath` だけを空にし、FreeCamera は以前コピーした有効パスを保持していた。`recoverFreeCameraWorkspace` は FreeCamera が解決できず `User.Camera` が解決できるときだけ戻すので、Clear は伝播しない。保存読込は `setFreeCameraFrom` で空パスを FreeCamera へコピーするため、その時点で No Signal になる。
+- 修正: Camera の Workspace 書込を `setWorkspaceReference` に通し、パス更新・runtime 破棄・割当済み記録を行う。対象が `User.Camera` で、FreeCamera のパスが変更前の `User.Camera` パスと同じなら、FreeCamera にも同じ参照を渡す。「このカメラの視点へ移動」で別パスを持つ FreeCamera は追従しない。Luau の `Camera.Workspace` 代入と nil も同じ経路にした。以前のパス正本、不正参照からの復旧、空参照の保存読込、旧シーン補完は維持。
+- 変更: `Camera.hpp/.cpp`、`User.hpp/.cpp`、`LuauEngine_Dispatch.cpp`、`test_main.cpp`。`.vscode/launch.json`、`test_scene.yaml`、`workspaceShift.yaml` は未変更。未コミット。commit / push / PR なし。
+- 検証: Windows/MSVC xmake Release で Recubin / RecubinTest をビルド。`--active-camera-regression` は live Clear、Clear 後の参照復帰、move-view 後の非追従を含め PASS。`--free-camera-stop-regression` PASS。対象ファイルの `git diff --check` 成功。Studio で `test_scene.yaml` のコピーを開き、`User.Camera` の Workspace を Clear した直後に Primary が青の No Signal になり、警告 `FreeCamera Workspace ''` を確認。GCC 構文検査は MSVC / SDL 依存のため省略。
+- 未検証: Clear の Undo、Clear 後の Pick で表示が戻るか、Character モード中の Clear。全回帰は未実行。
+
+## 2026-12-25 Character モードの Camera Workspace 追従
+
+- Play 中かつ Character モードでは `User.Camera.Workspace` を Character の最寄りの祖先 Workspace へエンジンが追従する。開始時 Character、Free/Program からの入場、親変更、再所属で張り替える。Workspace 外では直前の参照を維持する。Free / Program と Studio 編集中は明示参照のまま。Character モード中の Properties / Luau / Clear 書き込みは拒否して警告する。
+- 変更: `spec.md`、`doc/Core/User.md`、`doc/Instances/Workspace.md`、`doc/Editor/EditorManager.md`、`Camera.hpp/.cpp`、`User.hpp/.cpp`、`LuauEngine_Dispatch.cpp`、`StudioApplication.cpp`、`game_main.cpp`、`test_main.cpp`。`.vscode/launch.json`、`test_scene.yaml`、`workspaceShift.yaml` は未変更。
+- 検証: Windows/MSVC xmake Release で Recubin / RecubinEngine / RecubinTest をビルド。`--active-camera-regression` は開始時追従、書き込み拒否、親変更、Workspace 外維持、再所属、Free/Program 非追従、Character 入場、編集中の書き込み許可を含め PASS。`--free-camera-stop-regression` PASS。対象ファイルの `git diff --check` 成功。`python build.py build` は `app/` を入力に含めず up to date と判定したため、正式確認は xmake で行った。GCC 構文検査は MSVC / SDL 依存のため省略。
+- 未検証: Studio Play 中の L 切替と Character 親変更の実画面、Luau からの Character モード中代入。全回帰は未実行。

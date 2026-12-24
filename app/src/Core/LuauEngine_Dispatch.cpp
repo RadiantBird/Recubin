@@ -1013,7 +1013,7 @@ void LuauEngine::InitSetterTable_Misc() {
     SetterTable["Camera"]["Workspace"] = [](lua_State* L, Instance* obj) {
         auto* camera = static_cast<Camera*>(obj);
         if (lua_isnil(L, 3)) {
-            camera->setRuntimeWorkspace(nullptr);
+            camera->setWorkspaceReference("");
             return 0;
         }
         auto* ud = (std::weak_ptr<Instance>*)luaL_checkudata(L, 3, RCBN_INST_METATABLE);
@@ -1022,7 +1022,7 @@ void LuauEngine::InitSetterTable_Misc() {
             luaL_error(L, "Camera.Workspace expects a Workspace instance or nil");
             return 0;
         }
-        camera->WorkspacePath = workspace->Name;
+        if (!camera->setWorkspaceReference(workspace->Name)) return 0;
         camera->setRuntimeWorkspace(workspace.get());
         return 0;
     };
