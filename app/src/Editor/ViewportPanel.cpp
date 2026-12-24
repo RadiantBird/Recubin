@@ -1528,7 +1528,7 @@ void ViewportPanel::handleFocusShortcut() {
         Instance* inst = *selectedInstance;
         if (inst->IsA("Spatial")) {
             Spatial* s = static_cast<Spatial*>(inst);
-            Vector3 objPos = s->getPosition();
+            Vector3 objPos = s->getWorldPosition();
             float maxSize = (std::max)(s->Size.x, (std::max)(s->Size.y, s->Size.z));
             float dist = (std::max)(maxSize * 3.0f, 5.0f);
             if (m_useOwnCamera) {
