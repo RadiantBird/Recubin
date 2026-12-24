@@ -1,6 +1,10 @@
 #pragma once
 
-#include <include/imgui/imgui.h>
+#if __has_include("include/imgui/imgui.h")
+#include "include/imgui/imgui.h"
+#else
+#include <imgui.h>
+#endif
 
 #include <array>
 #include <optional>

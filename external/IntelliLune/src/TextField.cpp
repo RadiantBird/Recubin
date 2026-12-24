@@ -132,6 +132,34 @@ namespace {
     return std::isalnum(uc) != 0 || c == '_' || uc >= 0x80;
 }
 
+[[nodiscard]] bool isChildStringCompletionContext(
+    std::string_view source,
+    std::size_t cursor) noexcept {
+    std::size_t pos = std::min(cursor, source.size());
+    while (pos > 0 && isWordChar(source[pos - 1])) {
+        --pos;
+    }
+    if (pos > 0 && (source[pos - 1] == '"' || source[pos - 1] == '\'')) {
+        --pos;
+    }
+    while (pos > 0 && (source[pos - 1] == ' ' || source[pos - 1] == '\t')) {
+        --pos;
+    }
+    if (pos == 0 || source[pos - 1] != '(') {
+        return false;
+    }
+    --pos;
+    const std::size_t methodEnd = pos;
+    while (pos > 0 && isWordChar(source[pos - 1])) {
+        --pos;
+    }
+    const std::string_view method = source.substr(pos, methodEnd - pos);
+    if (method != "FindChild" && method != "WaitChild") {
+        return false;
+    }
+    return pos > 0 && (source[pos - 1] == ':' || source[pos - 1] == '.');
+}
+
 [[nodiscard]] bool isCtrlPressed(const ImGuiIO& io) noexcept {
     return io.KeyCtrl;
 }
@@ -307,7 +335,7 @@ void TextField::setSaveCallback(std::function<void()> callback) {
 void TextField::setLanguageService(const ILanguageService* service) {
     languageService_ = service;
     highlightDirty_ = true;
-    completion_.clear();
+    closeCompletion();
     if (languageService_ == nullptr) {
         highlighter_.clear();
         diagnostics_.clear();
@@ -318,7 +346,7 @@ void TextField::setConfig(const EditorConfig& config) {
     config_ = config;
     setFontScale(config_.fontScale);
     if (!config_.enableCompletion) {
-        completion_.clear();
+        closeCompletion();
     }
 }
 
@@ -494,19 +522,58 @@ std::pair<std::size_t, std::size_t> TextField::cursorLineCol() const noexcept {
     return {line, col};
 }
 
-void TextField::triggerCompletion() {
+void TextField::closeCompletion() noexcept {
+    completion_.clear();
+    completionManual_ = false;
+}
+
+bool TextField::isAutoCompletionContext() const noexcept {
+    if (isChildStringCompletionContext(sourceCode_, cursorPos_)) {
+        return true;
+    }
+
+    std::size_t start = cursorPos_;
+    while (start > 0 && isWordChar(sourceCode_[start - 1])) {
+        --start;
+    }
+    if (start < cursorPos_) {
+        return true;
+    }
+    return start > 0 && (sourceCode_[start - 1] == '.' || sourceCode_[start - 1] == ':');
+}
+
+void TextField::requestCompletion(bool manual) {
     if (languageService_ == nullptr || !config_.enableCompletion) {
-        completion_.clear();
+        closeCompletion();
         return;
     }
+    completionManual_ = manual;
     const auto [line, col] = cursorLineCol();
     completion_.request(*languageService_, sourceCode_, line, col);
+    if (!completion_.isOpen()) {
+        completionManual_ = false;
+    }
+}
+
+void TextField::triggerCompletion() {
+    requestCompletion(true);
+}
+
+void TextField::refreshCompletionAfterEdit() {
+    if (!completion_.isOpen()) {
+        return;
+    }
+    if (completionManual_ || isAutoCompletionContext()) {
+        requestCompletion(completionManual_);
+        return;
+    }
+    closeCompletion();
 }
 
 void TextField::acceptCompletion() {
     const CompletionCandidate* item = completion_.selectedItem();
     if (item == nullptr) {
-        completion_.clear();
+        closeCompletion();
         return;
     }
 
@@ -530,7 +597,7 @@ void TextField::acceptCompletion() {
         .anchorAfter = selectionAnchor_,
     });
     dirty_ = true;
-    completion_.clear();
+    closeCompletion();
 }
 
 void TextField::insertQuote(char quote) {
@@ -584,9 +651,9 @@ void TextField::insertTypedText(std::string_view text) {
     if (text.size() == 1 && config_.autoCloseQuotes && isQuoteChar(text[0])) {
         insertQuote(text[0]);
         if (config_.enableCompletion && languageService_ != nullptr) {
-            triggerCompletion();
+            requestCompletion(false);
         } else {
-            completion_.clear();
+            closeCompletion();
         }
         return;
     }
@@ -596,16 +663,16 @@ void TextField::insertTypedText(std::string_view text) {
         text.size() == 1 &&
         (isWordChar(text[0]) || text[0] == '.' || text[0] == ':' || text[0] == '(');
     if (isTriggerChar && config_.enableCompletion && languageService_ != nullptr) {
-        triggerCompletion();
+        requestCompletion(false);
     } else {
-        completion_.clear();
+        closeCompletion();
     }
 }
 
 void TextField::insertNewlineWithAutoEdit() {
     if (!config_.autoIndent) {
         insertText("\n");
-        completion_.clear();
+        closeCompletion();
         return;
     }
 
@@ -630,7 +697,7 @@ void TextField::insertNewlineWithAutoEdit() {
     } else {
         insertText("\n" + indent);
     }
-    completion_.clear();
+    closeCompletion();
 }
 
 void TextField::renderCompletionPopup(const ImVec2& caretPos, float lineHeight) const {
@@ -689,6 +756,7 @@ void TextField::setSource(std::string source) {
     highlightDirty_ = true;
     selectingByMouse_ = false;
     findDirty_ = true;
+    closeCompletion();
     requestCaretFollow();
 }
 
@@ -736,6 +804,7 @@ void TextField::undo() {
     undoStack_.pop_back();
     applyUndo(cmd);
     redoStack_.push_back(std::move(cmd));
+    closeCompletion();
 }
 
 void TextField::redo() {
@@ -746,6 +815,7 @@ void TextField::redo() {
     redoStack_.pop_back();
     applyRedo(cmd);
     undoStack_.push_back(std::move(cmd));
+    closeCompletion();
 }
 
 void TextField::setFontScale(float scale) noexcept {
@@ -830,6 +900,7 @@ void TextField::finishCursorMove(bool extendSelection) noexcept {
     if (!extendSelection) {
         clearSelection();
     }
+    closeCompletion();
     requestCaretFollow();
 }
 
@@ -1186,7 +1257,7 @@ bool TextField::handleKey(ImGuiKey key, bool shift, bool ctrl) {
 
     if (completion_.isOpen()) {
         if (key == ImGuiKey_Escape) {
-            completion_.clear();
+            closeCompletion();
             return true;
         }
         if (key == ImGuiKey_UpArrow) {
@@ -1224,12 +1295,11 @@ bool TextField::handleKey(ImGuiKey key, bool shift, bool ctrl) {
         return true;
     case ImGuiKey_Backspace:
         backspace();
-        if (completion_.isOpen()) {
-            triggerCompletion();
-        }
+        refreshCompletionAfterEdit();
         return true;
     case ImGuiKey_Delete:
         deleteChar();
+        refreshCompletionAfterEdit();
         return true;
     case ImGuiKey_Enter:
     case ImGuiKey_KeypadEnter:

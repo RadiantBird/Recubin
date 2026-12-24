@@ -2685,7 +2685,7 @@ void EditorManager::openCodeEditor(const std::shared_ptr<Instance>& target) {
     }
 
     auto panel = std::make_unique<CodeEditorPanel>(target, 0, m_codeEditorFont,
-                                                    m_runtimeFileSystem);
+                                                    m_runtimeFileSystem, m_workspace);
     panel->setOnEmbeddedSourceChanged(
         [this](const std::shared_ptr<Script>& script, const std::string& source,
                std::string& error) {
@@ -2726,6 +2726,9 @@ void EditorManager::setWorkspace(Workspace* ws, bool preserveCodeEditors) {
         closeCodeEditors();
     }
     m_workspace                  = ws;
+    for (auto& panel : m_codeEditors) {
+        if (panel) panel->setWorkspace(ws);
+    }
     hierarchyPanel->workspace    = ws;
     viewportPanel->onSceneWorkspaceChanged(ws);
     for (auto& secondary : secondaryViewports) {
@@ -2742,6 +2745,7 @@ void EditorManager::setWorkspace(Workspace* ws, bool preserveCodeEditors) {
     for (auto& panel : m_codeEditors) {
         if (!panel) continue;
         panel->setRuntimeFileSystem(m_runtimeFileSystem);
+        panel->setWorkspace(m_workspace);
 
         std::shared_ptr<Instance> target;
         std::function<void(Instance*)> findTarget = [&](Instance* parent) {

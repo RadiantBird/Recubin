@@ -1,10 +1,14 @@
 #include <Editor/CodeEditorPanel.hpp>
 
 #include <Core/FileLoader.hpp>
+#include <Core/LuauEngine.hpp>
+#include <Core/PropertyRegistry.hpp>
 #include <Editor/Localization.hpp>
+#include <Editor/RecubinLuauDefinitions.hpp>
 #include <Editor/UiHelpers.hpp>
 #include <Instances/Instance.hpp>
 #include <Instances/Script.hpp>
+#include <Instances/Workspace.hpp>
 #include <Instances/Process.hpp>
 #include <Instances/TextFile.hpp>
 #include <Util/AssetPath.hpp>
@@ -16,6 +20,7 @@
 #include <include/imgui/imgui.h>
 #include <include/imgui/imgui_internal.h>
 #include <intellilune/IntelliLune.hpp>
+#include <intellilune/LanguageService.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -41,23 +46,6 @@ constexpr float CODE_EDITOR_DEFAULT_FONT_SIZE = 17.0f;
 constexpr float CODE_EDITOR_MIN_FONT_SIZE = 10.0f;
 constexpr float CODE_EDITOR_MAX_FONT_SIZE = 34.0f;
 constexpr float CODE_EDITOR_FONT_SIZE_STEP = 1.0f;
-
-// First-phase stub so Recubin globals are not reported as unknown Luau names.
-constexpr const char* RECUBIN_SCRIPT_STUB_DEFINITIONS = R"(
-declare workspace: any
-declare script: any
-declare game: any
-declare wait: any
-declare task: any
-declare Enum: any
-declare Instance: any
-declare Vector2: any
-declare Vector3: any
-declare CFrame: any
-declare Color4: any
-declare Quaternion: any
-declare add: any
-)";
 
 ImVec4 colorForToken(int kind) {
     switch (kind) {
@@ -110,15 +98,63 @@ void addSpan(std::vector<CodeEditorPanel::HighlightSpan>& spans, int begin, int 
              ImU32 color) {
     if (end > begin) spans.push_back({begin, end, color});
 }
+
+bool isLuauIdentifier(std::string_view name) {
+    if (name.empty()) return false;
+    if (!isIdentifierStart(static_cast<unsigned char>(name.front()))) return false;
+    for (const char ch : name) {
+        if (!isIdentifierChar(static_cast<unsigned char>(ch))) return false;
+    }
+    return true;
+}
+
+bool isDeclaredInstanceClass(std::string_view className) {
+    if (className == "Instance" || className == "LocalScript" ||
+        className == "ModuleScript") {
+        return true;
+    }
+    for (const std::string_view registered : PropertyRegistry::registeredClassNames()) {
+        if (registered == className) return true;
+    }
+    for (const std::string_view dispatched : LuauEngine::dispatchClassNames()) {
+        if (dispatched == className) return true;
+    }
+    return false;
+}
+
+void appendSceneChildren(Instance* instance, intellilune::SceneNode& node,
+                         std::uint64_t& revision) {
+    if (!instance) return;
+    revision += instance->getChildrenRevision();
+    for (const auto& [name, child] : instance->getChildren()) {
+        if (!child) {
+            RCBN_ERROR("CodeEditorPanel: workspace child pointer is null under "
+                       << instance->getFullPath() << " (name=" << name << ")");
+            continue;
+        }
+        intellilune::SceneNode childNode;
+        childNode.name = child->Name;
+        const std::string className = child->getClassName();
+        if (isLuauIdentifier(className) && isDeclaredInstanceClass(className)) {
+            childNode.typeName = className;
+        } else {
+            childNode.typeName = "Instance";
+        }
+        appendSceneChildren(child.get(), childNode, revision);
+        node.children.push_back(std::move(childNode));
+    }
+}
 }
 
 CodeEditorPanel::CodeEditorPanel(std::shared_ptr<Instance> target, ImGuiID dockspaceId,
-                                 ImFont* codeFont, RuntimeFileSystem* runtimeFileSystem)
+                                 ImFont* codeFont, RuntimeFileSystem* runtimeFileSystem,
+                                 Workspace* workspace)
     : EditorPanel("Code Editor"), m_target(std::move(target)), m_dockspaceId(dockspaceId),
       m_codeFont(codeFont),
       m_codeFontSize(codeFont != nullptr && codeFont->LegacySize > 0.0f
                          ? codeFont->LegacySize : CODE_EDITOR_DEFAULT_FONT_SIZE),
-      m_runtimeFileSystem(runtimeFileSystem) {
+      m_runtimeFileSystem(runtimeFileSystem),
+      m_workspace(workspace) {
     auto instance = m_target.lock();
     title = instance ? instance->Name : "Code Editor";
     isOpen = instance != nullptr;
@@ -171,6 +207,13 @@ void CodeEditorPanel::setRuntimeFileSystem(RuntimeFileSystem* runtimeFileSystem)
     m_runtimeFileSystem = runtimeFileSystem;
 }
 
+void CodeEditorPanel::setWorkspace(Workspace* workspace) {
+    m_workspace = workspace;
+    m_sceneTreeApplied = false;
+    m_fallbackDefinitionsApplied = false;
+    syncScriptSceneTree();
+}
+
 void CodeEditorPanel::setOnEmbeddedSourceChanged(
     std::function<bool(const std::shared_ptr<Script>&, const std::string&,
                        std::string&)> callback) {
@@ -191,7 +234,7 @@ void CodeEditorPanel::configureScriptEditor() {
     if (!m_scriptEditor) return;
 
     intellilune::EditorConfig config = m_scriptEditor->config();
-    config.enableCompletion = false;
+    config.enableCompletion = !isLuarTarget();
     m_scriptEditor->setConfig(config);
     m_scriptEditor->setFont(m_codeFont);
     m_scriptEditor->textField().setSaveCallback([this]() { (void)save(); });
@@ -200,12 +243,48 @@ void CodeEditorPanel::configureScriptEditor() {
     if (m_scriptEditorLuar) {
         // Luar is not Luau; keep the buffer editable without Luau diagnostics.
         m_scriptEditor->textField().setLanguageService(nullptr);
+        m_scriptEditor->clearSceneTree();
+        m_sceneTreeApplied = false;
+        m_fallbackDefinitionsApplied = false;
         return;
     }
 
     m_scriptEditor->setLanguageService(nullptr);
     m_scriptEditor->setBuiltinGlobalsEnabled(true);
-    m_scriptEditor->setDefinition("@recubin/stub", RECUBIN_SCRIPT_STUB_DEFINITIONS);
+    m_scriptEditor->removeDefinition("@recubin/stub");
+    m_sceneTreeApplied = false;
+    m_fallbackDefinitionsApplied = false;
+    syncScriptSceneTree();
+}
+
+void CodeEditorPanel::syncScriptSceneTree() {
+    if (!m_scriptEditor || m_scriptEditorLuar) return;
+
+    if (!m_workspace) {
+        if (m_sceneTreeApplied) {
+            m_scriptEditor->clearSceneTree();
+            m_sceneTreeApplied = false;
+        }
+        if (!m_fallbackDefinitionsApplied) {
+            m_scriptEditor->setDefinition("@recubin/api", buildRecubinLuauDefinitions(true));
+            m_fallbackDefinitionsApplied = true;
+        }
+        m_sceneTreeRevision = 0;
+        return;
+    }
+
+    std::uint64_t revision = 0;
+    intellilune::SceneNode root;
+    root.name = "workspace";
+    root.typeName = "Workspace";
+    appendSceneChildren(m_workspace, root, revision);
+    if (m_sceneTreeApplied && revision == m_sceneTreeRevision) return;
+
+    m_scriptEditor->setDefinition("@recubin/api", buildRecubinLuauDefinitions(false));
+    m_scriptEditor->setSceneTree(std::move(root));
+    m_sceneTreeRevision = revision;
+    m_sceneTreeApplied = true;
+    m_fallbackDefinitionsApplied = false;
 }
 
 void CodeEditorPanel::syncScriptBuffer() const {
@@ -644,6 +723,7 @@ void CodeEditorPanel::drawScriptEditor() {
         configureScriptEditor(); // PropertiesでScriptExtensionが切り替わった
     }
     m_scriptEditor->setFont(m_codeFont);
+    syncScriptSceneTree();
     m_scriptEditor->render("##IntelliLune");
     syncScriptBuffer();
     requestScriptEditorTextInput();

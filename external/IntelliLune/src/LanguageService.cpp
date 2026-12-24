@@ -224,13 +224,6 @@ public:
         return Luau::SourceCode{std::string(source_), Luau::SourceCode::Script};
     }
 
-    std::optional<Luau::ModuleInfo> resolveModule(
-        const Luau::ModuleInfo* /*context*/,
-        Luau::AstExpr* /*expr*/,
-        const Luau::TypeCheckLimits& /*limits*/) override {
-        return std::nullopt;
-    }
-
     std::string getHumanReadableModuleName(const Luau::ModuleName& name) const override {
         return name;
     }
@@ -351,23 +344,46 @@ private:
 constexpr int kCompletionKindClass = 7;
 constexpr int kCompletionKindField = 5;
 
+[[nodiscard]] bool isLuauIdentifier(std::string_view name) noexcept {
+    if (name.empty()) {
+        return false;
+    }
+    const unsigned char first = static_cast<unsigned char>(name.front());
+    if (!(std::isalpha(first) || first == '_')) {
+        return false;
+    }
+    for (const char ch : name) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        if (!(std::isalnum(c) || c == '_')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void writeSceneNodeType(std::string& out, const SceneNode& node, std::size_t indentLevel) {
     const std::string baseType = node.typeName.empty() ? "Instance" : node.typeName;
     out += baseType;
-    if (node.children.empty()) {
-        return;
-    }
-    out += " & {\n";
+    bool wroteChild = false;
     const std::string indent(indentLevel * 4, ' ');
     for (const SceneNode& child : node.children) {
+        if (!isLuauIdentifier(child.name)) {
+            continue;
+        }
+        if (!wroteChild) {
+            out += " & {\n";
+            wroteChild = true;
+        }
         out += indent;
         out += child.name;
         out += ": ";
         writeSceneNodeType(out, child, indentLevel + 1);
         out += ",\n";
     }
-    out.append((indentLevel - 1) * 4, ' ');
-    out += '}';
+    if (wroteChild) {
+        out.append((indentLevel - 1) * 4, ' ');
+        out += '}';
+    }
 }
 
 [[nodiscard]] std::vector<std::string_view> extractIdentifierChainEndingAt(
@@ -486,6 +502,9 @@ void collectTypeMembers(
     } else if (const auto* externTy = Luau::get<Luau::ExternType>(ty)) {
         for (const auto& [propName, _] : externTy->props) {
             out.insert(propName);
+        }
+        if (externTy->parent.has_value()) {
+            collectTypeMembers(*externTy->parent, out, visited);
         }
     } else if (const auto* intersection = Luau::get<Luau::IntersectionType>(ty)) {
         for (const Luau::TypeId part : intersection->parts) {

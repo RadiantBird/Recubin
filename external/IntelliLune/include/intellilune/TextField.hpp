@@ -6,7 +6,11 @@
 #include "intellilune/EditorTheme.hpp"
 #include "intellilune/Highlighter.hpp"
 
-#include <include/imgui/imgui.h>
+#if __has_include("include/imgui/imgui.h")
+#include "include/imgui/imgui.h"
+#else
+#include <imgui.h>
+#endif
 
 #include <cstddef>
 #include <functional>
@@ -121,6 +125,10 @@ private:
     void insertQuote(char quote);
     void insertNewlineWithAutoEdit();
     void acceptCompletion();
+    void requestCompletion(bool manual);
+    void refreshCompletionAfterEdit();
+    void closeCompletion() noexcept;
+    [[nodiscard]] bool isAutoCompletionContext() const noexcept;
     void renderCompletionPopup(const ImVec2& caretPos, float lineHeight) const;
     void renderFindBar();
     void rebuildFindMatches();
@@ -170,6 +178,7 @@ private:
     ImFont* font_ = nullptr;
     Highlighter highlighter_;
     Completion completion_;
+    bool completionManual_ = false;
     Diagnostics diagnostics_;
     float fontScale_ = 1.0f;
     bool dirty_ = false;

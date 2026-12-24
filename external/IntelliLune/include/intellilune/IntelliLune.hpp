@@ -5,7 +5,11 @@
 #include "intellilune/LanguageService.hpp"
 #include "intellilune/TextField.hpp"
 
-#include <include/imgui/imgui.h>
+#if __has_include("include/imgui/imgui.h")
+#include "include/imgui/imgui.h"
+#else
+#include <imgui.h>
+#endif
 
 #include <expected>
 #include <filesystem>

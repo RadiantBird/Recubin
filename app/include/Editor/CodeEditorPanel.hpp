@@ -2,6 +2,7 @@
 
 #include <Editor/EditorPanel.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <functional>
 #include <string>
@@ -10,6 +11,7 @@
 class Instance;
 class Script;
 class RuntimeFileSystem;
+class Workspace;
 struct ImFont;
 struct ImGuiInputTextCallbackData;
 using ImGuiID = unsigned int;
@@ -22,7 +24,8 @@ class IntelliLune;
 class CodeEditorPanel final : public EditorPanel {
 public:
     CodeEditorPanel(std::shared_ptr<Instance> target, ImGuiID dockspaceId, ImFont* codeFont,
-                    RuntimeFileSystem* runtimeFileSystem = nullptr);
+                    RuntimeFileSystem* runtimeFileSystem = nullptr,
+                    Workspace* workspace = nullptr);
     ~CodeEditorPanel() override;
 
     void onRender() override;
@@ -40,6 +43,7 @@ public:
     bool captureTargetIdentity();
     bool rebindTarget(const std::shared_ptr<Instance>& target);
     void setRuntimeFileSystem(RuntimeFileSystem* runtimeFileSystem);
+    void setWorkspace(Workspace* workspace);
     bool save();
     void setOnEmbeddedSourceChanged(
         std::function<bool(const std::shared_ptr<Script>&, const std::string&,
@@ -62,6 +66,10 @@ private:
     ImFont* m_codeFont = nullptr;
     float m_codeFontSize = 17.0f;
     RuntimeFileSystem* m_runtimeFileSystem = nullptr;
+    Workspace* m_workspace = nullptr;
+    std::uint64_t m_sceneTreeRevision = 0;
+    bool m_sceneTreeApplied = false;
+    bool m_fallbackDefinitionsApplied = false;
     mutable std::string m_text;
     std::string m_loadedText;
     std::vector<HighlightSpan> m_spans;
@@ -84,6 +92,7 @@ private:
     bool isLuarTarget() const;
     void ensureScriptEditor();
     void configureScriptEditor();
+    void syncScriptSceneTree();
     void syncScriptBuffer() const;
     void applyScriptEditorSource(const std::string& source, bool clearDirty);
     void requestScriptEditorTextInput() const;

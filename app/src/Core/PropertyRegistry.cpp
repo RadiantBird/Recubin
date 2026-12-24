@@ -278,6 +278,12 @@ std::vector<std::string_view> registeredClassNames() {
     return out;
 }
 
+std::string_view baseClassName(std::string_view className) {
+    auto it = registry().find(className);
+    if (it == registry().end()) return {};
+    return it->second.base;
+}
+
 const std::vector<PropertyDesc>& schemaFor(std::string_view className) {
     static const std::vector<PropertyDesc> empty;
     auto it = registry().find(className);

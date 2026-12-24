@@ -321,6 +321,8 @@ void registerClass(std::string_view className, std::string_view baseClassName,
 
 // registerClass 済みの全クラス名（H-2: applyToDispatch 配線漏れ検出用）
 std::vector<std::string_view> registeredClassNames();
+// 登録時の基底クラス名。未登録または基底なしなら空。
+std::string_view baseClassName(std::string_view className);
 
 // 自クラスのみ（登録・診断用）。実際の dispatch 配線は collectSchema を使う。
 const std::vector<PropertyDesc>& schemaFor(std::string_view className);

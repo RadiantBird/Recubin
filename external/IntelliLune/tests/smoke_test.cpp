@@ -346,6 +346,29 @@ int main() {
         assert(completion.selectedItem() != nullptr);
         assert(completion.selectedItem()->label == "Cube2");
         assert(completion.selectedItem()->insertText == "Cube2");
+
+        // Backspace dismisses auto-completion once the typed prefix is gone.
+        {
+            intellilune::TextField field("");
+            field.setLanguageService(&service);
+            assert(field.handleKey(ImGuiKey_P, false, false));
+            assert(field.getSource() == "p");
+            assert(field.isCompletionOpen());
+            assert(field.handleKey(ImGuiKey_R, false, false));
+            assert(field.getSource() == "pr");
+            assert(field.isCompletionOpen());
+            assert(field.handleKey(ImGuiKey_Backspace, false, false));
+            assert(field.getSource() == "p");
+            assert(field.isCompletionOpen());
+            assert(field.handleKey(ImGuiKey_Backspace, false, false));
+            assert(field.getSource().empty());
+            assert(!field.isCompletionOpen());
+
+            assert(field.handleKey(ImGuiKey_P, false, false));
+            assert(field.isCompletionOpen());
+            assert(field.handleKey(ImGuiKey_LeftArrow, false, false));
+            assert(!field.isCompletionOpen());
+        }
     }
 
     // EditorConfig TOML round-trip
