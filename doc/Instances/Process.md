@@ -1,5 +1,8 @@
 # Process
 
+Process とこのページの C++ SDK は実験的機能です。1.0 の既定ビルドでは `RCBN_ENABLE_PROCESS`（既定0）により
+登録、Studio UI、Play、Packager を閉じます。Process を閉じると SDK も閉じます。以下はマクロを有効にしたビルドの契約です。
+
 `Process` は Windows のローカル C++ DLL をテストプレイまたはパッケージ済みゲームで実行する Instance です。ネットワーク経由では実行されません。DLL はエンジンと同じプロセス内のネイティブコードとして動作します。
 
 ## プロパティ

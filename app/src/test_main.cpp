@@ -85,6 +85,7 @@
 #include <Core/AssetImporter.hpp>
 #include <Util/Sha256.hpp>
 #include <Core/SceneLoader.hpp>
+#include <Core/FeatureGates.hpp>
 #include <Core/RbxlxConverter.hpp>
 #include <Core/RbxlxDocument.hpp>
 #include <Core/RobloxScriptTranspiler.hpp>
@@ -12714,12 +12715,20 @@ static int runSceneHierarchyGroupingRegression() {
            "catalog search is case-insensitive and finds all script classes");
     expect(InstanceCatalog::search("SYSTEM").empty(), "catalog excludes system classes");
     const auto processMatches = InstanceCatalog::search("process");
+#if RCBN_ENABLE_PROCESS
     expect(processMatches.size() == 1 && processMatches.front().className == "Process" &&
                processMatches.front().category == InstanceCategory::Script,
            "catalog finds Process in the Script category");
     const auto catalogProcess = InstanceCatalog::create("Process");
     expect(catalogProcess && catalogProcess->getClassName() == "Process",
            "catalog creates Process");
+#else
+    expect(processMatches.empty(), "catalog hides Process while the feature gate is off");
+    expect(!InstanceCatalog::create("Process"),
+           "catalog cannot create Process while the feature gate is off");
+    expect(!SceneLoader::createInstance("Process"),
+           "SceneLoader cannot create Process while the feature gate is off");
+#endif
     expect(InstanceCatalog::create("Workspace") != nullptr, "catalog creates Workspace");
     const auto stringValueEntry = std::find_if(catalogEntries.begin(), catalogEntries.end(),
         [](const auto& entry) { return entry.className == "StringValue"; });
@@ -14128,6 +14137,13 @@ static int runPhysicalFileInstanceRegression() {
 
     const auto& types = PhysicalFileInstanceRegistry::types();
     expect(!types.empty(), "registry exposes at least one physical file type");
+#if RCBN_ENABLE_PROCESS
+    expect(PhysicalFileInstanceRegistry::find("Process") != nullptr,
+           "registry exposes Process while the feature gate is on");
+#else
+    expect(PhysicalFileInstanceRegistry::find("Process") == nullptr,
+           "registry omits Process while the feature gate is off");
+#endif
     const auto& screenGuiSchema = PropertyRegistry::schemaFor("ScreenGuiObject");
     const auto fontRef = std::find_if(screenGuiSchema.begin(), screenGuiSchema.end(),
         [](const PropertyDesc& desc) { return desc.name == "FontFile"; });
@@ -14164,6 +14180,9 @@ static int runPhysicalFileInstanceRegression() {
         if (className == "Program")
             expect(!type.luaCreatable,
                    "Program is scene-owned and not Luau-creatable");
+        if (className == "Process")
+            expect(!type.luaCreatable,
+                   "Process is scene-owned and not Luau-creatable");
 
         auto created = PhysicalFileInstanceRegistry::create(type.className);
         expect(created && created->getClassName() == className &&
@@ -20834,6 +20853,15 @@ int runDeterministicRcbnSerializationRegression() {
 
     const auto firstConversion = RbxlxConverter::convertFile(firstInput, firstOutput);
     const auto reversedConversion = RbxlxConverter::convertFile(reversedInput, reversedOutput);
+#if !RCBN_ENABLE_ROBLOX_CONVERSION
+    expect(!firstConversion && !reversedConversion &&
+               firstConversion.message.find("disabled") != std::string::npos,
+           "RBXLX conversion is refused while the feature gate is off");
+    fs::remove_all(work, ec);
+    std::cout << "[DeterministicRcbn] " << (failures == 0 ? "all passed" : "failures present")
+              << " (failures=" << failures << ")\n";
+    return failures == 0 ? 0 : 1;
+#endif
     expect(static_cast<bool>(firstConversion) && static_cast<bool>(reversedConversion),
            "RBXLX inputs convert successfully");
     if (firstConversion && reversedConversion) {
@@ -20902,6 +20930,23 @@ int runRbxlxConvertRegression() {
         std::cout << "[RbxlxConvert] " << (condition ? "PASS: " : "FAIL: ") << message << '\n';
         if (!condition) ++failures;
     };
+
+#if !RCBN_ENABLE_ROBLOX_CONVERSION
+    const fs::path work = fs::temp_directory_path() / "recubin_rbxlx_convert_gate";
+    std::error_code gateError;
+    fs::remove_all(work, gateError);
+    fs::create_directories(work, gateError);
+    const fs::path output = work / "disabled.rcbn";
+    const RbxlxConverter::Result converted =
+        RbxlxConverter::convertFile("assets/scenes/AddonTest.rbxlx", output);
+    expect(!converted && converted.message.find("disabled") != std::string::npos,
+           "convertFile refuses Roblox conversion while the feature gate is off");
+    expect(!fs::exists(output), "disabled conversion does not write a scene");
+    fs::remove_all(work, gateError);
+    std::cout << "[RbxlxConvert] " << (failures == 0 ? "all passed" : "failures present")
+              << " (failures=" << failures << ")\n";
+    return failures == 0 ? 0 : 1;
+#endif
 
     const fs::path input = "assets/scenes/AddonTest.rbxlx";
     std::error_code ec;
@@ -21302,6 +21347,12 @@ static int runProcessPackagerRegression() {
     } catch (const std::exception& exception) {
         std::cerr << "[ProcessPackager] exception: " << exception.what() << '\n';
     }
+#if !RCBN_ENABLE_PROCESS
+    expect(!packaged, "packaging a Process scene is refused while the feature gate is off");
+    fs::current_path(oldCwd, ec);
+    fs::remove_all(root, ec);
+    return failures == 0 ? 0 : 1;
+#endif
     const fs::path packageRoot = root / "out" / "ProcessPackage";
     const std::string packagedScene = FileLoader::readText(
         fs::relative(packageRoot / "assets/scenes/ProcessPackage.rcbn", root).generic_string());
@@ -21340,6 +21391,29 @@ static int runProcessRegression() {
                   << message << '\n';
         if (!condition) ++failures;
     };
+
+#if !RCBN_ENABLE_PROCESS
+    expect(!SceneLoader::createInstance("Process"),
+           "Process factory is closed while the feature gate is off");
+    expect(PhysicalFileInstanceRegistry::find("Process") == nullptr,
+           "Process is not registered while the feature gate is off");
+    const auto scenePath = std::filesystem::temp_directory_path() /
+        ("recubin_process_gate_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()) + ".yaml");
+    {
+        std::ofstream scene(scenePath);
+        scene << "recubin:\n  type: scene\n  version: 0\nRoot:\n  ClassName: System\n"
+                 "  Name: System\n  Children:\n    - ClassName: Workspace\n"
+                 "      Name: Workspace\n      Children:\n        - ClassName: Process\n"
+                 "          Name: NativeProcess\n";
+    }
+    auto loaded = SceneLoader::loadScene(scenePath.string());
+    expect(loaded && loaded->getChildByPath("Workspace\\NativeProcess") == nullptr,
+           "loading a Process instance skips it while the feature gate is off");
+    std::error_code error;
+    std::filesystem::remove(scenePath, error);
+    return failures == 0 ? 0 : 1;
+#endif
 
     expect(ProcessBuilder::compilerKindForPath("C:/toolchains/cl.exe") ==
                ProcessBuilder::CompilerKind::Msvc &&

@@ -1,8 +1,9 @@
 # C++ 静的ライブラリ利用（アーカイブ）
 
-このページの `recubin::Engine` 静的 SDK はアーカイブ済みです。新規の C++
-拡張は Process DLL API（`include/recubin.h`、`include/recubin_process_api.h`）を
-使用してください。旧 API は通常の xmake ビルド対象から除外されています。
+このページの `recubin::Engine` 静的 SDK はアーカイブ済みです。Process DLL API
+（`include/recubin.h`、`include/recubin_process_api.h`）と RecubinRuntime は実験的であり、
+1.0 の必須機能ではありません。`RCBN_ENABLE_PROCESS` が無効な既定ビルドでは Process と
+同時に SDK も閉じます。旧静的 API は通常の xmake ビルド対象から除外されています。
 
 公開 API の各フィールド、戻り値、所有権、スレッド契約は [EmbeddingAPI.md](EmbeddingAPI.md) にまとめています。まず API リファレンスを確認し、その後このページの SDK 生成・リンク手順を実行してください。
 

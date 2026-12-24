@@ -23,7 +23,7 @@
 | `EnableIOAPI` | `bool` | Luau I/O APIの許可（既定false） |
 | `EnableIPCAPI` | `bool` | IPC APIスタブの許可（既定false） |
 | `EnableExternalFileAccess` | `bool` | ゲーム領域外ファイルアクセスの許可（既定false） |
-| `EnableExecutingProcess` | `bool` | C++ Process DLL の実行許可（既定false）。Luauからは読み取り専用。配布ゲームでは初回同意が必要 |
+| `EnableExecutingProcess` | `bool` | C++ Process DLL の実行許可（既定false）。Luauからは読み取り専用。配布ゲームでは初回同意が必要。Process は `RCBN_ENABLE_PROCESS`（既定0）の実験的機能であり、1.0 の必須機能ではない |
 | `DefaultCameraMode` | `CameraMode` | パッケージ版ゲーム起動時のカメラモード（`Character`/`Free`/`Program`、既定`Character`） |
 | `NetworkInterpolationDelay` | `float` | Clientで他プレイヤー・同期物体を何秒前の状態として補間表示するか（0〜1、既定0.1）。長いほど通信の揺れに強く滑らか、短いほど現在に近い。Luauからは読み取り専用 |
 

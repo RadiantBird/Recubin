@@ -9,6 +9,7 @@
 
 #include <Core/Physics.hpp>
 #include <Core/AudioService.hpp>
+#include <Core/FeatureGates.hpp>
 #include <Core/PhysicalFileInstanceRegistry.hpp>
 #include <Core/RbxlxConverter.hpp>
 #include <Core/SceneLoader.hpp>
@@ -67,6 +68,10 @@ static std::optional<int> runConvertFromArgs(int argc, char* argv[]) {
     if (!input) return std::nullopt;
     if (!output) output = std::filesystem::path(*input).replace_extension(".rcbn");
 
+#if !RCBN_ENABLE_ROBLOX_CONVERSION
+    std::cerr << "[convert] ERROR: Roblox .rbxlx conversion is disabled in this build\n";
+    return 1;
+#else
     const RbxlxConverter::Result result = RbxlxConverter::convertFile(*input, *output);
     for (const std::string& warning : result.warnings) {
         std::cout << "[convert] WARNING: " << warning << "\n";
@@ -78,6 +83,7 @@ static std::optional<int> runConvertFromArgs(int argc, char* argv[]) {
     std::cout << "[convert] " << result.message << " (skipped " << result.skippedCount
               << " Roblox instances)\n";
     return 0;
+#endif
 }
 
 static int runGenTestScene(const std::string& outputPath) {

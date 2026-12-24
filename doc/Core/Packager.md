@@ -80,6 +80,7 @@ Command Line Toolsなどの外部ツールは使用しません。画像の読�
 
 ```
 Packager::package(cfg, log)
+  0. `RCBN_ENABLE_PROCESS`（既定0）が無効で Scene に Process がある場合は失敗する。Process と SDK は 1.0 の必須機能ではない
   1. 出力先（Windowsはフォルダ、macOSはApp BundleのContents/Resources）に assets/{image,sound,scripts,scenes} を作成
   2. assets/fonts/ と shaders/*.glsl をコピー（Renderer が相対パスで探すため）
   3. scenePath の YAML をパース

@@ -5,6 +5,7 @@
 #include "Studio.hpp"
 
 #include <Core/AudioService.hpp>
+#include <Core/FeatureGates.hpp>
 #include <Core/LuauEngine.hpp>
 #include <Core/Physics.hpp>
 #include <Core/ProcessInstanceBridge.hpp>
@@ -611,10 +612,12 @@ private:
         m_editor->initializeAutosaveRecovery();
         m_settings.loadPanelVisibility(m_editor);
         m_settings.loadEditorPreferences(m_editor, m_user.get());
+#if RCBN_ENABLE_PROCESS
         m_processCompilerPath = m_settings.loadProcessCompilerPath();
         m_editor->setProcessCompilerSelectionAction([this] {
             selectProcessCompiler(false);
         });
+#endif
         m_editor->welcomePanel->lastScenePath = lastScenePath;
 
         m_editor->hierarchyPanel->onSwitchWorkspace = [this](Workspace* workspace) {
@@ -1276,6 +1279,9 @@ private:
 
     bool startProcessRuntime()
     {
+#if !RCBN_ENABLE_PROCESS
+        return true;
+#else
         std::vector<std::shared_ptr<Process>> processes;
         collectProcessInstances(m_system, processes);
         const bool hasEnabledProcess = std::any_of(processes.begin(), processes.end(),
@@ -1383,6 +1389,7 @@ private:
             return false;
         }
         return true;
+#endif
     }
 
     bool startLocalServer()

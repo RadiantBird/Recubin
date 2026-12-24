@@ -1,5 +1,6 @@
 #include <Core/PhysicalFileInstanceRegistry.hpp>
 
+#include <Core/FeatureGates.hpp>
 #include <Util/AssetPath.hpp>
 
 #include <algorithm>
@@ -39,7 +40,9 @@ void ensureBuiltinsRegistered() {
         ensureBaseSchemaRegistered();
         PhysicalFileInstanceRegistry::registerTextFileType();
         PhysicalFileInstanceRegistry::registerProgramType();
+#if RCBN_ENABLE_PROCESS
         PhysicalFileInstanceRegistry::registerProcessType();
+#endif
 #define RCBN_FILE_INSTANCE(ClassName, Kind, Category, DialogLabel, Filter)       \
         PhysicalFileInstanceRegistry::registerType(                             \
             PhysicalFileInstanceType{                                           \
