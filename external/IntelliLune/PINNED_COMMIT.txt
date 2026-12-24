@@ -1,0 +1,5 @@
+5ccb33fd262becf00b4c2062d529b1d07e68d9f8
+
+Recubin integration patches:
+- Public headers include Recubin's <include/imgui/imgui.h> so this translation unit does not also include external/imgui/imgui.h.
+- InMemoryFileResolver::resolveModule matches Recubin's Luau FileResolver signature (TypeCheckLimits).

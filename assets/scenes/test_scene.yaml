@@ -137,7 +137,7 @@ Root:
               Properties:
                 Position: [8.954381, -4.840037, 38.645397]
                 Size: [1, 1, 1]
-                Rotation: [-0.039562713, 0.35696968, 0.0040212907, 0.9332691]
+                Rotation: [-0.039562717, 0.3569697, 0.004021291, 0.9332692]
                 RotationSpeed: 1
                 MouseRotationSpeed: 0.15
                 CameraDistance: 958
@@ -652,8 +652,8 @@ Root:
                 Texture: C:/Users/Ryarta/Documents/Recubin/assets/image/Grass_Texture.png
                 Face: 2
                 Color: [1, 1, 1, 1]
-                StudsPerTileU: 1
-                StudsPerTileV: 1
+                StudsPerTileU: 16
+                StudsPerTileV: 16
         - ClassName: Cube
           Name: Blue
           Properties:
@@ -1385,6 +1385,9 @@ Root:
                 Visible: true
                 BackgroundColor: [1, 1, 1, 1]
                 ZIndex: 0
+                FontSize: 0
+                UseFontFile: false
+                Font: Default
                 Face: Front
               Children:
                 - ClassName: TextLabel
@@ -1396,12 +1399,12 @@ Root:
                     Visible: true
                     BackgroundColor: [1, 1, 1, 1]
                     ZIndex: 0
-                    Position: [0, 0]
+                    FontSize: 0
                     UseFontFile: false
                     Font: Default
+                    Position: [0, 0]
                     Text: Hello world!
                     TextColor: [0, 0, 0, 1]
-                    FontSize: 0
         - ClassName: Cube
           Name: Saw
           Properties:

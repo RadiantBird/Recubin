@@ -14,11 +14,16 @@ struct ImFont;
 struct ImGuiInputTextCallbackData;
 using ImGuiID = unsigned int;
 
+namespace intellilune {
+class IntelliLune;
+}
+
 // A small dockable source/text editor used by the editor's auxiliary panels.
 class CodeEditorPanel final : public EditorPanel {
 public:
     CodeEditorPanel(std::shared_ptr<Instance> target, ImGuiID dockspaceId, ImFont* codeFont,
                     RuntimeFileSystem* runtimeFileSystem = nullptr);
+    ~CodeEditorPanel() override;
 
     void onRender() override;
 
@@ -39,7 +44,7 @@ public:
     void setOnEmbeddedSourceChanged(
         std::function<bool(const std::shared_ptr<Script>&, const std::string&,
                            std::string&)> callback);
-    const std::string& editorText() const { return m_text; }
+    const std::string& editorText() const;
     void reloadEmbeddedSource();
 
     struct HighlightSpan {
@@ -57,25 +62,35 @@ private:
     ImFont* m_codeFont = nullptr;
     float m_codeFontSize = 17.0f;
     RuntimeFileSystem* m_runtimeFileSystem = nullptr;
-    std::string m_text;
+    mutable std::string m_text;
     std::string m_loadedText;
     std::vector<HighlightSpan> m_spans;
     std::vector<int> m_lineStarts;
-    bool m_dirty = false;
+    mutable bool m_dirty = false;
     bool m_closeRequested = false;
     bool m_confirmClose = false;
     double m_confirmCloseOpenedAt = 0.0;
     bool m_focused = false;
     bool m_loaded = false;
     bool m_highlightLuar = false; // ハイライトキャッシュ構築時のScriptExtension==Luar
+    bool m_scriptEditorLuar = false;
+    std::unique_ptr<intellilune::IntelliLune> m_scriptEditor;
     std::function<bool(const std::shared_ptr<Script>&, const std::string&,
                        std::string&)> m_onEmbeddedSourceChanged;
 
     static int resizeInputCallback(ImGuiInputTextCallbackData* data);
     void loadTarget();
+    bool isScriptTarget() const;
     bool isLuarTarget() const;
+    void ensureScriptEditor();
+    void configureScriptEditor();
+    void syncScriptBuffer() const;
+    void applyScriptEditorSource(const std::string& source, bool clearDirty);
+    void requestScriptEditorTextInput() const;
     void rebuildHighlightCache();
     void drawHighlightedText(struct ImGuiWindow* parent, unsigned int inputId,
                              float gutterWidth);
+    void drawLegacyEditor();
+    void drawScriptEditor();
     void drawCloseConfirmation();
 };

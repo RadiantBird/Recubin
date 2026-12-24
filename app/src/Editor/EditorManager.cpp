@@ -805,6 +805,14 @@ bool EditorManager::isAnyViewportHovered() const {
 void EditorManager::handleEditorShortcuts() {
     // テキスト入力中はショートカットをスキップ
     bool textActive = ImGui::GetIO().WantTextInput;
+    if (!textActive) {
+        for (const auto& panel : m_codeEditors) {
+            if (panel && panel->isOpen && panel->isFocused()) {
+                textActive = true;
+                break;
+            }
+        }
+    }
 
     // Ctrl+N: シーンの新規作成
     if (!textActive && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_N)) {

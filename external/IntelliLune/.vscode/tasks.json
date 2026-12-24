@@ -1,0 +1,22 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "xmake: build",
+            "type": "shell",
+            "command": "xmake",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "xmake: test",
+            "type": "shell",
+            "command": "xmake test",
+            "group": "test",
+            "problemMatcher": "$msCompile"
+        }
+    ]
+}
