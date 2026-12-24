@@ -29,7 +29,8 @@ Properties / Luau / Clear からの書き込みは拒否して警告する。Cha
 Programスクリプトは`User.Camera.CFrame`を読み書きする。
 
 視点の正本は active Camera である。Character/Programでは`User.Camera`、
-Freeでは保存対象外の内部`User.FreeCamera`を使用する。`processInput`はフレーム開始時に
+Freeでは保存対象外の内部`User.FreeCamera`を使用する。内部FreeCameraはLuauへ公開しない。
+`processInput`はフレーム開始時に
 active Camera から姿勢とズーム設定を読み、入力後に Program 以外だけ同じ Camera へ書き戻す。
 入力、Primary Viewport、ピッキング、ギズモ、`GetMouseRay`は同じ active Camera を使用する。
 Free中に`User.Camera`の姿勢を変更しても表示は切り替わらず、内部FreeCameraの姿勢を変更すると
@@ -41,7 +42,10 @@ Studio Play 開始時は ControlMode を変更せず、Free のまま Play を�
 No Signalを表示する。
 
 Freeの移動はWASDで前後左右、Q/Eで上下、I/Oとホイールで視線方向へ動く。Ctrl押下中はWASD移動を行わない。
-CharacterのカメラはRootへ追従し、`cameraDistance <= firstPersonThreshold`（既定1.5）で一人称になる。
+FreeのWASD / Q/E移動は押し始めから加速し、1.5秒後に速度倍率が上がり、上限3.0、停止で1.0へ戻る。
+Altは押下の立ち上がりでフリールックを切り替えるトグルである。
+CharacterのカメラはRootへ追従し、ビューポート非フォーカスでも生存中は追従を続ける。
+`cameraDistance <= firstPersonThreshold`（既定1.5）で一人称になる。
 ズームは距離変更で、最小は`minCameraDistance`（既定0.5）。
 Fはフォーカス中Viewportの表示カメラを選択Spatialへ寄せる。Ctrl押下中のFは実行しない。
 
@@ -107,8 +111,7 @@ Humanoid死亡中もカメラ入力と`L`キーによるモード切り替えは
 
 | メンバ | 説明 |
 |---|---|
-| `s_instance` | GLFW コールバック用の自己ポインタ |
-| `scrollCallback(window, x, y)` | GLFW スクロールコールバック |
+| `s_instance` | ローカル User の取得用自己ポインタ |
 
 ## キー操作
 

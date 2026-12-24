@@ -15,6 +15,7 @@
 #include <include/Core/PropertyRegistry.hpp>
 #include <include/Core/SystemState.hpp>
 #include <algorithm>
+#include <cmath>
 
 User* User::s_instance = nullptr;
 
@@ -880,6 +881,11 @@ void User::processMovement(bool viewportFocused, Physics* physics, float deltaTi
             processCharacterMovement(physics, deltaTime);
         }
     }
+    // フォーカスやテキスト入力で組み込み移動を止めても、生存中の Character は Root へ追従する。
+    if (getControlMode() == ControlMode::Character && character && humanoid &&
+        !humanoid->isDead()) {
+        followCharacterCamera();
+    }
 }
 
 void User::getToolArmRaiseState(bool& leftArmRaised, bool& rightArmRaised) const {
@@ -888,11 +894,17 @@ void User::getToolArmRaiseState(bool& leftArmRaised, bool& rightArmRaised) const
     rightArmRaised = toolEquipped && currentTool->Hand != Tool::ToolHand::Left;
 }
 
-// キャラクターの移動・カメラ追従（移動・回転・歩行アニメ・接地判定そのものはHumanoidが行う）
+// キャラクターの移動入力（移動・回転・歩行アニメ・接地判定そのものはHumanoidが行う）
 void User::processCharacterMovement(Physics* physics, float deltaTime) {
-    if (!humanoid) return;
+    if (!humanoid) {
+        RCBN_WARN("User::processCharacterMovement: Humanoid is unset");
+        return;
+    }
     auto root = humanoid->getRootPart();
-    if (!root) return;
+    if (!root) {
+        RCBN_WARN("User::processCharacterMovement: Root is unset");
+        return;
+    }
 
     // --- 入力方向の収集 ---
     Vector3 targetMoveDir(0, 0, 0);
@@ -951,8 +963,22 @@ void User::processCharacterMovement(Physics* physics, float deltaTime) {
     controlInput.smoothing       = characterSmoothing;
     // 実際の移動は次の固定stepから(Humanoid::stepControl)
     humanoid->setControlInput(controlInput);
+}
 
-    // --- カメラ追従 ---
+void User::followCharacterCamera() {
+    if (!humanoid) {
+        RCBN_WARN("User::followCharacterCamera: Humanoid is unset");
+        return;
+    }
+    if (humanoid->isDead()) {
+        return;
+    }
+    auto root = humanoid->getRootPart();
+    if (!root) {
+        RCBN_WARN("User::followCharacterCamera: Root is unset");
+        return;
+    }
+
     const Vector3 headOffset = Vector3(0, 2.5f, 0); // Humanoid::applyBodyAnimation()のheadOffsetと一致させる
     if (humanoid->isInFirstPerson()) {
         cpos = humanoid->getRootWorldPosition() + headOffset;
@@ -1609,6 +1635,14 @@ void User::setProperty(const std::string& name, const YAML::Node& value) {
             ctrlLockOffsetDistance = Camera->ctrlLockOffsetDistance;
             return;
         }
+        if (name == "Position" || name == "Rotation" || name == "CFrame") {
+            Camera->setProperty(name, value);
+            return;
+        }
+    } else if (name == "Position" || name == "Rotation" || name == "CFrame") {
+        RCBN_WARN("User::setProperty: cannot migrate legacy " << name
+                  << " because Camera is unset");
+        return;
     }
     if (name == "CursorType") {
         const std::string s = value.as<std::string>();

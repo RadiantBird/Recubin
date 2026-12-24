@@ -8568,6 +8568,12 @@ int runUserInputControlsRegression() {
         "User:SetMoveDirection(Vector3.new(0,0,-1)) User:ClearMoveDirection() "
         "assert(User:ToggleCtrlLock() == true) assert(User:SetCtrlLockOffset('Left') == 'Left')";
     expect(engine.execute(*script), "Luau exposes category properties and direct input APIs");
+    auto freeCameraScript = std::make_shared<Script>();
+    freeCameraScript->Source =
+        "assert(User.Camera ~= nil, 'camera') "
+        "assert(User.FreeCamera == nil, 'internal FreeCamera is not a Luau property')";
+    expect(engine.execute(*freeCameraScript),
+           "Luau does not expose the internal User.FreeCamera");
     auto cursorScript = std::make_shared<Script>();
     cursorScript->Source =
         "assert(Enum.CursorType.Default.Name == 'Default', 'name') "
@@ -16603,6 +16609,7 @@ int runActiveCameraRegression() {
     const bool previousPlaying = SystemState::get().isPlaying;
     SystemState::get().isPlaying = true;
     auto followBackend = std::make_unique<FrameRateTestInputBackend>();
+    auto* followInput = followBackend.get();
     auto followUser = std::make_shared<User>(std::move(followBackend));
     auto followSystem = std::make_shared<System>();
     auto followWorkspaceA = std::make_shared<Workspace>();
@@ -16680,6 +16687,112 @@ int runActiveCameraRegression() {
     followUser->getCamera()->setWorkspaceReference("WorkspaceA");
     expect(followUser->getCamera()->WorkspacePath == "WorkspaceA",
            "edit mode still allows User.Camera Workspace writes");
+
+    if (followUser->humanoid) {
+        if (auto followRoot = followUser->humanoid->getRootPart()) {
+            followUser->setControlMode(User::ControlMode::Character);
+            followUser->processInput(nullptr, 1.0f / 60.0f, true, true, true, false);
+            const Vector3 focusedCamera = followUser->getCameraCFrame().Position;
+            followRoot->setWorldPosition(followRoot->getWorldPosition() + Vector3(8.0f, 0.0f, 0.0f));
+            followUser->processInput(nullptr, 1.0f / 60.0f, false, false, true, false);
+            const Vector3 unfocusedCamera = followUser->getCameraCFrame().Position;
+            expect((unfocusedCamera - focusedCamera).lengthSquared() > 1.0f,
+                   "Character camera keeps following Root when the viewport is not focused");
+            followInput->pressedKeys.insert(KeyCode::W);
+            followUser->lastMovementInput.isPressingMove = false;
+            followUser->processInput(nullptr, 1.0f / 60.0f, false, false, true, false);
+            expect(!followUser->lastMovementInput.isPressingMove,
+                   "unfocused Character follow does not apply built-in Character movement");
+            followInput->pressedKeys.clear();
+        } else {
+            expect(false, "spawned Character has a Root part for unfocused follow");
+        }
+    } else {
+        expect(false, "spawned Character has a Humanoid for unfocused follow");
+    }
+
+    const auto poseScenePath = std::filesystem::temp_directory_path() /
+        "recubin_legacy_user_camera_pose.yaml";
+    {
+        std::ofstream poseOut(poseScenePath);
+        poseOut <<
+            "Root:\n"
+            "  ClassName: System\n"
+            "  Children:\n"
+            "    - ClassName: Users\n"
+            "      Name: Users\n"
+            "      Children:\n"
+            "        - ClassName: User\n"
+            "          Name: User\n"
+            "          Properties:\n"
+            "            Position: [12, 13, 14]\n"
+            "            Rotation: [0, 0, 0, 1]\n"
+            "            CameraDistance: 9\n"
+            "    - ClassName: Workspace\n"
+            "      Name: Workspace\n";
+    }
+    auto poseSystem = std::make_shared<System>();
+    auto poseUser = std::make_shared<User>(std::make_unique<NullInputBackend>());
+    auto stagedPose = SceneRuntime::stageSceneLoad(
+        poseScenePath.string(), poseSystem, poseUser);
+    expect(static_cast<bool>(stagedPose), "legacy User pose scene stages");
+    if (stagedPose) {
+        LuauEngine engine;
+        const auto boundPose = SceneRuntime::commitAndBind(
+            std::move(stagedPose), poseSystem, poseUser, engine);
+        expect(static_cast<bool>(boundPose.workspace) && poseUser->getCamera(),
+               "legacy User pose scene binds");
+        expect(poseUser->getCamera() &&
+                   poseUser->getCamera()->getPosition() == Vector3(12.0f, 13.0f, 14.0f),
+               "legacy User Position migrates onto the default Camera");
+        expect(poseUser->getCamera() &&
+                   std::abs(poseUser->getCamera()->cameraDistance - 9.0f) < 0.001f,
+               "legacy User camera distance still migrates with pose");
+    }
+
+    const auto cameraWinsPath = std::filesystem::temp_directory_path() /
+        "recubin_legacy_user_camera_pose_wins.yaml";
+    {
+        std::ofstream poseOut(cameraWinsPath);
+        poseOut <<
+            "Root:\n"
+            "  ClassName: System\n"
+            "  Children:\n"
+            "    - ClassName: Users\n"
+            "      Name: Users\n"
+            "      Children:\n"
+            "        - ClassName: User\n"
+            "          Name: User\n"
+            "          Properties:\n"
+            "            Position: [1, 2, 3]\n"
+            "          Children:\n"
+            "            - ClassName: Camera\n"
+            "              Name: Camera\n"
+            "              Properties:\n"
+            "                Position: [21, 22, 23]\n"
+            "                Rotation: [0, 0, 0, 1]\n"
+            "    - ClassName: Workspace\n"
+            "      Name: Workspace\n";
+    }
+    auto winsSystem = std::make_shared<System>();
+    auto winsUser = std::make_shared<User>(std::make_unique<NullInputBackend>());
+    auto stagedWins = SceneRuntime::stageSceneLoad(
+        cameraWinsPath.string(), winsSystem, winsUser);
+    expect(static_cast<bool>(stagedWins), "new-format Camera pose scene stages");
+    if (stagedWins) {
+        LuauEngine engine;
+        const auto boundWins = SceneRuntime::commitAndBind(
+            std::move(stagedWins), winsSystem, winsUser, engine);
+        expect(static_cast<bool>(boundWins.workspace) && winsUser->getCamera(),
+               "new-format Camera pose scene binds");
+        expect(winsUser->getCamera() &&
+                   winsUser->getCamera()->getPosition() == Vector3(21.0f, 22.0f, 23.0f),
+               "new-format Camera Position wins over legacy User Position");
+    }
+    std::error_code poseRemoveError;
+    std::filesystem::remove(poseScenePath, poseRemoveError);
+    std::filesystem::remove(cameraWinsPath, poseRemoveError);
+
     SystemState::get().isPlaying = previousPlaying;
     return failures ? 1 : 0;
 }

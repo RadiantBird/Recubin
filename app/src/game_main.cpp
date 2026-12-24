@@ -1209,7 +1209,8 @@ int main(int argc, char* argv[]) {
         }
         if (selfCheck) ++selfCheckFrame;
 
-        audioService->updateSounds(user->cpos, user->right);
+        const CFrame audioCamera = user->getCameraCFrame();
+        audioService->updateSounds(audioCamera.Position, audioCamera.Rotation.getRight());
         FrameProfiler::get().endFrame();
     }
 

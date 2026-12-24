@@ -337,6 +337,7 @@ private:
     void applyFrutigerTheme();
     void updateResponsiveScale();
     void handleEditorShortcuts();
+    void revealSelectedInExplorer();
     void renderSaveDialog();
     void renderPlaySaveConfirmDialog();
     void renderSaveAsAssetDialog();

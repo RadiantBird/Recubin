@@ -28,11 +28,8 @@ enum class EditorMode { Edit, Play, Pause }
 
 | メソッド | 説明 |
 |---|---|
-| `render(GLFWwindow*)` | ドックスペース・全パネル `onRender()`・ショートカット処理を行う（メインループから呼ぶ） |
-| `render()` | `render(nullptr)` の互換オーバーロード |
+| `render()` | ドックスペース・全パネル `onRender()`・ショートカット処理を行う（メインループから呼ぶ） |
 | `setWorkspace(ws)` | Stop 後のリロード時に全パネルの workspace ポインタを一括更新し、history をクリアする。開いている CodeEditorPanel にも同じ workspace を渡し、シーンツリー補完を更新する |
-| `beginViewportRender()` | ViewportPanel の FBO にバインド（3D 描画前に呼ぶ） |
-| `endViewportRender()` | FBO をアンバインドしてテクスチャを ImGui に転送 |
 | `isEditMode()` / `isPlayMode()` / `isPauseMode()` | モード確認 |
 | `isDirty()` | 未保存変更があるか |
 | `markDirty()` | 未保存フラグを立てる |
@@ -44,15 +41,19 @@ enum class EditorMode { Edit, Play, Pause }
 |---|---|
 | `renderToolbar()` | Play/Pause/Stop・ギズモモード・オブジェクト追加・Save/Load ボタンを描画 |
 | `handleEditorShortcuts()` | Edit モード中のキーボードショートカット処理 |
+| `revealSelectedInExplorer()` | Ctrl+F で選択中 Instance を Explorer へ表示する。Play 中も使う |
 | `renderSaveDialog()` | 未保存確認モーダルダイアログの ImGui 描画 |
 | `saveCurrentScene()` | `SceneLoader::saveScene()` でシーンを保存し `m_isDirty` をクリア |
 | `applyTheme()` | 起動時に呼ぶ ImGui カラーテーマ適用 |
 
-## キーボードショートカット（Edit モードのみ）
+## キーボードショートカット
+
+Ctrl+F は Edit と Play の両方で選択中 Instance を Explorer へ表示する。それ以外のシーン編集ショートカットは Edit モードのみとする。
 
 | ショートカット | 動作 |
 |---|---|
 | `Ctrl+S` | シーン保存（テキスト入力中でも有効） |
+| `Ctrl+F` | 選択中 Instance を Explorer で表示。Edit と Play の両方 |
 | `Ctrl+Z` | Undo |
 | `Ctrl+Shift+Z` | Redo |
 | `Backspace` | 選択インスタンスを削除（Viewport 非フォーカス時） |
@@ -183,7 +184,7 @@ Recoverはrecoveryをsource、lock記録のScenePathをlogical pathとしてtran
 正式Sceneファイルを上書きしない。復元の読込成功時はWelcomeを閉じる。Discardはrecoveryだけを破棄し、
 元の正式Scene（無題Recoveryなら空の新規Scene）を開いてWelcomeを表示したままにする。
 設定ファイルとAutosaveの実I/O失敗は日英のOS標準ダイアログへoperation、絶対path、OS理由を表示する。
-SettingsメニューのVSync診断トグルは既定で有効とし、変更時にメインOpenGL contextへ即時適用する。
+SettingsメニューのVSync診断トグルは既定で有効とし、変更時に SDL GPU の表示へ即時適用する。
 値は`editor_settings.yaml`の`Preferences.VSync`として保存・復元する。
 同一障害の連続表示は抑制し、成功後の再発時は再通知する。
 

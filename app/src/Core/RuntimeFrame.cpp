@@ -101,7 +101,7 @@ void simulateAfterInput(User& user, Workspace& workspace, float deltaSeconds,
     Humanoid::updateAll(workspace.getRenderHumanoids(), deltaSeconds, physics);
     updateTerrainForUser(user, workspace);
     Weather::updateAll(&workspace, workspace.getRenderWeathers(), deltaSeconds,
-                       user.cpos);
+                       user.getCameraCFrame().Position);
     ParticleEmitter::updateAll(workspace.getRenderParticleEmitters(), deltaSeconds);
 }
 

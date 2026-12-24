@@ -540,8 +540,12 @@ void EditorManager::render() {
     cleanupOrphanedSelection();
 
     // ---- エディターショートカット処理 ----
-    if (isEditMode()) handleEditorShortcuts();
-    else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) m_showPlaySaveBlocked = true;
+    if (isEditMode()) {
+        handleEditorShortcuts();
+    } else {
+        revealSelectedInExplorer();
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) m_showPlaySaveBlocked = true;
+    }
 
     // ---- 未保存ダイアログ ----
     renderSaveDialog();
@@ -822,6 +826,27 @@ bool EditorManager::isAnyViewportHovered() const {
     return false;
 }
 
+void EditorManager::revealSelectedInExplorer() {
+    bool textActive = ImGui::GetIO().WantTextInput;
+    if (!textActive) {
+        for (const auto& panel : m_codeEditors) {
+            if (panel && panel->isOpen && panel->isFocused()) {
+                textActive = true;
+                break;
+            }
+        }
+    }
+    if (textActive) return;
+    if (!hierarchyPanel) {
+        RCBN_WARN("EditorManager::revealSelectedInExplorer: hierarchyPanel is unset");
+        return;
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F) &&
+        hierarchyPanel->selectedInstance) {
+        hierarchyPanel->requestReveal(hierarchyPanel->selectedInstance);
+    }
+}
+
 void EditorManager::handleEditorShortcuts() {
     // テキスト入力中はショートカットをスキップ
     bool textActive = ImGui::GetIO().WantTextInput;
@@ -910,11 +935,7 @@ void EditorManager::handleEditorShortcuts() {
         }
 
         // Ctrl+F: 選択中インスタンスをエクスプローラーで自動展開・スクロール
-        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_F)) {
-            if (hierarchyPanel->selectedInstance) {
-                hierarchyPanel->requestReveal(hierarchyPanel->selectedInstance);
-            }
-        }
+        revealSelectedInExplorer();
 
         // F2: 選択中インスタンスをアウトライナー上でインラインリネーム開始
         if (ImGui::IsKeyPressed(ImGuiKey_F2) && !GetFocusedViewport() && hierarchyPanel->selectedInstance &&

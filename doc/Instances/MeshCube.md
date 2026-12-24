@@ -33,7 +33,7 @@ GLB（glTF Binary）ファイルから任意メッシュを読み込み描画す
 | `setProperty(name, value)` | `MeshFile` 設定時に `loadFromGLB` を実行、成功したら物理アクターを `recreateActor` で再構築 |
 | `clone()` | 位置・サイズ・色等をコピーし、`MeshFile` があれば再ロードして複製 |
 | `getPhysicsShape()` | `PhysicsShape::ConvexMesh` を返す |
-| `getConvexVertices()` | `m_cpuVertices` の位置をそのまま PhysX 用に変換 |
+| `getConvexVertices()` | `m_cpuVertices` の位置を凸メッシュ物理形状用に返す |
 | `hasGeometry()` / `getVAO()` / `getIndexCount()` | 描画・シャドウパス向けのアクセサ |
 
 ## フロー
@@ -53,7 +53,7 @@ loadFromGLB(path)
 ## 依存関係
 
 - `BaseCube`, `Renderer`, `Physics`, `AssetGuard`, `Logger`
-- cgltf（GLBパーサ）, OpenGL（GLEW）, PhysX
+- cgltf（GLBパーサ）, SDL GPU, Box3D
 
 ## 継承クラス
 
