@@ -1,13 +1,36 @@
-local number = require("./Luar Programming Language/luau/tests/require/without_config/types/number")
-local number = require("./Luar Programming Language/luau/tests/require/without_config/types/number")
+-- Recubin Luau API definitions. Studio loads this file as @recubin/api.
+-- Types follow the values the runtime actually returns (enum properties are strings).
+
 export type Connection = {
-    Disconnect: (Connection) -> ()
+    Disconnect: (Connection) -> (),
 }
 
 export type Signal = {
     Connect: (Signal, (...any) -> ()) -> Connection,
     Once: (Signal, (...any) -> ()) -> Connection,
     Until: (Signal, Event, (...any) -> ()) -> Connection,
+}
+
+export type EnumItem = {
+    Name: string, -- read only
+    Value: number, -- read only
+    -- Runtime returns the owning enum table (Enum.CursorType), not its name.
+    EnumType: CursorTypeEnum, -- read only
+}
+
+export type CursorTypeEnum = {
+    Default: EnumItem, -- read only
+    Type1: EnumItem, -- read only
+    Type2: EnumItem, -- read only
+    Type3: EnumItem, -- read only
+    Type4: EnumItem, -- read only
+    Type5: EnumItem, -- read only
+    Type6: EnumItem, -- read only
+    Type7: EnumItem, -- read only
+    Type8: EnumItem, -- read only
+    Type9: EnumItem, -- read only
+    Type10: EnumItem, -- read only
+    GetEnumItems: (CursorTypeEnum) -> { EnumItem },
 }
 
 export type Instance = {
@@ -30,7 +53,7 @@ export type Spatial = Instance & {
     Rotation: Quaternion,
     CFrame: CFrame,
     Size: Vector3,
-    WorldPosition: Vector3, -- read only
+    WorldPosition: Vector3,
     WorldCFrame: CFrame, -- read only
 }
 
@@ -38,9 +61,11 @@ export type BaseCube = Spatial & {
     Color: Color4,
     Anchored: boolean,
     CanCollide: boolean,
+    CanTouch: boolean,
     CollisionGroup: string,
     Velocity: Vector3, -- read only
     Touched: Signal,
+    TouchEnded: Signal,
     CastShadow: boolean,
     ShadowMode: "Always" | "Never" | "Normal",
     Unlit: boolean,
@@ -48,36 +73,43 @@ export type BaseCube = Spatial & {
     TextureScale: number,
     Locked: boolean,
     CCDMode: "Default" | "Bullet",
+    MaterialType: "Plastic" | "Wood" | "Metal" | "Stone",
+    StaticFriction: number,
+    DynamicFriction: number,
+    Restitution: number,
+    MassDensity: number,
     -- MaterialService配下のMaterialへのパス（例: "MaterialService\\Brick"）。空文字で解除。
     -- 設定中は物理値(摩擦/反発/密度)・Conductive・PBR・6面投影がMaterialのものになる。
     Material: string,
+    SetKinematicTarget: (BaseCube, CFrame, number?) -> (),
 }
 
 export type Cube = BaseCube & {}
-
 export type Sphere = BaseCube & {}
-
 export type Cylinder = BaseCube & {}
-
 export type TriangularPrism = BaseCube & {}
+export type Wedge = BaseCube & {}
 
-export type Model = Spatial & {}
-
-export type Attachment = Spatial & {
-    WorldPosition: Vector3,
-    WorldCFrame: CFrame,
+export type Model = Spatial & {
+    PrimaryCube: string,
+    PivotTo: (Model, CFrame) -> (),
+    MoveOrigin: (Model, CFrame) -> (),
 }
 
+export type Attachment = Spatial & {}
+
 export type MeshCube = BaseCube & {
-    MeshFile: string, -- read only
+    MeshFile: string,
     Source: FileRef, -- write only
 }
 
 export type Decal = Instance & {
-    TextureID: number,
-    Face: number,
-    Mode: number,
+    Texture: string,
+    Face: "Front" | "Back" | "Top" | "Bottom" | "Right" | "Left",
+    Mode: "UV" | "Face",
     Color: Color4,
+    UVCenter: Vector2,
+    UVRadius: number,
     TexturePath: string, -- read only
     -- Source is write-only at runtime: assign a FileRef to load an image.
     Source: FileRef,
@@ -88,7 +120,6 @@ export type SurfaceMark = Spatial & {
     FilterMode: "Exclude" | "Include",
     FilterInstances: { Instance },
     TexturePath: string, -- read only
-    TextureID: number, -- read only
     Source: FileRef, -- write only
 }
 
@@ -103,7 +134,7 @@ export type Sound = Spatial & {
     Speed: number,
     PreservePitch: boolean,
     TimePosition: number,
-    Length: number,
+    Length: number, -- read only
     AutoPlay: boolean,
     ContentPath: string, -- read only
     SoundGroup: string, -- read only
@@ -114,6 +145,8 @@ export type Sound = Spatial & {
 export type Lighting = Instance & {
     Brightness: number,
     Color: Color4,
+    ShadowDistance: number,
+    ShadowFadeDistance: number,
 }
 
 -- System直下の自動生成サービス。配下にMaterialを置く。
@@ -144,12 +177,15 @@ export type LightSource = Instance & {
 export type PointLight = LightSource & {}
 export type SpotLight = LightSource & { Angle: number }
 
-export type Rope = Instance & {
+export type PhysicsConstraint = Instance & {
     Enabled: boolean,
+}
+
+export type Rope = PhysicsConstraint & {
     Attachment0: string,
     Attachment1: string,
-    Cube0: BaseCube, -- write only
-    Cube1: BaseCube, -- write only
+    Cube0: string,
+    Cube1: string,
     MaxDistance: number,
     Stiffness: number,
     Damping: number,
@@ -157,22 +193,20 @@ export type Rope = Instance & {
     Color: Color4,
 }
 
-export type Rod = Instance & {
-    Enabled: boolean,
+export type Rod = PhysicsConstraint & {
     Attachment0: string,
     Attachment1: string,
-    Cube0: BaseCube, -- write only
-    Cube1: BaseCube, -- write only
+    Cube0: string,
+    Cube1: string,
     LineWidth: number,
     Color: Color4,
 }
 
-export type Spring = Instance & {
-    Enabled: boolean,
+export type Spring = PhysicsConstraint & {
     Attachment0: string,
     Attachment1: string,
-    Cube0: BaseCube, -- write only
-    Cube1: BaseCube, -- write only
+    Cube0: string,
+    Cube1: string,
     FreeLength: number, -- 0 = use the distance at creation
     Stiffness: number,
     Damping: number,
@@ -183,47 +217,79 @@ export type Spring = Instance & {
     Thickness: number,
 }
 
-export type PrismaticConstraint = Instance & {
-    Enabled: boolean,
+export type PrismaticConstraint = PhysicsConstraint & {
     Attachment0: string,
     Attachment1: string,
-    Cube0: BaseCube, -- write only
-    Cube1: BaseCube, -- write only
+    Cube0: string,
+    Cube1: string,
     Axis: Vector3,
     LimitsEnabled: boolean,
     LowerLimit: number,
     UpperLimit: number,
 }
 
-export type Weld = Instance & {
-    Enabled: boolean,
-    Cube0: string | BaseCube, -- getter string; setter accepts BaseCube
-    Cube1: string | BaseCube, -- getter string; setter accepts BaseCube
+export type Weld = PhysicsConstraint & {
+    Cube0: string,
+    Cube1: string,
 }
 
-export type BallSocket = Instance & {
-    Enabled: boolean,
+export type BallSocket = PhysicsConstraint & {
     Attachment0: string,
     Attachment1: string,
-    Cube0: BaseCube, -- write only
-    Cube1: BaseCube, -- write only
+    Cube0: string,
+    Cube1: string,
+    AngularXMode: "Free" | "Limited" | "Locked",
+    AngularXMin: number,
+    AngularXMax: number,
+    AngularYMode: "Free" | "Limited" | "Locked",
+    AngularYMin: number,
+    AngularYMax: number,
+    AngularZMode: "Free" | "Limited" | "Locked",
+    AngularZMin: number,
+    AngularZMax: number,
 }
 
-export type NoCollision = Instance & {
-    Enabled: boolean,
-    Cube0: string | BaseCube, -- getter string; setter accepts BaseCube
-    Cube1: string | BaseCube, -- getter string; setter accepts BaseCube
+export type NoCollision = PhysicsConstraint & {
+    Cube0: string,
+    Cube1: string,
 }
 
-export type Motor = Instance & {
-    Enabled: boolean,
-    Cube0: BaseCube, -- write only
-    Cube1: BaseCube, -- write only
+export type Motor = PhysicsConstraint & {
+    Cube0: string,
+    Cube1: string,
     Attachment0: string,
     Attachment1: string,
     DriveVelocity: number,
     MaxForce: number,
     Axis: Vector3,
+    Servo: boolean,
+    TargetAngle: number,
+}
+
+export type Motor6D = PhysicsConstraint & {
+    Part0: string,
+    Part1: string,
+    C0: CFrame,
+    C1: CFrame,
+    Transform: CFrame,
+    Frequency: number,
+    DampingRatio: number,
+}
+
+export type Gyro = PhysicsConstraint & {
+    Part: string,
+    XEnabled: boolean,
+    XTargetAngle: number,
+    XMaxTorque: number,
+    XMaxAngularSpeed: number,
+    YEnabled: boolean,
+    YTargetAngle: number,
+    YMaxTorque: number,
+    YMaxAngularSpeed: number,
+    ZEnabled: boolean,
+    ZTargetAngle: number,
+    ZMaxTorque: number,
+    ZMaxAngularSpeed: number,
 }
 
 export type AppImage = Instance & {
@@ -231,7 +297,7 @@ export type AppImage = Instance & {
 }
 
 export type PhysicalFileInstance = Instance & {
-    Path: string, -- read only; YAML field is ContentPath
+    Path: string, -- YAML field is ContentPath
 }
 
 export type FileRef = PhysicalFileInstance & {}
@@ -252,15 +318,37 @@ export type Program = PhysicalFileInstance & {
     Close: (Program, number?) -> number,
 }
 
+export type Process = PhysicalFileInstance & {
+    Enabled: boolean,
+    DllPath: string,
+}
+
 export type Texture = Instance & {
-    -- Source is write-only at runtime; Texture has no Luau getters.
+    Texture: string,
+    Face: "Front" | "Back" | "Top" | "Bottom" | "Right" | "Left",
+    Color: Color4,
+    StudsPerTileU: number,
+    StudsPerTileV: number,
+    -- Source is write-only at runtime: assign a FileRef to load an image.
     Source: FileRef,
 }
 
--- These classes are not wired into Luau's dispatch table. Their C++ fields
--- therefore intentionally are not declared here.
-export type PostEffect = Instance & {}
-export type Highlight = Instance & {}
+export type PostEffect = Instance & {
+    Enabled: boolean,
+    Type: "None" | "CRT" | "Posterization" | "Pixelize" | "Saturation" | "VHS" | "ChromaticAberration" | "Custom",
+    ZIndex: number,
+    Intensity: number,
+    Param1: number,
+    Param2: number,
+    FragmentShaderFile: string,
+}
+
+export type Highlight = Instance & {
+    FillColor: Color4,
+    OutlineColor: Color4,
+    OutlineThickness: number,
+    Enabled: boolean,
+}
 
 export type Animation = Instance & {
     Length: number,
@@ -276,7 +364,11 @@ export type Humanoid = Instance & {
     WalkSpeed: number,
     JumpPower: number,
     ClimbSpeed: number,
+    HipHeight: number,
     JumpHeight: number,
+    ImpactRagdollThreshold: number,
+    RagdollRecoverySpeed: number,
+    RagdollRecoveryDelay: number,
     MaxHealth: number,
     RespawnTime: number,
     Health: number,
@@ -292,7 +384,7 @@ export type Humanoid = Instance & {
     Jump: (Humanoid) -> (),
 
     Died: Signal,
-    KeyframeReached: Signal
+    KeyframeReached: Signal,
 }
 
 export type Script = Instance & {
@@ -304,13 +396,8 @@ export type Script = Instance & {
     Restart: (Script) -> (),
 }
 
-export type LocalScript = Script & {
-
-}
-
-export type ModuleScript = Script & {
-
-}
+export type LocalScript = Script & {}
+export type ModuleScript = Script & {}
 
 type CFrameData = {
     Position: Vector3,
@@ -336,7 +423,7 @@ export type Quaternion = typeof(setmetatable({} :: QuaternionData, {} :: Quatern
 
 export type Terrain = Instance & {
     Enabled: boolean,
-    DataPath: string,
+    DataPath: string, -- read only
     Seed: number,
     Flat: boolean,
     SetBlock: (Terrain, Vector3, Color4?, number?) -> boolean,
@@ -356,6 +443,7 @@ export type Workspace = Instance & {
     Gravity: Vector3,
     Wind: Vector3,
     PhysicsEnabled: boolean,
+    PhysicsSubsteps: number,
     Raycast: ((Workspace, Vector3, Vector3, Instance?) -> RaycastResult?) & ((Workspace, Vector3, Vector3, number, Instance?) -> RaycastResult?),
 }
 
@@ -365,7 +453,7 @@ type Vector3Data = {
     z: number,
     length: (Vector3) -> number,
     normalize: (Vector3) -> Vector3,
-
+    set: (Vector3, number, number, number) -> Vector3,
 }
 type Vector3Metatable = {
     __add: (a: Vector3, b: Vector3) -> Vector3,
@@ -403,6 +491,7 @@ type Vector2Data = {
     y: number,
     X: number,
     Y: number,
+    set: (Vector2, number, number) -> Vector2,
 }
 type Vector2Metatable = {
     __add: (Vector2, Vector2) -> Vector2,
@@ -420,16 +509,25 @@ export type Vector2 = typeof(setmetatable({} :: Vector2Data, {} :: Vector2Metata
 export type System = Instance & {
     Heartbeat: Signal,
     NetworkRoleChanged: Signal,
-    NetworkRole: string,
-    LocalPeerId: number,
+    NetworkRole: string, -- read only
+    LocalPeerId: number, -- read only
     BaseResolution: Vector2, -- read only
-    LockAspectRatio: boolean, -- read only (RecubinEngine は BaseResolution の縦横比を黒帯で保つ)
-    AllowControlModeSwitch: boolean, -- read only (RecubinEngine で L キーの Free/Character 切り替えを許可)
-    AllowWorkspaceSwitch: boolean, -- read only (RecubinEngine で RequestWorkspaceSwitch を許可)
     UseNetwork: boolean,
+    NetworkInterpolationDelay: number, -- read only
     EnableIOAPI: boolean, -- read only
     EnableIPCAPI: boolean, -- read only
     EnableExternalFileAccess: boolean, -- read only
+    EnableExecutingProcess: boolean, -- read only
+    ProcessWatchdogTimeoutSeconds: number, -- read only
+    AutoSpawnPlayerCharacter: boolean, -- read only
+    MaxClonesPerFrame: number, -- read only
+    MaxRestartsPerFrame: number, -- read only
+    MaxTasksPerFrame: number, -- read only
+    ScriptLoopTimeoutSeconds: number, -- read only
+    DefaultCameraMode: "Character" | "Free" | "Program", -- read only
+    LockAspectRatio: boolean, -- read only。RecubinEngine は BaseResolution の縦横比を黒帯で保つ
+    AllowControlModeSwitch: boolean, -- read only。RecubinEngine で L キーの Free/Character 切り替えを許可
+    AllowWorkspaceSwitch: boolean, -- read only。RecubinEngine で RequestWorkspaceSwitch を許可
 }
 
 export type ChatService = Instance & {
@@ -448,15 +546,17 @@ export type GuiObject = Instance & {
     Visible: boolean,
     BackgroundColor: Color4,
     ZIndex: number,
+    FontSize: number,
+    UseFontFile: boolean,
+    Font: "Default" | "DotGothic16" | "MPlus",
+    FontFile: string,
     Transparency: number,
 }
 
 export type ScreenGuiObject = GuiObject & {
     Position: Vector2,
-    UseFontFile: boolean,
-    Font: "Default" | "DotGothic16",
     Locked: boolean, -- エディター用: ビューポートでクリック選択・ドラッグ移動できない
-    FontFile: FontFile?,
+    Hovered: Signal,
 }
 
 export type ImageLabel = ScreenGuiObject & {
@@ -470,7 +570,6 @@ export type ImageButton = GuiButton & {
 
 export type GuiButton = ScreenGuiObject & {
     Activated: Signal,
-    Hovered: Signal,
     HoverEnded: Signal,
 }
 
@@ -485,7 +584,6 @@ export type TextLabel = ScreenGuiObject & {
     TextXAlignment: "Left" | "Center" | "Right", -- 既定 "Left"
     TextYAlignment: "Top" | "Center" | "Bottom", -- 既定 "Center"
     TextScaled: boolean, -- true: FontSizeを無視し要素矩形いっぱいに拡大・縮小
-    FontSize: number, -- 0 = 既定サイズ
 }
 
 export type TextButton = GuiButton & {
@@ -494,7 +592,6 @@ export type TextButton = GuiButton & {
     TextXAlignment: "Left" | "Center" | "Right", -- 既定 "Left"
     TextYAlignment: "Top" | "Center" | "Bottom", -- 既定 "Center"
     TextScaled: boolean, -- true: FontSizeを無視し要素矩形いっぱいに拡大・縮小
-    FontSize: number, -- 0 = 既定サイズ
 }
 
 export type WorldGuiObject = GuiObject & {}
@@ -519,20 +616,35 @@ export type ProximityPrompt = BillboardGui & {
     Triggered: Signal,
 }
 
-export type Tool = Instance & {
+export type Camera = Spatial & {
+    RotationSpeed: number,
+    MouseRotationSpeed: number,
+    CameraDistance: number,
+    ZoomSpeed: number,
+    MouseZoomSpeed: number,
+    FirstPersonThreshold: number,
+    MinCameraDistance: number,
+    CtrlLockOffsetDistance: number,
+    Workspace: Workspace?,
+}
+
+export type Tool = Model & {
     Activated: Signal,
     Equipped: boolean, -- read only
-    Hand: number,
-    Position: Vector3,
-    Rotation: Quaternion,
+    Hand: "Right" | "Left" | "Both",
+    GripC0: CFrame,
+    GripC1: CFrame,
+    Handle: string,
 }
 
 export type User = Instance & {
-    Input: UserInput?,
+    Input: UserInput?, -- read only
+    Camera: Camera?,
+    FreeCamera: Camera, -- read only
     Character: Model?,
     AddTool: (User, Tool, number?) -> number?,
-    RemoveTool: (User, number|string) -> Tool?,
-    GetTool: (User, number|string) -> Tool?,
+    RemoveTool: (User, number | string) -> Tool?,
+    GetTool: (User, number | string) -> Tool?,
     GetTools: (User) -> { Tool },
     GetMouseRay: (User) -> Ray?,
     ToggleControlMode: (User) -> string,
@@ -551,17 +663,69 @@ export type User = Instance & {
     CancelExit: (User) -> (),
     SelectToolSlot: (User, number) -> boolean,
     ActivateTool: (User) -> boolean,
-    PeerId: number,
+    PeerId: number, -- read only
+    Speed: number,
     CharacterSmoothing: number,
+    GizmoSize: number, -- read only
     MovementInputEnabled: boolean,
     CameraInputEnabled: boolean,
     HotkeyInputEnabled: boolean,
     ToolInputEnabled: boolean,
-    ExitRequestPending: boolean,
-    ControlMode: string,
-    CameraCFrame: CFrame,
+    ExitRequestPending: boolean, -- read only
+    ControlMode: "Free" | "Character" | "Program",
+    CursorType: EnumItem,
     CharacterAdded: Signal,
-    ExitRequested: Signal
+    ExitRequested: Signal,
+    CursorType1ContentPath: string, -- read only
+    CursorType1HotspotX: number,
+    CursorType1HotspotY: number,
+    CursorType1Size: number,
+    CursorType1Source: FileRef?, -- write only
+    CursorType2ContentPath: string, -- read only
+    CursorType2HotspotX: number,
+    CursorType2HotspotY: number,
+    CursorType2Size: number,
+    CursorType2Source: FileRef?, -- write only
+    CursorType3ContentPath: string, -- read only
+    CursorType3HotspotX: number,
+    CursorType3HotspotY: number,
+    CursorType3Size: number,
+    CursorType3Source: FileRef?, -- write only
+    CursorType4ContentPath: string, -- read only
+    CursorType4HotspotX: number,
+    CursorType4HotspotY: number,
+    CursorType4Size: number,
+    CursorType4Source: FileRef?, -- write only
+    CursorType5ContentPath: string, -- read only
+    CursorType5HotspotX: number,
+    CursorType5HotspotY: number,
+    CursorType5Size: number,
+    CursorType5Source: FileRef?, -- write only
+    CursorType6ContentPath: string, -- read only
+    CursorType6HotspotX: number,
+    CursorType6HotspotY: number,
+    CursorType6Size: number,
+    CursorType6Source: FileRef?, -- write only
+    CursorType7ContentPath: string, -- read only
+    CursorType7HotspotX: number,
+    CursorType7HotspotY: number,
+    CursorType7Size: number,
+    CursorType7Source: FileRef?, -- write only
+    CursorType8ContentPath: string, -- read only
+    CursorType8HotspotX: number,
+    CursorType8HotspotY: number,
+    CursorType8Size: number,
+    CursorType8Source: FileRef?, -- write only
+    CursorType9ContentPath: string, -- read only
+    CursorType9HotspotX: number,
+    CursorType9HotspotY: number,
+    CursorType9Size: number,
+    CursorType9Source: FileRef?, -- write only
+    CursorType10ContentPath: string, -- read only
+    CursorType10HotspotX: number,
+    CursorType10HotspotY: number,
+    CursorType10Size: number,
+    CursorType10Source: FileRef?, -- write only
 }
 
 export type UserInput = Instance & {
@@ -576,15 +740,14 @@ export type ValueBase = Instance & {
 export type IntValue = ValueBase & { Value: number }
 export type BoolValue = ValueBase & { Value: boolean }
 export type NumberValue = ValueBase & { Value: number }
+export type StringValue = ValueBase & { Value: string }
 export type Vector3Value = ValueBase & { Value: Vector3 }
 export type Color4Value = ValueBase & { Value: Color4 }
 export type CFrameValue = ValueBase & { Value: CFrame }
 export type QuaternionValue = ValueBase & { Value: Quaternion }
 export type ObjectValue = ValueBase & { Value: Instance? }
 
-export type Skybox = Cube & {
-
-}
+export type Skybox = Cube & {}
 
 export type ParticleEmitter = Instance & {
     StartColor: Color4,
@@ -616,6 +779,7 @@ export type Weather = Instance & {
     CurrentWeather: "Clear" | "Rain" | "Snow",
     CloudCover: number,
     CloudDensity: number,
+    CloudColor: Color4,
     CloudHeight: number,
     WindDirection: Vector3,
     LightningEnabled: boolean,
@@ -682,17 +846,23 @@ export type Moon = CelestialBody & {
     Earthshine: number, -- 影の部分の見え方。0=透明で空が見える、1=不透明（既定0.08）
 }
 export type Truss = Cube & {}
-export type Seat = Cube & { Steer: number, Throttle: number, sit: (Seat, Humanoid?) -> () }
+export type Seat = Cube & {
+    Steer: number, -- read only
+    Throttle: number, -- read only
+    sit: (Seat, Humanoid?) -> (),
+}
 export type LiquidCube = BaseCube & { Density: number }
 export type SpawnLocation = Cube & { Enabled: boolean }
-export type StarterCharacter = Instance & {}
+export type StarterCharacter = Model & {}
 export type Folder = Instance & {}
 export type Force = Instance & {
     Enabled: boolean,
+    RelativeTo: "World" | "Local",
     Torque: Vector3,
     MaintainVelocity: boolean,
     Value: Vector3,
     Force: Vector3,
+    AxisMask: Vector3,
 }
 
 export type Ray = { Origin: Vector3, Direction: Vector3 }
@@ -732,20 +902,24 @@ export type IPC = {
 export type task = {
     spawn: (fn: (...any) -> (...any), ...any) -> (),
     delay: (seconds: number, fn: (...any) -> (...any), ...any) -> (),
-    wait:  (seconds: number?) -> (number)
+    wait: (seconds: number?) -> number,
 }
 
 declare workspace: Workspace
-declare script:    Script
+declare script: Script
 
-declare task:      task
+declare task: task
 
-declare User:      User
-declare System:    System
-declare system:    System
+declare User: User
+declare System: System
+declare system: System
 declare ChatService: ChatService
 declare IO: IO
 declare IPC: IPC
+
+declare Enum: {
+    CursorType: CursorTypeEnum,
+}
 
 declare Vector3: {
     new: (number, number, number) -> Vector3,
@@ -760,15 +934,19 @@ declare Color4: {
 declare Vector2: {
     new: (number, number) -> Vector2,
 }
-declare Instance: { new: <T>(className: string) -> T }
+declare Instance: {
+    new: <T>(className: string) -> T,
+    pick: <T>(className: string) -> T,
+    throw: (instance: Instance) -> (),
+}
 declare require: <T>(moduleScript: ModuleScript) -> T
 
 --- Sleep the script for seconds.
---- if seconds is nil, start in next frame. 
-declare wait: (seconds: number?) -> (number)
+--- if seconds is nil, start in next frame.
+declare wait: (seconds: number?) -> number
 declare print: (...any) -> ()
 
-declare function add(instance: Instance): ()
+declare function add(a: number, b: number): number
 declare function assert<T>(value: T, message: string?): T
 declare Quaternion: {
     new: (() -> Quaternion) & ((number, number, number, number) -> Quaternion),
@@ -784,6 +962,7 @@ declare CFrame: {
        & ((Vector3, Quaternion) -> CFrame),
     fromAxisAngle: (Vector3, number) -> CFrame,
     lookAt: (Vector3, Vector3, Vector3?) -> CFrame,
+    Angles: (number, number, number) -> CFrame,
 }
 
 --[[

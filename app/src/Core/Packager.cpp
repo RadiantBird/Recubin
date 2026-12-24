@@ -854,6 +854,34 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
         }
     }
 
+    // Studio script diagnostics load this definition from the package or the
+    // editor directory. Games do not read it at runtime, but the shipped tree
+    // keeps the same file Studio loaded.
+    {
+        const fs::path editorDir = AssetPath::fromStored(cfg.engineExePath).parent_path();
+        const std::vector<fs::path> candidates = {
+            fs::path("RCBN.luah"),
+            editorDir / "RCBN.luah",
+            editorDir.parent_path() / "RCBN.luah"
+        };
+        fs::path luahSrc;
+        for (const fs::path& candidate : candidates) {
+            std::error_code existsError;
+            if (fs::is_regular_file(candidate, existsError)) {
+                luahSrc = candidate;
+                break;
+            }
+        }
+        if (luahSrc.empty()) {
+            log("[WARN] RCBN.luah not found; Studio script definitions will be missing from the package");
+        } else if (!copyFile(luahSrc, gameDir / "RCBN.luah", log)) {
+            log("[ERROR] Failed to copy RCBN.luah into the package");
+            return false;
+        } else {
+            log("[OK] Copied RCBN.luah");
+        }
+    }
+
     // Load scene YAML
     const fs::path scenePath = AssetPath::fromStored(cfg.scenePath);
     std::ifstream sceneFile(scenePath, std::ios::binary);
