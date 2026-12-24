@@ -156,6 +156,40 @@ void User::setControlMode(ControlMode mode) {
     if (mode == m_controlMode) return;
     if (mode == ControlMode::Free && FreeCamera && Camera) {
         setFreeCameraFrom(*Camera);
+    } else if (mode == ControlMode::Character && m_controlMode == ControlMode::Free &&
+               FreeCamera && Camera) {
+        // Free の表示姿勢を Character カメラへ渡し、保存済みの遠い CameraDistance で
+        // 視点が飛ばないようにする。追従距離は現在の Free 視点と Root から取り直す。
+        Camera->setCFrame(FreeCamera->getCFrame());
+        Camera->rotationSpeed = FreeCamera->rotationSpeed;
+        Camera->mouseRotationSpeed = FreeCamera->mouseRotationSpeed;
+        Camera->zoomSpeed = FreeCamera->zoomSpeed;
+        Camera->mouseZoomSpeed = FreeCamera->mouseZoomSpeed;
+        Camera->firstPersonThreshold = FreeCamera->firstPersonThreshold;
+        Camera->minCameraDistance = FreeCamera->minCameraDistance;
+        Camera->ctrlLockOffsetDistance = FreeCamera->ctrlLockOffsetDistance;
+        Camera->WorkspacePath = FreeCamera->WorkspacePath;
+        Camera->setRuntimeWorkspace(FreeCamera->getReferencedWorkspace());
+        Camera->cameraDistance = FreeCamera->cameraDistance;
+        if (humanoid) {
+            if (humanoid->getRootPart()) {
+                const Vector3 pivot = humanoid->getRootWorldPosition() + Vector3(0.0f, 2.0f, 0.0f);
+                const float distance = (FreeCamera->getCFrame().Position - pivot).length();
+                if (!std::isfinite(distance)) {
+                    RCBN_WARN("User::setControlMode: Free to Character camera distance is not finite");
+                } else if (distance < Camera->minCameraDistance) {
+                    Camera->cameraDistance = Camera->minCameraDistance;
+                } else {
+                    Camera->cameraDistance = distance;
+                }
+            } else {
+                RCBN_WARN("User::setControlMode: Free to Character switch has Humanoid without Root");
+            }
+        }
+        cpos = Camera->getCFrame().Position;
+        cam.Orientation = Camera->getCFrame().Rotation;
+        cameraDistance = Camera->cameraDistance;
+        updateVectors();
     }
     m_controlMode = mode;
 }
@@ -638,6 +672,7 @@ bool User::processCameraRotation(bool viewportFocused, float deltaTime, bool bui
             } else {
                 m_input->getCursorPos(lastMouseX, lastMouseY);
             }
+            m_input->setCursorPos(lastMouseX, lastMouseY);
         } else {
             // ロック中(DISABLED+raw)なので画面端クランプ・加速が無く滑らかな差分が得られる。
             // アンカーからの差分で回転したのち、仮想カーソルをアンカーへ戻す。
@@ -660,9 +695,8 @@ bool User::processCameraRotation(bool viewportFocused, float deltaTime, bool bui
                     Quaternion::fromAxisAngle(Vector3(1, 0, 0), static_cast<float>(-deltaY * mouseRotationSpeed));
                 rotated = true;
             }
-            if (!m_input->usesRelativeMouseInput()) {
-                m_input->setCursorPos(lastMouseX, lastMouseY);
-            }
+            // GLFW 時代と同じく、回転中は OS カーソルをドラッグ開始位置へ戻して固定する。
+            m_input->setCursorPos(lastMouseX, lastMouseY);
         }
     } else {
         // ドラッグ終了(ボタン解除 or フォーカス喪失): カーソルロックを解放する
@@ -700,8 +734,8 @@ void User::sampleExternalCameraDrag(double& dx, double& dy) {
         m_input->getCursorPos(curX, curY);
         dx = curX - lastMouseX;
         dy = curY - lastMouseY;
-        m_input->setCursorPos(lastMouseX, lastMouseY);
     }
+    m_input->setCursorPos(lastMouseX, lastMouseY);
 }
 void User::endExternalCameraDrag() {
     if (!m_externalDragActive) return;

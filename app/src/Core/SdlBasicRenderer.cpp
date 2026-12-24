@@ -18,6 +18,7 @@
 #include <Math/PerlinNoise.hpp>
 #include <Math/Matrix4.hpp>
 #include <Instances/Cube.hpp>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -41,6 +42,11 @@ constexpr std::size_t SDL_D3D12_OFFSET_ALIGNMENT = 512;
 std::size_t alignUp(std::size_t value, std::size_t alignment) {
     return (value + alignment - 1) / alignment * alignment;
 }
+
+// D3D12 SDL_UploadToGPUTexture copies with 256-byte row pitch and 512-byte offsets.
+// A tight transfer buffer can make that copy read past the mapped upload memory.
+void assertSdlTextureUploadFitsTransferBuffer(Uint32 transferBytes, Uint32 offset,
+                                              unsigned pixelsPerRow, unsigned rowsPerLayer);
 
 constexpr Uint32 TERRAIN_GUIDE_VERTEX_COUNT = 2 * (48 + 1); // terrain_guide.hlsl
 struct SdlMaterialLightingGpu {
@@ -208,6 +214,8 @@ SDL_GPUTexture* createFallbackCubemap(SDL_GPUDevice& device, std::string& error)
         error = sdlError("SDL_MapGPUTransferBuffer(environment fallback cubemap)");
         return nullptr;
     }
+    assert(pixels.size() == totalBytes);
+    assert(transferInfo.size == static_cast<Uint32>(totalBytes));
     std::memcpy(mapped, pixels.data(), totalBytes);
     SDL_UnmapGPUTransferBuffer(&device, transfer);
     SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(&device);
@@ -234,6 +242,9 @@ SDL_GPUTexture* createFallbackCubemap(SDL_GPUDevice& device, std::string& error)
             source.offset = static_cast<Uint32>(offset);
             source.pixels_per_row = size;
             source.rows_per_layer = size;
+            assertSdlTextureUploadFitsTransferBuffer(static_cast<Uint32>(totalBytes),
+                                                     source.offset, source.pixels_per_row,
+                                                     source.rows_per_layer);
             SDL_GPUTextureRegion destination{texture, mip, face, 0, 0, 0, size, size, 1};
             SDL_UploadToGPUTexture(copy, &source, &destination, false);
             offset += static_cast<std::size_t>(size) * size * bytesPerPixel;
@@ -250,6 +261,21 @@ SDL_GPUTexture* createFallbackCubemap(SDL_GPUDevice& device, std::string& error)
         return nullptr;
     }
     return texture;
+}
+
+// D3D12 SDL_UploadToGPUTexture copies with 256-byte row pitch and 512-byte offsets.
+// A tight transfer buffer can make that copy read past the mapped upload memory.
+void assertSdlTextureUploadFitsTransferBuffer(Uint32 transferBytes, Uint32 offset,
+                                              unsigned pixelsPerRow, unsigned rowsPerLayer) {
+    assert(pixelsPerRow > 0);
+    assert(rowsPerLayer > 0);
+    const std::size_t sourcePitch = static_cast<std::size_t>(pixelsPerRow) * 4;
+    const std::size_t d3dPitch = alignUp(sourcePitch, SDL_D3D12_ROW_PITCH_ALIGNMENT);
+    assert(offset % SDL_D3D12_OFFSET_ALIGNMENT == 0);
+    assert(static_cast<std::size_t>(offset) <= transferBytes);
+    const std::size_t readBytes = d3dPitch * rowsPerLayer;
+    assert(readBytes / rowsPerLayer == d3dPitch);
+    assert(static_cast<std::size_t>(offset) + readBytes <= transferBytes);
 }
 
 SDL_GPUTexture* createSkyboxTarget(SDL_GPUDevice& device, SDL_GPUTextureUsageFlags usage,
@@ -444,6 +470,7 @@ SDL_GPUTexture* uploadSdlRgbaTexture(SDL_GPUDevice& device, unsigned width, unsi
         error = sdlError("SDL_MapGPUTransferBuffer(texture)");
         return nullptr;
     }
+    assert(packed.size() == transferInfo.size);
     std::memcpy(mapped, packed.data(), packed.size());
     SDL_UnmapGPUTransferBuffer(&device, transfer);
     SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(&device);
@@ -467,6 +494,8 @@ SDL_GPUTexture* uploadSdlRgbaTexture(SDL_GPUDevice& device, unsigned width, unsi
         source.offset = static_cast<Uint32>(levels[level].offset);
         source.pixels_per_row = levels[level].pixelsPerRow;
         source.rows_per_layer = levels[level].height;
+        assertSdlTextureUploadFitsTransferBuffer(transferInfo.size, source.offset,
+                                                 source.pixels_per_row, source.rows_per_layer);
         SDL_GPUTextureRegion destination{
             texture, static_cast<Uint32>(level), 0, 0, 0, 0,
             levels[level].width, levels[level].height, 1};

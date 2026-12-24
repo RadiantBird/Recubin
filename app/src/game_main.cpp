@@ -15,6 +15,7 @@
 #include <Instances/Weather.hpp>
 #include <Instances/Humanoid.hpp>
 #include <Core/User.hpp>
+#include <Core/CameraRotationCursor.hpp>
 #include <Instances/ChatService.hpp>
 #include <Instances/PathfindingService.hpp>
 
@@ -853,7 +854,18 @@ int main(int argc, char* argv[]) {
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
                 SDLInputBackend::processEvent(event);
-                if (sdlImGui) sdlImGui->processEvent(event);
+                if (sdlImGui) {
+                    if (user->isRotatingCamera()) {
+                        double anchorX = 0.0;
+                        double anchorY = 0.0;
+                        user->getRotationAnchor(anchorX, anchorY);
+                        sdlImGui->setUiMouseAnchorLock(true, static_cast<float>(anchorX),
+                                                       static_cast<float>(anchorY));
+                    } else {
+                        sdlImGui->setUiMouseAnchorLock(false, 0.0f, 0.0f);
+                    }
+                    sdlImGui->processEvent(event);
+                }
                 closing = closing || event.type == SDL_EVENT_QUIT ||
                     (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == windowId);
             }
@@ -1045,7 +1057,9 @@ int main(int argc, char* argv[]) {
                     break;
                 }
                 if (renderWorkspace) sdlGuiResources->prepareFonts(*renderWorkspace);
+                pinImGuiMouseToRotationAnchor(*user);
                 ImGui::NewFrame();
+                applyFrameCursor(*user, true);
                 if (renderWorkspace && !sdlSurfaceGui->bake(*renderWorkspace, *frame.command, *sdlImGui,
                                          sdlGuiResources->drawing(), error)) {
                     RCBN_ERROR("SDL GPU runtime SurfaceGui bake failed: " << error);
@@ -1133,6 +1147,7 @@ int main(int argc, char* argv[]) {
                 }
                 ImGui::End();
                 ImGui::PopStyleVar();
+                applyFrameCursor(*user, true);
                 ImGui::Render();
                 ImDrawData* drawData = ImGui::GetDrawData();
                 GameGuiDrawing::setDrawDataViewport(

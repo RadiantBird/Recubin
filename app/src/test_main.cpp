@@ -16339,6 +16339,73 @@ int runActiveCameraRegression() {
            "cpos-only write is restored from active Camera");
     expect(freeCamera->getPosition() == cameraPosition,
            "cpos-only write does not move active Camera");
+
+    auto playBackend = std::make_unique<FrameRateTestInputBackend>();
+    auto playUser = std::make_shared<User>(std::move(playBackend));
+    auto playSystem = std::make_shared<System>();
+    auto playWorkspace = std::make_shared<Workspace>();
+    playWorkspace->Name = "Workspace";
+    playSystem->addChild(playWorkspace);
+    playUser->getCamera()->cameraDistance = 958.0f;
+    playUser->getCamera()->setCFrame(CFrame(Vector3(-13.0f, -3.5f, 966.0f), Quaternion()));
+    playUser->setControlMode(User::ControlMode::Free);
+    const CFrame editorPose(Vector3(-20.0f, 18.0f, -68.0f), Quaternion());
+    playUser->setCameraCFrame(editorPose);
+    playUser->spawnCharacter(playSystem.get(), playWorkspace.get(), Vector3(-13.0f, 1.0f, 8.0f));
+    expect(playUser->character != nullptr, "Play spawn creates a character before L switch");
+    if (playUser->character && playUser->character->Parent.expired()) {
+        playWorkspace->addChild(playUser->character);
+    }
+    playUser->setControlMode(User::ControlMode::Character);
+    playUser->processInput(nullptr, 1.0f / 60.0f, true, true, true, false);
+    const Vector3 switched = playUser->getCameraCFrame().Position;
+    expect(switched.z < 200.0f,
+           "Free to Character switch does not jump to a stale far CameraDistance");
+    expect((switched - Vector3(-13.0f, 1.0f, 8.0f)).length() < 200.0f,
+           "Free to Character switch keeps the view near the spawned character");
+    expect(playUser->getCamera()->cameraDistance < 200.0f,
+           "Free to Character switch rebuilds follow distance from the current view");
+
+    auto sceneBackend = std::make_unique<FrameRateTestInputBackend>();
+    auto sceneUser = std::make_shared<User>(std::move(sceneBackend));
+    auto sceneSystem = std::make_shared<System>();
+    SceneLoader::LoadContext sceneContext;
+    sceneContext.registerMergeInstance("System", sceneSystem);
+    sceneContext.registerMergeInstance("User", sceneUser);
+    auto loadedScene = SceneLoader::loadSceneResult("assets/scenes/test_scene.yaml", sceneContext);
+    expect(static_cast<bool>(loadedScene), "test_scene.yaml loads for Play then L switch");
+    if (loadedScene) {
+        auto loadedSystem = std::dynamic_pointer_cast<System>(loadedScene.root);
+        Instance* workspaceNode = nullptr;
+        if (loadedSystem) {
+            for (const auto& [_, child] : loadedSystem->children) {
+                if (child && child->IsA("Workspace")) {
+                    workspaceNode = child.get();
+                    break;
+                }
+            }
+        }
+        auto loadedWorkspace = workspaceNode
+            ? std::dynamic_pointer_cast<Workspace>(workspaceNode->shared_from_this())
+            : nullptr;
+        expect(loadedSystem && loadedWorkspace, "test_scene.yaml has System and Workspace");
+        if (loadedSystem && loadedWorkspace) {
+            sceneUser->setControlMode(User::ControlMode::Free);
+            sceneUser->setCameraCFrame(editorPose);
+            sceneUser->spawnCharacter(loadedSystem.get(), loadedWorkspace.get(),
+                                      Vector3(-13.0f, 1.0f, 8.0f));
+            if (sceneUser->character && sceneUser->character->Parent.expired()) {
+                loadedWorkspace->addChild(sceneUser->character);
+            }
+            sceneUser->setControlMode(User::ControlMode::Character);
+            sceneUser->processInput(nullptr, 1.0f / 60.0f, true, true, true, false);
+            const Vector3 sceneSwitched = sceneUser->getCameraCFrame().Position;
+            expect(sceneUser->getCamera()->cameraDistance < 200.0f,
+                   "test_scene Free to Character switch does not keep CameraDistance 958");
+            expect(sceneSwitched.z < 200.0f,
+                   "test_scene Free to Character switch does not jump to z=966");
+        }
+    }
     return failures ? 1 : 0;
 }
 

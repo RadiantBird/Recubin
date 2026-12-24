@@ -7,6 +7,7 @@
 #include <Core/SceneRuntime.hpp>
 #include <Core/RuntimeFrame.hpp>
 #include <Core/User.hpp>
+#include <Core/CameraRotationCursor.hpp>
 #include <Instances/PathfindingService.hpp>
 #include <Instances/ChatService.hpp>
 #include <Core/SystemState.hpp>
@@ -252,7 +253,18 @@ bool Engine::step(float deltaSeconds) {
     ImGui::SetCurrentContext(m_impl->sdlImGuiContext);
     while (SDL_PollEvent(&event)) {
         SDLInputBackend::processEvent(event);
-        if (m_impl->sdlImGui) m_impl->sdlImGui->processEvent(event);
+        if (m_impl->sdlImGui) {
+            if (m_impl->user && m_impl->user->isRotatingCamera()) {
+                double anchorX = 0.0;
+                double anchorY = 0.0;
+                m_impl->user->getRotationAnchor(anchorX, anchorY);
+                m_impl->sdlImGui->setUiMouseAnchorLock(true, static_cast<float>(anchorX),
+                                                       static_cast<float>(anchorY));
+            } else {
+                m_impl->sdlImGui->setUiMouseAnchorLock(false, 0.0f, 0.0f);
+            }
+            m_impl->sdlImGui->processEvent(event);
+        }
         if (event.type == SDL_EVENT_QUIT ||
             event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
             m_impl->stopRequested = true;
@@ -327,7 +339,9 @@ bool Engine::step(float deltaSeconds) {
                 m_impl->stopRequested = true;
             } else {
                 if (renderWorkspace) m_impl->sdlGuiResources->prepareFonts(*renderWorkspace);
+                pinImGuiMouseToRotationAnchor(*m_impl->user);
                 ImGui::NewFrame();
+                applyFrameCursor(*m_impl->user, true);
                 imguiFrameActive = true;
                 if (renderWorkspace && !m_impl->sdlSurfaceGui->bake(
                         *renderWorkspace, *frame.command, *m_impl->sdlImGui,
@@ -412,6 +426,7 @@ bool Engine::step(float deltaSeconds) {
                 }
                 ImGui::End();
                 ImGui::PopStyleVar();
+                applyFrameCursor(*m_impl->user, true);
                 ImGui::Render();
                 ImDrawData& drawData = *ImGui::GetDrawData();
                 GameGuiDrawing::setDrawDataViewport(

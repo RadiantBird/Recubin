@@ -1,4 +1,5 @@
 #include <Editor/EditorManager.hpp>
+#include <Core/CameraRotationCursor.hpp>
 
 #include <Editor/GuiAutomation.hpp>
 #include <Editor/UiHelpers.hpp>
@@ -2793,9 +2794,22 @@ void EditorManager::setImagePreviewProvider(ImagePreviewProvider* provider) {
 
 void EditorManager::beginImGuiFrame() {
     GuiAutomation::beforeNewFrame();
+    if (!m_user) {
+        RCBN_ERROR("EditorManager::beginImGuiFrame: User is null");
+    } else {
+        pinImGuiMouseToRotationAnchor(*m_user);
+    }
     ImGui::NewFrame();
     GuiAutomation::afterNewFrame();
     ImGuizmo::BeginFrame();
+    // ImGui NewFrame shows the OS cursor; hide and recapture immediately so
+    // rotation keeps the pointer locked for the rest of the frame.
+    if (!m_user) {
+        RCBN_ERROR("EditorManager::beginImGuiFrame: User is null");
+    } else {
+        const bool gameplayHovered = viewportPanel && viewportPanel->isHoveringViewport;
+        applyFrameCursor(*m_user, gameplayHovered);
+    }
 }
 
 void EditorManager::renderImGuiPanels() {
@@ -2804,6 +2818,14 @@ void EditorManager::renderImGuiPanels() {
 }
 
 ImDrawData* EditorManager::finishImGuiFrame() {
+    // ImGui restores its own cursor during NewFrame; apply the game's cursor
+    // at the end of the frame only while the primary gameplay viewport is hot.
+    if (!m_user) {
+        RCBN_ERROR("EditorManager::finishImGuiFrame: User is null");
+    } else {
+        const bool gameplayHovered = viewportPanel && viewportPanel->isHoveringViewport;
+        applyFrameCursor(*m_user, gameplayHovered);
+    }
     ImGui::Render();
     return ImGui::GetDrawData();
 }

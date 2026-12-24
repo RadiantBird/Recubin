@@ -45,6 +45,7 @@ private:
     double m_pendingRelativeY = 0.0;
     bool m_captured = false;
     bool m_captureRequested = false;
+    bool m_ignoreWarpMotion = false;
     SDL_Cursor* m_activeCursor = nullptr;
     std::array<SDL_Cursor*, 10> m_cursorCache{};
     std::array<std::uint64_t, 10> m_cursorRevisions{};

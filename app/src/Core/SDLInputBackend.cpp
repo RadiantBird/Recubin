@@ -46,6 +46,7 @@ bool SDLInputBackend::setWindow(SDL_Window* window) {
     }
     m_windowId = 0;
     m_captured = false;
+    m_ignoreWarpMotion = false;
     resetMotion();
     m_pendingScrollY = 0.0;
 
@@ -126,8 +127,15 @@ void SDLInputBackend::getCursorPos(double& x, double& y) const {
 void SDLInputBackend::setCursorPos(double x, double y) {
     if (m_windowId == 0) return;
     SDL_Window* window = SDL_GetWindowFromID(m_windowId);
-    if (!window) return;
+    if (!window) {
+        RCBN_ERROR("SDLInputBackend: cannot warp cursor; window " << m_windowId << " is missing");
+        return;
+    }
     SDL_WarpMouseInWindow(window, static_cast<float>(x), static_cast<float>(y));
+    if (m_captured) {
+        m_ignoreWarpMotion = true;
+        resetMotion();
+    }
 }
 
 void SDLInputBackend::setMouseCaptured(bool captured) {
@@ -138,12 +146,31 @@ void SDLInputBackend::setMouseCaptured(bool captured) {
 
 void SDLInputBackend::applyMouseCapture(bool focused) {
     const bool captured = m_captureRequested && focused;
+    SDL_Window* window = SDL_GetWindowFromID(m_windowId);
     if (captured == m_captured) {
+        // ImGui NewFrame calls SDL_ShowCursor and can drop relative mode.
+        // Reassert capture without treating this as a new grab.
+        if (!captured) return;
+        if (!window) {
+            RCBN_ERROR("SDLInputBackend: captured window " << m_windowId << " is missing");
+            return;
+        }
+        if (!SDL_GetWindowRelativeMouseMode(window) &&
+            !SDL_SetWindowRelativeMouseMode(window, true)) {
+            RCBN_ERROR("SDLInputBackend: relative mouse mode reassert failed for window "
+                       << m_windowId << ": " << SDL_GetError());
+            return;
+        }
+        if (!SDL_HideCursor()) {
+            RCBN_ERROR("SDLInputBackend: failed to hide cursor while captured: " << SDL_GetError());
+        }
         return;
     }
-    SDL_Window* window = SDL_GetWindowFromID(m_windowId);
     if (!window) {
+        RCBN_ERROR("SDLInputBackend: cannot change mouse capture; window " << m_windowId
+                   << " is missing");
         m_captured = false;
+        m_ignoreWarpMotion = false;
         resetMotion();
         return;
     }
@@ -152,7 +179,15 @@ void SDLInputBackend::applyMouseCapture(bool focused) {
                    << ": " << SDL_GetError());
         return;
     }
+    if (captured) {
+        if (!SDL_HideCursor()) {
+            RCBN_ERROR("SDLInputBackend: failed to hide cursor while captured: " << SDL_GetError());
+        }
+    } else if (!SDL_ShowCursor()) {
+        RCBN_ERROR("SDLInputBackend: failed to show cursor after capture release: " << SDL_GetError());
+    }
     m_captured = captured;
+    m_ignoreWarpMotion = false;
     resetMotion();
 }
 
@@ -224,6 +259,10 @@ bool SDLInputBackend::processEvent(const SDL_Event& event) {
     switch (event.type) {
         case SDL_EVENT_MOUSE_MOTION:
             if (!backend.m_captured) return false;
+            if (backend.m_ignoreWarpMotion) {
+                backend.m_ignoreWarpMotion = false;
+                return true;
+            }
             backend.m_pendingRelativeX += event.motion.xrel;
             backend.m_pendingRelativeY += event.motion.yrel;
             return true;
