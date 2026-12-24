@@ -32,4 +32,4 @@ EditorManager
 | [ContentBrowserPanel](ContentBrowserPanel.md) | `include/Editor/ContentBrowserPanel.hpp` | アセットファイルブラウザ |
 | [ViewportFocusManager](ViewportFocusManager.md) | `include/Editor/ViewportFocusManager.hpp` | ビューポートフォーカス排他制御 |
 | [AnimationEditorPanel](AnimationEditorPanel.md) | `include/Editor/AnimationEditorPanel.hpp` | Model の Animation キーフレーム編集パネル |
-| CodeEditorPanel | `include/Editor/CodeEditorPanel.hpp` | Script / TextFile の中央Dock補助エディタ |
+| CodeEditorPanel | `include/Editor/CodeEditorPanel.hpp` | Script は IntelliLune、TextFile は従来編集の中央Dock補助エディタ |

@@ -18,11 +18,13 @@
 #include <Math/PerlinNoise.hpp>
 #include <Math/Matrix4.hpp>
 #include <Instances/Cube.hpp>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <limits>
 #include <string_view>
+#include <vector>
 
 namespace {
 constexpr SDL_GPUTextureFormat COLOR_FORMAT = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -34,6 +36,18 @@ constexpr unsigned SKYBOX_SOURCE_SIZE = 256;
 constexpr unsigned ENVIRONMENT_PREFILTER_SIZE = 128;
 constexpr unsigned ENVIRONMENT_PREFILTER_MIPS = 6;
 constexpr unsigned SURFACE_MARK_MAP_SIZE = 1024;
+constexpr std::size_t SDL_D3D12_ROW_PITCH_ALIGNMENT = 256;
+constexpr std::size_t SDL_D3D12_OFFSET_ALIGNMENT = 512;
+
+std::size_t alignUp(std::size_t value, std::size_t alignment) {
+    return (value + alignment - 1) / alignment * alignment;
+}
+
+// D3D12 SDL_UploadToGPUTexture copies with 256-byte row pitch and 512-byte offsets.
+// A tight transfer buffer can make that copy read past the mapped upload memory.
+void assertSdlTextureUploadFitsTransferBuffer(Uint32 transferBytes, Uint32 offset,
+                                              unsigned pixelsPerRow, unsigned rowsPerLayer);
+
 constexpr Uint32 TERRAIN_GUIDE_VERTEX_COUNT = 2 * (48 + 1); // terrain_guide.hlsl
 struct SdlMaterialLightingGpu {
     std::array<float, 4> cameraAndLightCount{};
@@ -170,7 +184,47 @@ SDL_GPUTexture* createFallbackCubemap(SDL_GPUDevice& device, std::string& error)
             }
         }
     }
-    std::size_t offset = 0;
+    struct CubemapUpload {
+        unsigned mip = 0;
+        unsigned face = 0;
+        unsigned size = 0;
+        std::size_t tightOffset = 0;
+        std::size_t offset = 0;
+        unsigned pixelsPerRow = 0;
+    };
+    std::vector<CubemapUpload> uploads;
+    std::size_t alignedBytes = 0;
+    std::size_t tightOffset = 0;
+    for (unsigned mip = 0; mip < ENVIRONMENT_FALLBACK_MIPS; ++mip) {
+        const unsigned size = std::max(1u, ENVIRONMENT_FALLBACK_SIZE >> mip);
+        const std::size_t tightPitch = static_cast<std::size_t>(size) * bytesPerPixel;
+        const std::size_t alignedPitch = alignUp(tightPitch, SDL_D3D12_ROW_PITCH_ALIGNMENT);
+        const std::size_t faceBytes = alignedPitch * size;
+        for (unsigned face = 0; face < 6; ++face) {
+            const std::size_t alignedOffset = alignUp(alignedBytes, SDL_D3D12_OFFSET_ALIGNMENT);
+            uploads.push_back(CubemapUpload{mip, face, size, tightOffset, alignedOffset,
+                                            static_cast<unsigned>(alignedPitch / bytesPerPixel)});
+            alignedBytes = alignedOffset + faceBytes;
+            tightOffset += static_cast<std::size_t>(size) * size * bytesPerPixel;
+        }
+    }
+    if (alignedBytes > std::numeric_limits<Uint32>::max()) {
+        error = "SDL environment fallback cubemap aligned upload exceeds transfer buffer size";
+        return nullptr;
+    }
+    std::vector<std::uint8_t> aligned(alignedBytes, 0);
+    for (const CubemapUpload& upload : uploads) {
+        const std::size_t tightPitch = static_cast<std::size_t>(upload.size) * bytesPerPixel;
+        const std::size_t alignedPitch = static_cast<std::size_t>(upload.pixelsPerRow) * bytesPerPixel;
+        const std::uint8_t* src = pixels.data() + upload.tightOffset;
+        std::uint8_t* dst = aligned.data() + upload.offset;
+        for (unsigned row = 0; row < upload.size; ++row) {
+            std::memcpy(dst + static_cast<std::size_t>(row) * alignedPitch,
+                        src + static_cast<std::size_t>(row) * tightPitch,
+                        tightPitch);
+        }
+    }
+
     SDL_GPUTextureCreateInfo textureInfo{};
     textureInfo.type = SDL_GPU_TEXTURETYPE_CUBE;
     textureInfo.format = COLOR_FORMAT;
@@ -186,7 +240,7 @@ SDL_GPUTexture* createFallbackCubemap(SDL_GPUDevice& device, std::string& error)
     }
     SDL_GPUTransferBufferCreateInfo transferInfo{};
     transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    transferInfo.size = static_cast<Uint32>(totalBytes);
+    transferInfo.size = static_cast<Uint32>(alignedBytes);
     SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(&device, &transferInfo);
     if (!transfer) {
         SDL_ReleaseGPUTexture(&device, texture);
@@ -200,7 +254,9 @@ SDL_GPUTexture* createFallbackCubemap(SDL_GPUDevice& device, std::string& error)
         error = sdlError("SDL_MapGPUTransferBuffer(environment fallback cubemap)");
         return nullptr;
     }
-    std::memcpy(mapped, pixels.data(), totalBytes);
+    assert(aligned.size() == alignedBytes);
+    assert(transferInfo.size == static_cast<Uint32>(alignedBytes));
+    std::memcpy(mapped, aligned.data(), alignedBytes);
     SDL_UnmapGPUTransferBuffer(&device, transfer);
     SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(&device);
     if (!command) {
@@ -217,19 +273,18 @@ SDL_GPUTexture* createFallbackCubemap(SDL_GPUDevice& device, std::string& error)
         error = sdlError("SDL_BeginGPUCopyPass(environment fallback cubemap)");
         return nullptr;
     }
-    offset = 0;
-    for (unsigned mip = 0; mip < ENVIRONMENT_FALLBACK_MIPS; ++mip) {
-        const unsigned size = std::max(1u, ENVIRONMENT_FALLBACK_SIZE >> mip);
-        for (unsigned face = 0; face < 6; ++face) {
-            SDL_GPUTextureTransferInfo source{};
-            source.transfer_buffer = transfer;
-            source.offset = static_cast<Uint32>(offset);
-            source.pixels_per_row = size;
-            source.rows_per_layer = size;
-            SDL_GPUTextureRegion destination{texture, mip, face, 0, 0, 0, size, size, 1};
-            SDL_UploadToGPUTexture(copy, &source, &destination, false);
-            offset += static_cast<std::size_t>(size) * size * bytesPerPixel;
-        }
+    for (const CubemapUpload& upload : uploads) {
+        SDL_GPUTextureTransferInfo source{};
+        source.transfer_buffer = transfer;
+        source.offset = static_cast<Uint32>(upload.offset);
+        source.pixels_per_row = upload.pixelsPerRow;
+        source.rows_per_layer = upload.size;
+        assertSdlTextureUploadFitsTransferBuffer(static_cast<Uint32>(alignedBytes),
+                                                 source.offset, source.pixels_per_row,
+                                                 source.rows_per_layer);
+        SDL_GPUTextureRegion destination{texture, upload.mip, upload.face, 0, 0, 0,
+                                         upload.size, upload.size, 1};
+        SDL_UploadToGPUTexture(copy, &source, &destination, false);
     }
     SDL_EndGPUCopyPass(copy);
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
@@ -242,6 +297,21 @@ SDL_GPUTexture* createFallbackCubemap(SDL_GPUDevice& device, std::string& error)
         return nullptr;
     }
     return texture;
+}
+
+// D3D12 SDL_UploadToGPUTexture copies with 256-byte row pitch and 512-byte offsets.
+// A tight transfer buffer can make that copy read past the mapped upload memory.
+void assertSdlTextureUploadFitsTransferBuffer(Uint32 transferBytes, Uint32 offset,
+                                              unsigned pixelsPerRow, unsigned rowsPerLayer) {
+    assert(pixelsPerRow > 0);
+    assert(rowsPerLayer > 0);
+    const std::size_t sourcePitch = static_cast<std::size_t>(pixelsPerRow) * 4;
+    const std::size_t d3dPitch = alignUp(sourcePitch, SDL_D3D12_ROW_PITCH_ALIGNMENT);
+    assert(offset % SDL_D3D12_OFFSET_ALIGNMENT == 0);
+    assert(static_cast<std::size_t>(offset) <= transferBytes);
+    const std::size_t readBytes = d3dPitch * rowsPerLayer;
+    assert(readBytes / rowsPerLayer == d3dPitch);
+    assert(static_cast<std::size_t>(offset) + readBytes <= transferBytes);
 }
 
 SDL_GPUTexture* createSkyboxTarget(SDL_GPUDevice& device, SDL_GPUTextureUsageFlags usage,
@@ -275,7 +345,8 @@ SDL_GPUTexture* createEnvironmentPrefilterTarget(SDL_GPUDevice& device, std::str
 } // namespace
 
 SDL_GPUTexture* uploadSdlRgbaTexture(SDL_GPUDevice& device, unsigned width, unsigned height,
-                                     std::span<const std::uint8_t> rgba, std::string& error) {
+                                     std::span<const std::uint8_t> rgba, std::string& error,
+                                     bool generateMipmaps) {
     error.clear();
     if (width == 0 || height == 0) {
         error = "SDL texture dimensions must be non-zero";
@@ -292,13 +363,127 @@ SDL_GPUTexture* uploadSdlRgbaTexture(SDL_GPUDevice& device, unsigned width, unsi
         error = "RGBA texture data has an unexpected size";
         return nullptr;
     }
+
+    struct MipLevel {
+        unsigned width = 0;
+        unsigned height = 0;
+        std::size_t offset = 0;
+        std::size_t bytes = 0;
+        std::size_t tightOffset = 0;
+        unsigned pixelsPerRow = 0;
+    };
+    std::vector<MipLevel> levels;
+    std::vector<std::uint8_t> packed;
+    if (!generateMipmaps) {
+        levels.push_back(MipLevel{width, height, 0, bytes, 0, width});
+        packed.assign(rgba.begin(), rgba.end());
+    } else {
+        unsigned mipWidth = width;
+        unsigned mipHeight = height;
+        std::size_t packedBytes = 0;
+        while (true) {
+            if (mipWidth > std::numeric_limits<std::size_t>::max() / bytesPerPixel ||
+                mipHeight > std::numeric_limits<std::size_t>::max() / (mipWidth * bytesPerPixel)) {
+                error = "SDL texture mip dimensions overflow";
+                return nullptr;
+            }
+            const std::size_t mipBytes = static_cast<std::size_t>(mipWidth) * mipHeight * bytesPerPixel;
+            if (packedBytes > std::numeric_limits<std::size_t>::max() - mipBytes) {
+                error = "SDL texture mip chain overflow";
+                return nullptr;
+            }
+            levels.push_back(MipLevel{mipWidth, mipHeight, packedBytes, mipBytes, packedBytes, mipWidth});
+            packedBytes += mipBytes;
+            if (mipWidth == 1 && mipHeight == 1) {
+                break;
+            }
+            mipWidth = std::max(1u, mipWidth / 2);
+            mipHeight = std::max(1u, mipHeight / 2);
+        }
+        if (packedBytes > std::numeric_limits<Uint32>::max()) {
+            error = "SDL texture mip chain overflow";
+            return nullptr;
+        }
+        packed.resize(packedBytes);
+        std::memcpy(packed.data(), rgba.data(), bytes);
+        for (std::size_t level = 1; level < levels.size(); ++level) {
+            const MipLevel& srcLevel = levels[level - 1];
+            const MipLevel& dstLevel = levels[level];
+            const std::uint8_t* src = packed.data() + srcLevel.offset;
+            std::uint8_t* dst = packed.data() + dstLevel.offset;
+            for (unsigned y = 0; y < dstLevel.height; ++y) {
+                const unsigned sy0 = std::min(y * 2, srcLevel.height - 1);
+                const unsigned sy1 = std::min(y * 2 + 1, srcLevel.height - 1);
+                for (unsigned x = 0; x < dstLevel.width; ++x) {
+                    const unsigned sx0 = std::min(x * 2, srcLevel.width - 1);
+                    const unsigned sx1 = std::min(x * 2 + 1, srcLevel.width - 1);
+                    for (unsigned channel = 0; channel < 4; ++channel) {
+                        const unsigned a = src[(static_cast<std::size_t>(sy0) * srcLevel.width + sx0) * 4 + channel];
+                        const unsigned b = src[(static_cast<std::size_t>(sy0) * srcLevel.width + sx1) * 4 + channel];
+                        const unsigned c = src[(static_cast<std::size_t>(sy1) * srcLevel.width + sx0) * 4 + channel];
+                        const unsigned d = src[(static_cast<std::size_t>(sy1) * srcLevel.width + sx1) * 4 + channel];
+                        dst[(static_cast<std::size_t>(y) * dstLevel.width + x) * 4 + channel] =
+                            static_cast<std::uint8_t>((a + b + c + d + 2) / 4);
+                    }
+                }
+            }
+        }
+    }
+
+    std::vector<std::uint8_t> aligned;
+    std::size_t alignedBytes = 0;
+    for (MipLevel& level : levels) {
+        const std::size_t tightPitch = static_cast<std::size_t>(level.width) * bytesPerPixel;
+        if (tightPitch > std::numeric_limits<std::size_t>::max() - (SDL_D3D12_ROW_PITCH_ALIGNMENT - 1)) {
+            error = "SDL texture aligned pitch overflow";
+            return nullptr;
+        }
+        const std::size_t alignedPitch = alignUp(tightPitch, SDL_D3D12_ROW_PITCH_ALIGNMENT);
+        if (level.height > std::numeric_limits<std::size_t>::max() / alignedPitch) {
+            error = "SDL texture aligned mip overflow";
+            return nullptr;
+        }
+        const std::size_t levelBytes = alignedPitch * level.height;
+        if (alignedBytes > std::numeric_limits<std::size_t>::max() - (SDL_D3D12_OFFSET_ALIGNMENT - 1)) {
+            error = "SDL texture aligned offset overflow";
+            return nullptr;
+        }
+        const std::size_t alignedOffset = alignUp(alignedBytes, SDL_D3D12_OFFSET_ALIGNMENT);
+        if (alignedOffset > std::numeric_limits<std::size_t>::max() - levelBytes) {
+            error = "SDL texture aligned mip chain overflow";
+            return nullptr;
+        }
+        level.tightOffset = level.offset;
+        level.offset = alignedOffset;
+        level.bytes = levelBytes;
+        level.pixelsPerRow = static_cast<unsigned>(alignedPitch / bytesPerPixel);
+        alignedBytes = alignedOffset + levelBytes;
+    }
+    if (alignedBytes > std::numeric_limits<Uint32>::max()) {
+        error = "SDL texture aligned mip chain overflow";
+        return nullptr;
+    }
+    aligned.assign(alignedBytes, 0);
+    for (const MipLevel& level : levels) {
+        const std::size_t tightPitch = static_cast<std::size_t>(level.width) * bytesPerPixel;
+        const std::size_t alignedPitch = static_cast<std::size_t>(level.pixelsPerRow) * bytesPerPixel;
+        const std::uint8_t* src = packed.data() + level.tightOffset;
+        std::uint8_t* dst = aligned.data() + level.offset;
+        for (unsigned y = 0; y < level.height; ++y) {
+            std::memcpy(dst + static_cast<std::size_t>(y) * alignedPitch,
+                        src + static_cast<std::size_t>(y) * tightPitch,
+                        tightPitch);
+        }
+    }
+    packed.swap(aligned);
+
     SDL_GPUTextureCreateInfo textureInfo{};
     textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
     textureInfo.format = COLOR_FORMAT;
     textureInfo.width = width;
     textureInfo.height = height;
     textureInfo.layer_count_or_depth = 1;
-    textureInfo.num_levels = 1;
+    textureInfo.num_levels = static_cast<Uint32>(levels.size());
     textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
     SDL_GPUTexture* texture = SDL_CreateGPUTexture(&device, &textureInfo);
     if (!texture) {
@@ -307,7 +492,7 @@ SDL_GPUTexture* uploadSdlRgbaTexture(SDL_GPUDevice& device, unsigned width, unsi
     }
     SDL_GPUTransferBufferCreateInfo transferInfo{};
     transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    transferInfo.size = static_cast<Uint32>(bytes);
+    transferInfo.size = static_cast<Uint32>(packed.size());
     SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(&device, &transferInfo);
     if (!transfer) {
         SDL_ReleaseGPUTexture(&device, texture);
@@ -321,7 +506,8 @@ SDL_GPUTexture* uploadSdlRgbaTexture(SDL_GPUDevice& device, unsigned width, unsi
         error = sdlError("SDL_MapGPUTransferBuffer(texture)");
         return nullptr;
     }
-    std::memcpy(mapped, rgba.data(), bytes);
+    assert(packed.size() == transferInfo.size);
+    std::memcpy(mapped, packed.data(), packed.size());
     SDL_UnmapGPUTransferBuffer(&device, transfer);
     SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(&device);
     if (!command) {
@@ -338,12 +524,19 @@ SDL_GPUTexture* uploadSdlRgbaTexture(SDL_GPUDevice& device, unsigned width, unsi
         error = sdlError("SDL_BeginGPUCopyPass(texture)");
         return nullptr;
     }
-    SDL_GPUTextureTransferInfo source{};
-    source.transfer_buffer = transfer;
-    source.pixels_per_row = width;
-    source.rows_per_layer = height;
-    SDL_GPUTextureRegion destination{texture, 0, 0, 0, 0, 0, width, height, 1};
-    SDL_UploadToGPUTexture(copy, &source, &destination, false);
+    for (std::size_t level = 0; level < levels.size(); ++level) {
+        SDL_GPUTextureTransferInfo source{};
+        source.transfer_buffer = transfer;
+        source.offset = static_cast<Uint32>(levels[level].offset);
+        source.pixels_per_row = levels[level].pixelsPerRow;
+        source.rows_per_layer = levels[level].height;
+        assertSdlTextureUploadFitsTransferBuffer(transferInfo.size, source.offset,
+                                                 source.pixels_per_row, source.rows_per_layer);
+        SDL_GPUTextureRegion destination{
+            texture, static_cast<Uint32>(level), 0, 0, 0, 0,
+            levels[level].width, levels[level].height, 1};
+        SDL_UploadToGPUTexture(copy, &source, &destination, false);
+    }
     SDL_EndGPUCopyPass(copy);
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
     const bool uploaded = fence != nullptr && SDL_WaitForGPUFences(&device, true, &fence, 1);
@@ -459,6 +652,12 @@ void SdlBasicRenderer::releaseResources() {
     if (m_skySampler) {
         SDL_ReleaseGPUSampler(m_device, m_skySampler);
     }
+    if (m_guiSampler) {
+        SDL_ReleaseGPUSampler(m_device, m_guiSampler);
+    }
+    if (m_canvasSampler) {
+        SDL_ReleaseGPUSampler(m_device, m_canvasSampler);
+    }
     if (m_shadowSampler) {
         SDL_ReleaseGPUSampler(m_device, m_shadowSampler);
     }
@@ -537,6 +736,8 @@ void SdlBasicRenderer::releaseResources() {
     m_surfaceMarkDepthFragmentShader = nullptr;
     m_sampler = nullptr;
     m_skySampler = nullptr;
+    m_guiSampler = nullptr;
+    m_canvasSampler = nullptr;
     m_shadowSampler = nullptr;
     m_selectionSampler = nullptr;
     m_cloudSampler = nullptr;
@@ -1244,6 +1445,7 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
     samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
     samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
     samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    samplerInfo.max_lod = 1000.0f;
     m_sampler = SDL_CreateGPUSampler(&device, &samplerInfo);
     if (!m_sampler) {
         error = sdlError("SDL_CreateGPUSampler");
@@ -1255,6 +1457,7 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
     skySamplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     skySamplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     skySamplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    skySamplerInfo.max_lod = 1000.0f;
     m_skySampler = SDL_CreateGPUSampler(&device, &skySamplerInfo);
     if (!m_skySampler) {
         error = sdlError("SDL_CreateGPUSampler(skybox)");
@@ -1262,14 +1465,53 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         m_device = nullptr;
         return false;
     }
-    m_environmentPrefilterSampler = SDL_CreateGPUSampler(&device, &skySamplerInfo);
+    SDL_GPUSamplerCreateInfo guiSamplerInfo{};
+    guiSamplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
+    guiSamplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
+    guiSamplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+    guiSamplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    guiSamplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    guiSamplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    guiSamplerInfo.max_lod = 0.0f;
+    m_guiSampler = SDL_CreateGPUSampler(&device, &guiSamplerInfo);
+    if (!m_guiSampler) {
+        error = sdlError("SDL_CreateGPUSampler(gui)");
+        releaseResources();
+        m_device = nullptr;
+        return false;
+    }
+    SDL_GPUSamplerCreateInfo canvasSamplerInfo{};
+    canvasSamplerInfo.min_filter = SDL_GPU_FILTER_NEAREST;
+    canvasSamplerInfo.mag_filter = SDL_GPU_FILTER_NEAREST;
+    canvasSamplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    canvasSamplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    canvasSamplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    canvasSamplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    canvasSamplerInfo.max_lod = 0.0f;
+    m_canvasSampler = SDL_CreateGPUSampler(&device, &canvasSamplerInfo);
+    if (!m_canvasSampler) {
+        error = sdlError("SDL_CreateGPUSampler(canvas)");
+        releaseResources();
+        m_device = nullptr;
+        return false;
+    }
+    SDL_GPUSamplerCreateInfo environmentPrefilterSamplerInfo = skySamplerInfo;
+    environmentPrefilterSamplerInfo.max_lod = 0.0f;
+    m_environmentPrefilterSampler = SDL_CreateGPUSampler(&device, &environmentPrefilterSamplerInfo);
     if (!m_environmentPrefilterSampler) {
         error = sdlError("SDL_CreateGPUSampler(environment prefilter)");
         releaseResources();
         m_device = nullptr;
         return false;
     }
-    SDL_GPUSamplerCreateInfo surfaceMarkSamplerInfo = skySamplerInfo;
+    SDL_GPUSamplerCreateInfo surfaceMarkSamplerInfo{};
+    surfaceMarkSamplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
+    surfaceMarkSamplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
+    surfaceMarkSamplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+    surfaceMarkSamplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    surfaceMarkSamplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    surfaceMarkSamplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    surfaceMarkSamplerInfo.max_lod = 1000.0f;
     m_surfaceMarkSampler = SDL_CreateGPUSampler(&device, &surfaceMarkSamplerInfo);
     if (!m_surfaceMarkSampler) {
         error = sdlError("SDL_CreateGPUSampler(surface mark)");
@@ -1281,6 +1523,7 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
     surfaceMarkDepthSamplerInfo.min_filter = SDL_GPU_FILTER_NEAREST;
     surfaceMarkDepthSamplerInfo.mag_filter = SDL_GPU_FILTER_NEAREST;
     surfaceMarkDepthSamplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    surfaceMarkDepthSamplerInfo.max_lod = 0.0f;
     m_surfaceMarkDepthSampler = SDL_CreateGPUSampler(&device, &surfaceMarkDepthSamplerInfo);
     if (!m_surfaceMarkDepthSampler) {
         error = sdlError("SDL_CreateGPUSampler(surface mark depth)");
@@ -1758,7 +2001,8 @@ bool SdlBasicRenderer::releaseMesh(std::uint32_t handle, std::string& error) {
 
 std::uint32_t SdlBasicRenderer::uploadTexture(unsigned width, unsigned height,
                                               std::span<const std::uint8_t> rgba,
-                                              std::string& error) {
+                                              std::string& error,
+                                              bool generateMipmaps) {
     error.clear();
     if (!m_device) {
         error = "SdlBasicRenderer: renderer is not initialized";
@@ -1768,7 +2012,7 @@ std::uint32_t SdlBasicRenderer::uploadTexture(unsigned width, unsigned height,
         error = "SdlBasicRenderer: texture handle space exhausted";
         return 0;
     }
-    SDL_GPUTexture* texture = uploadSdlRgbaTexture(*m_device, width, height, rgba, error);
+    SDL_GPUTexture* texture = uploadSdlRgbaTexture(*m_device, width, height, rgba, error, generateMipmaps);
     if (!texture) {
         error = "SdlBasicRenderer: " + error;
         return 0;
@@ -2017,10 +2261,22 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
                 }
                 const bool clampOverlay = skyPass &&
                     cube.faceUvScale[0] == 1.0f && cube.faceUvScale[1] == 1.0f;
+                SDL_GPUSampler* overlaySampler = m_sampler;
+                if (cube.surfaceTexture && cube.faceTexture == 0) {
+                    overlaySampler = m_guiSampler;
+                } else if (cube.nearestFace) {
+                    overlaySampler = m_canvasSampler;
+                } else if (clampOverlay) {
+                    overlaySampler = m_skySampler;
+                }
+                if (!overlaySampler) {
+                    error = "SdlBasicRenderer: overlay sampler is unavailable";
+                    return false;
+                }
                 const std::array<SDL_GPUTextureSamplerBinding, 11> samplerBindings = {
                     SDL_GPUTextureSamplerBinding{texture, m_sampler},
                     SDL_GPUTextureSamplerBinding{shadows ? m_shadowTargets[0] : m_whiteTexture, m_shadowSampler},
-                    SDL_GPUTextureSamplerBinding{overlayTexture, clampOverlay ? m_skySampler : m_sampler},
+                    SDL_GPUTextureSamplerBinding{overlayTexture, overlaySampler},
                     SDL_GPUTextureSamplerBinding{materialTexture, m_sampler},
                     SDL_GPUTextureSamplerBinding{decalTexture, m_sampler},
                     SDL_GPUTextureSamplerBinding{roughnessTexture, m_sampler},

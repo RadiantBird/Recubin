@@ -109,7 +109,20 @@ void ViewportPanel::onSceneWorkspaceChanged(Workspace* newWorkspace) {
     if (m_useOwnCamera) {
         m_ownWorkspace.reset();
         if (newWorkspace) {
-            m_ownWorkspace = std::static_pointer_cast<Workspace>(newWorkspace->shared_from_this());
+            if (newWorkspace->Parent.expired()) {
+                RCBN_WARN("ViewportPanel: secondary Workspace '" << newWorkspace->Name
+                          << "' has no parent");
+                workspace = nullptr;
+            } else {
+                try {
+                    m_ownWorkspace = std::static_pointer_cast<Workspace>(
+                        newWorkspace->shared_from_this());
+                } catch (const std::bad_weak_ptr&) {
+                    RCBN_WARN("ViewportPanel: secondary Workspace '" << newWorkspace->Name
+                              << "' is not owned by a shared pointer");
+                    workspace = nullptr;
+                }
+            }
         }
     }
     m_noSignal = false;
@@ -209,6 +222,7 @@ ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
     const auto ownWorkspace = m_ownWorkspace.lock();
     Workspace* renderWorkspace = nullptr;
     if (!m_useOwnCamera) {
+        if (user) user->recoverFreeCameraWorkspace();
         auto camera = user ? user->getActiveCamera() : nullptr;
         renderWorkspace = camera ? camera->getReferencedWorkspace() : nullptr;
         workspace = renderWorkspace;
@@ -1509,7 +1523,7 @@ void ViewportPanel::handlePivotShortcut(const ViewportLayout& layout) {
 }
 
 void ViewportPanel::handleFocusShortcut() {
-    if (isViewportFocused && user && selectedInstance && *selectedInstance
+    if (isViewportFocused && selectedInstance && *selectedInstance
             && ImGui::IsKeyPressed(ImGuiKey_F) && !ImGui::GetIO().KeyCtrl) {
         Instance* inst = *selectedInstance;
         if (inst->IsA("Spatial")) {
@@ -1520,8 +1534,31 @@ void ViewportPanel::handleFocusShortcut() {
             if (m_useOwnCamera) {
                 m_camPos = objPos - camForward() * dist;
             } else {
-                user->cpos = objPos - user->forward * dist;
-                user->updateVectors();
+                if (!user) {
+                    RCBN_WARN("ViewportPanel: F focus requires User");
+                    return;
+                }
+                auto camera = user->getActiveCamera();
+                if (!camera) {
+                    const char* modeName = "unknown";
+                    switch (user->getControlMode()) {
+                    case User::ControlMode::Free:
+                        modeName = "Free";
+                        break;
+                    case User::ControlMode::Character:
+                        modeName = "Character";
+                        break;
+                    case User::ControlMode::Program:
+                        modeName = "Program";
+                        break;
+                    }
+                    RCBN_WARN("ViewportPanel: F focus missing active Camera (control mode "
+                              << modeName << ")");
+                    return;
+                }
+                const CFrame cameraFrame = camera->getCFrame();
+                const Vector3 newPos = objPos - cameraFrame.Rotation.getForward() * dist;
+                user->setCameraCFrame(CFrame(newPos, cameraFrame.Rotation));
             }
         }
     }

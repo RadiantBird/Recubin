@@ -26,6 +26,9 @@ public:
                     SDL_GPUTextureFormat colorTargetFormat,
                     std::string& error);
     void processEvent(const SDL_Event& event);
+    // While the camera is rotating, feed ImGui the rotation anchor instead of
+    // the swung or warped OS cursor position.
+    void setUiMouseAnchorLock(bool locked, float clientX, float clientY);
     bool beginFrame(std::string& error);
     bool render(ImDrawData& drawData,
                 SDL_GPUCommandBuffer& commandBuffer,
@@ -53,6 +56,9 @@ private:
     bool m_platformInitialized = false;
     bool m_rendererInitialized = false;
     bool m_initialized = false;
+    bool m_uiMouseAnchorLocked = false;
+    float m_uiMouseAnchorX = 0.0f;
+    float m_uiMouseAnchorY = 0.0f;
 
     static void createPlatformWindow(struct ImGuiViewport* viewport);
     static void destroyPlatformWindow(struct ImGuiViewport* viewport);

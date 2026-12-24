@@ -62,7 +62,8 @@ end
 local required_artifacts = {
     "box3d.lib", "Recast.lib", "Detour.lib",
     "Luau.Ast.lib", "Luau.Bytecode.lib", "Luau.Compiler.lib", "Luau.VM.lib",
-    "Luau.Common.lib", "yaml-cpp.lib", "luar_compiler.dll"
+    "Luau.Common.lib", "Luau.Analysis.lib", "Luau.Config.lib",
+    "yaml-cpp.lib", "luar_compiler.dll"
 }
 rule("recubin.prepare")
     before_build(function (target)
@@ -152,6 +153,14 @@ local vendor_sources = {
     "external/enet/*.c",
     "external/pugixml/src/pugixml.cpp",
     "external/xatlas/source/xatlas/xatlas.cpp",
+    "external/IntelliLune/src/IntelliLune.cpp",
+    "external/IntelliLune/src/FileManager.cpp",
+    "external/IntelliLune/src/TextField.cpp",
+    "external/IntelliLune/src/LanguageService.cpp",
+    "external/IntelliLune/src/Highlighter.cpp",
+    "external/IntelliLune/src/Completion.cpp",
+    "external/IntelliLune/src/Diagnostics.cpp",
+    "external/IntelliLune/src/EditorConfig.cpp",
 }
 
 local include_dirs = {
@@ -170,6 +179,10 @@ local include_dirs = {
     "external/yaml-cpp/include",
     "external/luau/Ast/include",
     "external/luau/Common/include",
+    "external/luau/Analysis/include",
+    "external/luau/Config/include",
+    "external/luau/Compiler/include",
+    "external/IntelliLune/include",
     external_dir,
     "app",
     "app/include",
@@ -199,7 +212,8 @@ local function configure_binary(editor_disabled)
     add_deps("RecubinCore")
     add_linkdirs(prepared_dir)
     add_links("Luau.Ast", "Luau.Bytecode", "Luau.Compiler",
-              "Luau.VM", "Luau.Common", "yaml-cpp", "Recast", "Detour", "box3d")
+              "Luau.VM", "Luau.Common", "Luau.Analysis", "Luau.Config",
+              "yaml-cpp", "Recast", "Detour", "box3d")
     if is_plat("windows") then
         add_syslinks("user32", "gdi32", "shell32", "ole32", "ws2_32", "winmm")
     elseif is_plat("macosx") then

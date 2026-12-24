@@ -381,6 +381,26 @@ void LuauEngine::endSignalCallback(std::chrono::steady_clock::time_point previou
     m_scriptResumeStart = previousStart + callbackElapsed;
 }
 
+std::vector<std::string_view> LuauEngine::dispatchClassNames() {
+    std::vector<std::string_view> names;
+    names.reserve(DispatchTable.size());
+    for (const auto& [className, _] : DispatchTable) {
+        names.push_back(className);
+    }
+    return names;
+}
+
+std::vector<std::string_view> LuauEngine::dispatchMemberNames(std::string_view className) {
+    std::vector<std::string_view> names;
+    const auto it = DispatchTable.find(className);
+    if (it == DispatchTable.end()) return names;
+    names.reserve(it->second.size());
+    for (const auto& [memberName, _] : it->second) {
+        names.push_back(memberName);
+    }
+    return names;
+}
+
 void LuauEngine::InitDispatchTable() {
     InitDispatchTable_Base();
     InitDispatchTable_World();

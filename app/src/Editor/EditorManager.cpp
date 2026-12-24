@@ -1,4 +1,5 @@
 #include <Editor/EditorManager.hpp>
+#include <Core/CameraRotationCursor.hpp>
 
 #include <Editor/GuiAutomation.hpp>
 #include <Editor/UiHelpers.hpp>
@@ -762,7 +763,23 @@ void EditorManager::render() {
 }
 
 void EditorManager::openSecondaryViewport(Workspace* ws) {
-    if (!ws) return;
+    if (!ws) {
+        RCBN_WARN("EditorManager::openSecondaryViewport: Workspace is null");
+        return;
+    }
+    if (ws->Parent.expired()) {
+        RCBN_WARN("EditorManager::openSecondaryViewport: Workspace '" << ws->Name
+                  << "' has no parent");
+        return;
+    }
+    if (!m_user) {
+        RCBN_WARN("EditorManager::openSecondaryViewport: User is null");
+        return;
+    }
+    if (!hierarchyPanel) {
+        RCBN_WARN("EditorManager::openSecondaryViewport: hierarchy panel is null");
+        return;
+    }
     auto panel = std::make_unique<ViewportPanel>();
     panel->isOpen = true;
     panel->setSceneRenderer(viewportPanel ? viewportPanel->sceneRenderer() : nullptr);
@@ -805,6 +822,14 @@ bool EditorManager::isAnyViewportHovered() const {
 void EditorManager::handleEditorShortcuts() {
     // テキスト入力中はショートカットをスキップ
     bool textActive = ImGui::GetIO().WantTextInput;
+    if (!textActive) {
+        for (const auto& panel : m_codeEditors) {
+            if (panel && panel->isOpen && panel->isFocused()) {
+                textActive = true;
+                break;
+            }
+        }
+    }
 
     // Ctrl+N: シーンの新規作成
     if (!textActive && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_N)) {
@@ -2677,7 +2702,7 @@ void EditorManager::openCodeEditor(const std::shared_ptr<Instance>& target) {
     }
 
     auto panel = std::make_unique<CodeEditorPanel>(target, 0, m_codeEditorFont,
-                                                    m_runtimeFileSystem);
+                                                    m_runtimeFileSystem, m_workspace);
     panel->setOnEmbeddedSourceChanged(
         [this](const std::shared_ptr<Script>& script, const std::string& source,
                std::string& error) {
@@ -2718,6 +2743,9 @@ void EditorManager::setWorkspace(Workspace* ws, bool preserveCodeEditors) {
         closeCodeEditors();
     }
     m_workspace                  = ws;
+    for (auto& panel : m_codeEditors) {
+        if (panel) panel->setWorkspace(ws);
+    }
     hierarchyPanel->workspace    = ws;
     viewportPanel->onSceneWorkspaceChanged(ws);
     for (auto& secondary : secondaryViewports) {
@@ -2734,6 +2762,7 @@ void EditorManager::setWorkspace(Workspace* ws, bool preserveCodeEditors) {
     for (auto& panel : m_codeEditors) {
         if (!panel) continue;
         panel->setRuntimeFileSystem(m_runtimeFileSystem);
+        panel->setWorkspace(m_workspace);
 
         std::shared_ptr<Instance> target;
         std::function<void(Instance*)> findTarget = [&](Instance* parent) {
@@ -2781,9 +2810,22 @@ void EditorManager::setImagePreviewProvider(ImagePreviewProvider* provider) {
 
 void EditorManager::beginImGuiFrame() {
     GuiAutomation::beforeNewFrame();
+    if (!m_user) {
+        RCBN_ERROR("EditorManager::beginImGuiFrame: User is null");
+    } else {
+        pinImGuiMouseToRotationAnchor(*m_user);
+    }
     ImGui::NewFrame();
     GuiAutomation::afterNewFrame();
     ImGuizmo::BeginFrame();
+    // ImGui NewFrame shows the OS cursor; hide and recapture immediately so
+    // rotation keeps the pointer locked for the rest of the frame.
+    if (!m_user) {
+        RCBN_ERROR("EditorManager::beginImGuiFrame: User is null");
+    } else {
+        const bool gameplayHovered = viewportPanel && viewportPanel->isHoveringViewport;
+        applyFrameCursor(*m_user, gameplayHovered);
+    }
 }
 
 void EditorManager::renderImGuiPanels() {
@@ -2792,6 +2834,14 @@ void EditorManager::renderImGuiPanels() {
 }
 
 ImDrawData* EditorManager::finishImGuiFrame() {
+    // ImGui restores its own cursor during NewFrame; apply the game's cursor
+    // at the end of the frame only while the primary gameplay viewport is hot.
+    if (!m_user) {
+        RCBN_ERROR("EditorManager::finishImGuiFrame: User is null");
+    } else {
+        const bool gameplayHovered = viewportPanel && viewportPanel->isHoveringViewport;
+        applyFrameCursor(*m_user, gameplayHovered);
+    }
     ImGui::Render();
     return ImGui::GetDrawData();
 }

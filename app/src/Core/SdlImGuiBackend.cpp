@@ -428,6 +428,13 @@ bool SdlImGuiBackend::ownsWindow(SDL_Window* window) const
     return id && ImGui::FindViewportByPlatformHandle(reinterpret_cast<void*>(static_cast<std::uintptr_t>(id)));
 }
 
+void SdlImGuiBackend::setUiMouseAnchorLock(bool locked, float clientX, float clientY)
+{
+    m_uiMouseAnchorLocked = locked;
+    m_uiMouseAnchorX = clientX;
+    m_uiMouseAnchorY = clientY;
+}
+
 void SdlImGuiBackend::processEvent(const SDL_Event& event)
 {
     if (!m_initialized || m_context == nullptr)
@@ -435,8 +442,31 @@ void SdlImGuiBackend::processEvent(const SDL_Event& event)
         return;
     }
 
+    SDL_Event filtered = event;
+    if (m_uiMouseAnchorLocked)
+    {
+        if (filtered.type == SDL_EVENT_MOUSE_MOTION)
+        {
+            filtered.motion.x = m_uiMouseAnchorX;
+            filtered.motion.y = m_uiMouseAnchorY;
+            filtered.motion.xrel = 0.0f;
+            filtered.motion.yrel = 0.0f;
+        }
+        else if (filtered.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                 filtered.type == SDL_EVENT_MOUSE_BUTTON_UP)
+        {
+            filtered.button.x = m_uiMouseAnchorX;
+            filtered.button.y = m_uiMouseAnchorY;
+        }
+        else if (filtered.type == SDL_EVENT_MOUSE_WHEEL)
+        {
+            filtered.wheel.mouse_x = m_uiMouseAnchorX;
+            filtered.wheel.mouse_y = m_uiMouseAnchorY;
+        }
+    }
+
     ImGuiContextGuard contextGuard(m_context);
-    ImGui_ImplSDL3_ProcessEvent(&event);
+    ImGui_ImplSDL3_ProcessEvent(&filtered);
 }
 
 bool SdlImGuiBackend::beginFrame(std::string& error)

@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <chrono>
+#include <vector>
 
 #include "include/luau/lua.h"
 #include "include/luau/lualib.h"
@@ -150,6 +151,10 @@ public:
 
     using GetterFunc = std::function<int(lua_State*, Instance*)>;
     using SetterFunc = std::function<int(lua_State*, Instance*)>;
+
+    // Script editor completion uses the live Luau dispatch names.
+    static std::vector<std::string_view> dispatchClassNames();
+    static std::vector<std::string_view> dispatchMemberNames(std::string_view className);
 
 private:
     static std::unordered_map<std::string_view, std::unordered_map<std::string_view, GetterFunc>> DispatchTable;

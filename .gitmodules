@@ -58,3 +58,6 @@
 [submodule "spirv-cross"]
 	path = external/spirv-cross
 	url = https://github.com/KhronosGroup/SPIRV-Cross.git
+[submodule "external/IntelliLune"]
+	path = external/IntelliLune
+	url = https://github.com/RadiantBird/IntelliLune.git

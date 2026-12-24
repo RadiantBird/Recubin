@@ -744,6 +744,9 @@ private:
             return;
         }
         bindWorkspace(*workspace, playing, false);
+        if (playing) {
+            m_user->followCharacterCameraWorkspace();
+        }
     }
 
     void restorePlaySnapshot()
@@ -801,6 +804,15 @@ private:
         {
             if (m_sdlRenderFailed || m_sdlAutomationDone) {
                 return false;
+            }
+            if (m_user && m_user->isRotatingCamera()) {
+                double anchorX = 0.0;
+                double anchorY = 0.0;
+                m_user->getRotationAnchor(anchorX, anchorY);
+                m_sdlImGui.setUiMouseAnchorLock(true, static_cast<float>(anchorX),
+                                                static_cast<float>(anchorY));
+            } else {
+                m_sdlImGui.setUiMouseAnchorLock(false, 0.0f, 0.0f);
             }
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
@@ -963,6 +975,7 @@ private:
         if (workspace && workspace != m_workspace.get()) {
             bindWorkspace(*workspace, true, true);
         }
+        m_user->followCharacterCameraWorkspace();
     }
 
     bool cycleWorkspace(const FrameState& frame)
@@ -986,6 +999,7 @@ private:
                 return false;
             }
             bindWorkspace(**next, true, true);
+            m_user->followCharacterCameraWorkspace();
         }
         return true;
     }
@@ -1190,6 +1204,7 @@ private:
                 m_workspace->addChild(m_user->character);
             }
         }
+        m_user->followCharacterCameraWorkspace();
         return true;
     }
 

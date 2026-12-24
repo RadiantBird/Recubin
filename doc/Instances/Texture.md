@@ -1,6 +1,6 @@
 # Texture
 
-`include/Instances/Texture.hpp`
+`app/include/Instances/Texture.hpp`
 
 面ごとのテクスチャ設定を表す `Instance`（`Decal` に似た構造だが、タイル繰り返し設定 `StudsPerTileU/V` を追加で持つ）。単体の `Instance` 直下の子であり `Spatial` 系の継承は持たない。
 
@@ -12,24 +12,29 @@
 
 | 変数 | 型 | 説明 |
 |---|---|---|
-| `TextureID` | `unsigned int` | OpenGL テクスチャ ID |
 | `face` | `Face` | 対象面（Front/Back/Top/Bottom/Right/Left） |
 | `texturePath` | `std::string` | テクスチャファイルパス |
 | `Color` | `Color4` | テクスチャに乗算する色 |
-| `StudsPerTileU` | `float` | U方向のタイル繰り返し間隔（studs） |
-| `StudsPerTileV` | `float` | V方向のタイル繰り返し間隔（studs） |
+| `StudsPerTileU` | `float` | U方向のタイル繰り返し間隔（studs、既定 1） |
+| `StudsPerTileV` | `float` | V方向のタイル繰り返し間隔（studs、既定 1） |
+
+## サンプリング
+
+ファイル画像は 1x1 までの mip を持つ。縮小は mip 間も含めた線形補間、拡大は線形補間、繰り返しは REPEAT とする。
+`StudsPerTileU/V` が正なら、対象面の stud 寸法をその値で割った回数だけ繰り返す。0 以下は繰り返しなしとする。
+詳細は [仕様書](../../spec.md) の「シーン用テクスチャ」節に従う。
 
 ## メソッド
 
 | メソッド | 説明 |
 |---|---|
-| `Texture(textureID, targetFace)` | 名前を `"Texture_<Face名>"` として初期化 |
+| `Texture(texturePath, targetFace)` | 名前を `"Texture_<Face名>"` として初期化 |
 | `getClassName()` | `"Texture"` を返す |
 | `IsA(className)` | `"Texture"`, `"Instance"` に対して true |
 | `setProperty(name, value)` | `Texture`（パス）, `Face`, `Color`, `StudsPerTileU`, `StudsPerTileV` を設定 |
 | `clone()` | 全メンバをコピー |
 | `setFace(f)` | `face` を変更し `Name` を `"Texture_<Face名>"` に更新 |
-| `setTexturePath(path)` | パスを保存し `Renderer::instance->loadTexture()` でテクスチャをロード |
+| `setTexturePath(path)` | `texturePath` を更新する。画像の読込とサンプリングは描画側が行う |
 
 ## フロー
 
@@ -37,12 +42,12 @@
 setProperty("Texture", path)
   → setTexturePath(path)
     → texturePath = path
-    → TextureID = Renderer::instance->loadTexture(path)
+    → 描画時にシーン画像として解決する
 ```
 
 ## 依存関係
 
-- `Decal.hpp`（`Face` enum を共有）, `Color4`, `Renderer`
+- `Decal.hpp`（`Face` enum を共有）, `Color4`
 
 ## 継承クラス
 

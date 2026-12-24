@@ -34,6 +34,14 @@ Windows の Studio と Engine は SDL3 GPU を共通の描画バックエンド�
 - ScreenGui、WorldGui、ゲーム GUI は SDL3 ImGui バックエンドで描画する。
 - 選択表示は SDL GPU のマスクとアウトラインのパスを使う。
 
+## テクスチャのサンプリング
+
+見え方の契約は [仕様書](../spec.md) の「シーン用テクスチャ」節に従う。
+
+- ファイル画像、GLB 埋め込み画像、Material マップ、Decal / Texture、SurfaceMark の投影画像はシーン用テクスチャである。1x1 までの mip を持ち、縮小は mip 間も含めた線形補間、拡大は線形補間、繰り返しは REPEAT とする。
+- GUI ベイクと Viewport 表示は mip なし、線形補間、CLAMP とする。
+- 影、SurfaceMark の投影深度、Canvas は mip なし、最近傍とする。
+
 ## シェーダーとポストエフェクト
 
 組み込みシェーダーは SDL GPU の SPIR-V、DXIL、MSL 用出力を生成する。公開された PostEffect のカスタム GLSL は実行時に変換し、直前に成功したプログラムを保持する。初回変換に失敗した場合はパススルーを使用する。

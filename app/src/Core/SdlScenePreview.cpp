@@ -660,6 +660,7 @@ struct SdlLiveScene::State {
         Color4 tint;
         Vector2 uvScale{1, 1};
         bool decal = false;
+        bool canvas = false;
     };
     struct FaceImages {
         std::array<FaceImage, 6> direct;
@@ -691,7 +692,7 @@ struct SdlLiveScene::State {
                         pixels.begin() + static_cast<std::size_t>(y) * rowBytes);
         }
         const std::uint32_t replacement = renderer.uploadTexture(
-            canvas.Width, canvas.Height, pixels, error);
+            canvas.Width, canvas.Height, pixels, error, false);
         if (!replacement) return 0;
         if (image.handle) {
             std::string releaseError;
@@ -968,7 +969,7 @@ struct SdlLiveScene::State {
             auto* canvas = const_cast<Canvas*>(selectedCanvas[face]);
             const std::uint32_t handle = resolveCanvasImage(*canvas, error);
             if (!handle) return false;
-            faces.direct[face] = FaceImage{handle, Color4(1, 1, 1, 1), Vector2(1, 1), false};
+            faces.direct[face] = FaceImage{handle, Color4(1, 1, 1, 1), Vector2(1, 1), false, true};
             found = true;
         }
         if (found) faceImages.emplace(&cube, std::move(faces));
@@ -1038,6 +1039,7 @@ bool SdlLiveScene::initialize(SDL_GPUDevice& device, std::string& error) {
 }
 
 Workspace* SdlLiveScene::resolveCameraWorkspace(User& user) {
+    user.recoverFreeCameraWorkspace();
     const auto camera = user.getActiveCamera();
     Workspace* workspace = camera ? camera->getReferencedWorkspace() : nullptr;
     if (workspace) {
@@ -1346,6 +1348,7 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
                 draw.faceTexture = image.handle;
                 draw.faceTint = {image.tint.r, image.tint.g, image.tint.b, image.tint.a};
                 draw.faceUvScale = {image.uvScale.x, image.uvScale.y};
+                draw.nearestFace = image.canvas;
                 draws.push_back(draw);
             }
             return;
@@ -1863,8 +1866,12 @@ SDL_GPUTexture* SdlLiveScene::colorTarget() const {
 }
 
 Matrix4 sdlSceneViewProjection(const User& user, float aspect) {
+    const CFrame camera = user.getCameraCFrame();
+    const Vector3 position = camera.Position;
+    const Vector3 forward = camera.Rotation.getForward();
+    const Vector3 up = camera.Rotation.getUp();
     return sdlPerspective(SDL_SCENE_FOV_Y_DEGREES, aspect, 0.1f, 10000.0f) *
-           Matrix4::LookAt(user.cpos, user.cpos + user.forward, user.up);
+           Matrix4::LookAt(position, position + forward, up);
 }
 
 void blitSdlSceneFrame(SDL_GPUCommandBuffer& command, SDL_GPUTexture& source,

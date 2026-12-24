@@ -1481,3 +1481,86 @@
 - 修正: `IPhysicsBackend` / `Physics` / `Box3DPhysicsBackend` に `isSupportedFromBelow()` を追加（`hasSupportContact` と接触判定ヘルパーを共有）。`support` が下方の静的/十分な質量の剛体に支えられている場合はキャラクター側の法線補正・歩行加速度の縮小を行わず、一方 `support` へ返す反力は常に `pointNormalScale` / `pointTangentScale` でスケーリングして軽量・小型物体への過大反力を防ぐ。
 - 検証: Windows/MSVC xmake Release で `RecubinTest` をビルドし、`--inertia-scene-probe`、`--character-hover-regression`、`--moving-platform-regression`、`--character-cube-fling-probe`、`--character-cube-gap-regression`、`--free-camera-stop-regression` がすべて PASS（`VeryLightCube` 最大速度 `149.331 → 0.00942`、`CharacterCubeFlingProbe` `15.3285 → 0.0267`）。`git diff --check` 成功（CRLF 警告のみ）。
 - 未検証: Studio (`Recubin.exe`) 実画面での `inertia_test.rcbn` の体感操作、および全回帰テスト。
+
+## 2026-12-24 確定仕様に基づく Camera と SDL シーンテクスチャ修正
+
+- 仕様正本は SDL GPU 既定化直前の OpenGL 4.1 / Camera 契約。Primary の F フォーカスは `User.cpos` だけを書いていたため、次の `processInput` で active Camera から戻っていた。`ViewportPanel::handleFocusShortcut` が active Camera の回転を保ったまま `User::setCameraCFrame` へ書くよう修正。User または Camera が無い場合は `RCBN_WARN` を出す。
+- Engine / Runtime のシーン投影、描画、GUI、`GetMouseRay` 記録は `User::getCameraCFrame()` を使う。音声と Terrain streaming は対象外のまま。
+- SDL GPU のシーン画像は mip が無く、sampler の `max_lod` も 0 だった。ファイル画像、GLB、Material マップ、Decal atlas、SurfaceMark 投影画像は 1x1 までの 2x2 平均 mip を持つ。奇数辺は端画素を繰り返す。シーン sampler は LINEAR / REPEAT / `max_lod=1000`。
+- GUI / preview / logo / cloud、SurfaceGui bake、Canvas は mip なし。SurfaceGui は LINEAR+CLAMP、Canvas は NEAREST。SurfaceMark 画像は LINEAR+REPEAT。影と SurfaceMark 深度は NEAREST のまま。
+- `--active-camera-regression` に、`setCameraCFrame` が次フレームも残ることと、`cpos` だけ書くと Camera から戻ることを追加。
+- 検証: `python build.py build` は `src/` 監視のため変更を検出せずスキップ。Windows/MSVC xmake Release で Recubin / RecubinEngine / RecubinTest / RecubinRuntime をビルド成功。`--active-camera-regression` 15チェック PASS、`--free-camera-stop-regression` PASS。`git diff --check` 成功。GCC 構文検査は MSVC / SDL GPU 依存のため省略。
+- 未検証: Studio 実画面での F フォーカス、遠くのタイル / Material の砂嵐解消、Canvas / SurfaceGui の見え方。全回帰は未実行。次: Primary Viewport で F を押し、タイル床を遠景で確認する。
+
+## 2026-12-25 Studio の test_scene オープン時アクセス違反修正
+
+- Redbird が Studio で `assets/scenes/test_scene.yaml` を開いたときの access violation を調査。xmake Release の `Recubin.pdb` は無く、`build/Release/Recubin.pdb` は 2026-11-14 の旧 CMake 成果物で現行バイナリに使えない。`%LOCALAPPDATA%\CrashDumps\Recubin.exe.22576.dmp`（2026-12-24 23:52）を解析した。
+- クラッシュは `SDL3.dll` の memcpy。呼び出し元は D3D12 の `SDL_UploadToGPUTexture` で、row pitch を 256 バイトへ揃える一時コピー。Recubin 側は `uploadSdlRgbaTexture` の mip アップロードループ。転送バッファへ mip を密に詰めていたため、4x4 以下の mip で残バイトが 256 未満になり、SDL がバッファ末尾を越えて読んでいた。Grass_Texture.png は 512x512、hehe.png は 256x256。
+- ヘッドレス `RecubinTest assets/scenes/test_scene.yaml` は access violation ではなく `Timeout waiting for scripts to finish`。GPU テクスチャアップロードを通らないため別件。
+- 修正は `app/src/Core/SdlBasicRenderer.cpp` の `uploadSdlRgbaTexture` のみ。各 mip の row pitch を 256、offset を 512 に揃え、`pixels_per_row` も揃えた pitch に合わせた。
+- 検証: Windows/MSVC xmake Release で Recubin を再ビルド。`--ui-automation --ui-automation-scene assets/scenes/test_scene.yaml` で Studio を開き、ウィンドウタイトル `Recubin Studio - test_scene.yaml` のまま 20 秒生存、access violation なし。`--active-camera-regression` 15チェック PASS、`--free-camera-stop-regression` PASS。`git diff --check -- app/src/Core/SdlBasicRenderer.cpp` 成功。GCC 構文検査は MSVC / SDL GPU 依存のため省略。
+- 未検証: 修正前バイナリでの Studio 再クラッシュ（調査時の起動ではヒープ配置により AV にならないことがあった）。環境フォールバック cubemap の同様な密詰めアップロード。全回帰は未実行。
+
+## 2026-12-25 カメラ回転中のマウスロックと仮想ポインタ復元
+
+- SDL GPU 既定化 `c48538d` 以降、Studio / Engine / Runtime の ImGui フレーム末尾から `applyCursor` と `drawCameraRotationCursor` が呼ばれていなかった。仮想ポインタ描画を戻したあと、Redbird の手動確認で「描画はされるが、その場に固定されない」と報告された。
+- OpenGL 時代の GLFW バックエンドは `usesRelativeMouseInput()` が既定 false のため、回転中は毎フレーム OS カーソルをアンカーへ warp していた。SDL 側は捕捉中に相対入力を使い、この warp を省略していた。加えて ImGui SDL NewFrame が毎フレーム `SDL_ShowCursor` するため、捕捉してもカーソルが画面上を動ける状態になっていた。
+- 回転中と外部ドラッグ中は相対入力の有無にかかわらずアンカーへ warp する。warp 直後の motion は相対差分に入れない。ImGui NewFrame 直後とフレーム末尾で捕捉・非表示・仮想ポインタを再適用する。
+- 変更: `User.cpp`、`SDLInputBackend.cpp/.hpp`、`CameraRotationCursor.cpp/.hpp`、`EditorManager.cpp`、`game_main.cpp`、`RecubinRuntime.cpp`。active Camera 視点修正は維持。未コミット。
+- 検証: Windows/MSVC xmake Release で Recubin / RecubinEngine / RecubinRuntime / RecubinTest をビルド成功。`--active-camera-regression` 15チェック PASS、`--free-camera-stop-regression` PASS。対象ファイルの `git diff --check` 成功。GCC 構文検査は MSVC / SDL 依存のため省略。
+- 未検証: Studio / Engine での右ドラッグ、F8 MouseLock、セカンダリ Viewport ドラッグ時に OS カーソルがアンカーへ固定されるかの手動確認。全回帰は未実行。
+
+## 2026-12-25 カメラ回転中の高速スイングが UI に届く問題
+
+- 回転中でも SDL の mouse motion / button / wheel は絶対座標のまま ImGui へ渡っていた。速い振りでは OS カーソルがアンカーを離れ、次フレームの warp より先に ImGui がその位置で hover やクリック判定をしていた。warp 自体の motion も UI 移動として届いていた。
+- 回転中は ImGui へ渡すマウスイベントの座標を回転アンカーへ固定し、ImGui::NewFrame 直前にもアンカー位置を入れる。仮想ポインタとアンカーへの warp は維持。
+- 変更: `SdlImGuiBackend.cpp/.hpp`、`CameraRotationCursor.cpp/.hpp`、`EditorManager.cpp`、`StudioApplication.cpp`、`game_main.cpp`、`RecubinRuntime.cpp`。未コミット。
+- 検証: Windows/MSVC xmake Release で Recubin / RecubinEngine / RecubinRuntime / RecubinTest をビルド成功。`--active-camera-regression` 15チェック PASS、`--free-camera-stop-regression` PASS。対象ファイルの `git diff --check` 成功。GCC 構文検査は MSVC / SDL 依存のため省略。
+- 未検証: Studio で Viewport 外へ速く振ったとき、パネルやボタンが hover / クリック反応しないことの手動確認。全回帰は未実行。
+
+## 2026-12-25 SDL 転送バッファの debug assert と Camera 実装レビュー
+
+- `uploadSdlRgbaTexture` と `createFallbackCubemap` の `SDL_UploadToGPUTexture` 直前に、D3D12 の row pitch 256 / offset 512 で読む範囲が転送バッファ内に収まるかを `assert` する検査を追加。memcpy サイズと転送バッファサイズの一致も検査する。バッファアップロードは対象外。
+- `uploadSdlRgbaTexture` は既に pitch/offset を揃えている。`createFallbackCubemap` は密詰めのままで、debug 実行時は小さい mip で assert が落ち得る。cubemap の再整列は今回の範囲外。
+- Debug の Recubin 本体ビルドは `lib/windows/x64/msvc/Debug` が無く不可。`SdlBasicRenderer.cpp` だけ NDEBUG なしでコンパイル成功。Release の Recubin を再ビルド。Camera ロジックは未変更のため、既存 Release `RecubinTest` で `--active-camera-regression` 15チェック PASS、`--free-camera-stop-regression` PASS。
+- Camera コードは変更せず、固定仕様と現行ソースに基づく議論メモを coordinator store の `docs/camera-implementation-review.md` に書いた。未コミット。commit / push / PR なし。
+- 未検証: debug Recubin 実起動での assert 発火、fallback cubemap の実アップロード。マウスロックの実画面確認は前回のまま残る。
+
+## 2026-12-25 ゲームカメラとエディタカメラの比較メモ
+
+- コードは変更していない。Studio 編集 / Play、RecubinEngine、RecubinRuntime について、視点オブジェクト、読み書き、マウスロック、F、ピッキング、GetMouseRay、`User.cpos` を現行ソースから比較した。
+- メモ: coordinator store の `docs/game-vs-editor-camera.md`。Studio Play は ControlMode を変えず、開始直後の視点は編集と同じ `FreeCamera`。Engine / Runtime は `applyDefaultCameraMode` で始まる。Secondary Viewport だけ独立カメラ。
+- 未検証: 実画面での Play 開始直後と Engine 起動直後の見え方差。commit / push / PR なし。
+
+## 2026-12-25 Studio Play 後に Character カメラへ切り替えると視点が大きく飛ぶ問題
+
+- Studio Play は ControlMode を変えず Free のまま始まる。L で Character へ入ると active Camera が `User.Camera` に切り替わるが、従来は FreeCamera の姿勢をコピーしていなかった。`test_scene.yaml` の保存 Camera は Position z≈966、CameraDistance 958。次の `processInput` がこの Camera を読み、Character 追従が `Root+(0,2,0) - forward*958` へ視点を飛ばしていた。YAML 読込は CameraDistance を UI 上限 50 へクランプしない。L はそのフレームの移動後に起きるため、切替フレームの書き戻しはスキップされる。
+- 修正: `User::setControlMode` で Free から Character へ入るとき、FreeCamera の姿勢・設定・Workspace を `User.Camera` へ渡し、追従距離は Free 視点と Root+(0,2,0) の距離から取り直す。Character 追従自体は仕様どおり残す。マウスロック・UI・assert の未コミット変更は維持。
+- 変更: `app/src/Core/User.cpp`、`app/src/test_main.cpp`。マウスロック、仮想ポインタ、高速スイング時の UI 無視、転送バッファ assert とあわせてコミットする。
+- 検証: Windows/MSVC xmake Release で Recubin / RecubinTest をビルド。`--active-camera-regression` は Play 相当の切替と `test_scene.yaml` 読込を含め PASS。`--free-camera-stop-regression` PASS。対象ファイルの `git diff --check` 成功。Studio で `test_scene.yaml` を開き Play 後に L を送り、ログ `Control Mode: Character` を確認。L 後の Viewport はキャラクター付近の地面とオブジェクトを表示し、z=966 / 距離 958 への飛びは見えない。GCC 構文検査は MSVC / SDL 依存のため省略。
+- Redbird が Studio の Play 後 L 切替で視点が飛ばないことを確認した。L 後は仕様どおり Root 追従位置へ寄るため、編集 Free 視点が追従線上に無い場合は追従位置へ移動する。Engine / Runtime は起動時から Character のため、この Free→Character コピー経路を通らない。`test_scene.yaml` の CameraDistance 958 は未変更。全回帰は未実行。push / PR は未実施。
+
+## 2026-12-25 Camera 参照の No Signal 残留、新規 Viewport、空参照の保存読込
+
+- 不正参照のあと有効な参照を入れても No Signal が残る原因は二つ。`getReferencedWorkspace` が `WorkspacePath` より古い runtime Workspace を優先していた。加えて `setFreeCameraFrom` が解決失敗時に `setRuntimeWorkspace(nullptr)` を呼び、FreeCamera のパスまで消していた。編集の Pick はパスだけ書くので、Free 表示は古いコピーのまま残る。
+- 不正参照のまま新規 Viewport を開くと、2026-12-25 01:05 JST のダンプは `SDL3.dll` の 256 バイト memcpy 読み越しだった。Secondary Viewport は新しい `SdlLiveScene` を初期化し、`createFallbackCubemap` がまだ密詰めアップロードだった。Primary が No Signal だとこの初期化が新規 Viewport 側で初めて走ることがある。あわせて null / 親なし Workspace と null User を警告して開かないようにした。
+- Clear して保存し、読み込むと参照が戻る原因は、`commitAndBind` が空の `WorkspacePath` を常に先頭 Workspace 名で埋めていたこと。明示的な空参照と、Workspace キーが無い旧シーンを区別していなかった。
+- 修正: パスを正本にし、空パスは未設定とする。FreeCamera は解決失敗でもパスを残す。Free 中に FreeCamera が解決できず `User.Camera` が解決できるときは Workspace だけ戻す。YAML の Workspace 読込と明示 Clear は割当済みとして記録し、旧シーンだけ既定 Workspace を補う。cubemap アップロードは pitch 256 / offset 512 に揃えた。
+- 変更: `Camera.hpp/.cpp`、`User.hpp/.cpp`、`SceneRuntime.cpp`、`ViewportPanel.cpp`、`EditorManager.cpp`、`SdlScenePreview.cpp`、`SdlBasicRenderer.cpp`、`test_main.cpp`。`.vscode/launch.json`、`test_scene.yaml`、`workspaceShift.yaml` は未変更。未コミット。commit / push / PR なし。
+- 検証: Windows/MSVC xmake Release で Recubin / RecubinTest をビルド。`--active-camera-regression` は参照復旧、空参照の保存読込、旧シーン補完を含め PASS。`--free-camera-stop-regression` PASS。対象ファイルの `git diff --check` 成功。Studio で `Workspace: ""` のシーンを開き、保存結果が空のまま、警告 `FreeCamera Workspace ''` を確認。不正パスのシーンで新規 Viewport を開き、`SecVP_1` が開いて access violation なし。GCC 構文検査は MSVC / SDL 依存のため省略。
+- 未検証: Properties で Clear した直後に Primary が No Signal になるか、Pick で有効参照に戻した直後に表示が戻るかの手動確認。旧シーンを Workspace キーなしで開いたときの既定参照。全回帰は未実行。
+
+## 2026-12-25 Camera Workspace の live Clear が No Signal にならない問題
+
+- Redbird の再確認どおり、Properties で Workspace を Clear しても Primary はシーンを描いたまま残り、保存して読み込むと No Signal になった。Studio 編集の Primary は FreeCamera を表示する。Clear は `instanceRefField` 経由で `User.Camera.WorkspacePath` だけを空にし、FreeCamera は以前コピーした有効パスを保持していた。`recoverFreeCameraWorkspace` は FreeCamera が解決できず `User.Camera` が解決できるときだけ戻すので、Clear は伝播しない。保存読込は `setFreeCameraFrom` で空パスを FreeCamera へコピーするため、その時点で No Signal になる。
+- 修正: Camera の Workspace 書込を `setWorkspaceReference` に通し、パス更新・runtime 破棄・割当済み記録を行う。対象が `User.Camera` で、FreeCamera のパスが変更前の `User.Camera` パスと同じなら、FreeCamera にも同じ参照を渡す。「このカメラの視点へ移動」で別パスを持つ FreeCamera は追従しない。Luau の `Camera.Workspace` 代入と nil も同じ経路にした。以前のパス正本、不正参照からの復旧、空参照の保存読込、旧シーン補完は維持。
+- 変更: `Camera.hpp/.cpp`、`User.hpp/.cpp`、`LuauEngine_Dispatch.cpp`、`test_main.cpp`。`.vscode/launch.json`、`test_scene.yaml`、`workspaceShift.yaml` は未変更。未コミット。commit / push / PR なし。
+- 検証: Windows/MSVC xmake Release で Recubin / RecubinTest をビルド。`--active-camera-regression` は live Clear、Clear 後の参照復帰、move-view 後の非追従を含め PASS。`--free-camera-stop-regression` PASS。対象ファイルの `git diff --check` 成功。Studio で `test_scene.yaml` のコピーを開き、`User.Camera` の Workspace を Clear した直後に Primary が青の No Signal になり、警告 `FreeCamera Workspace ''` を確認。GCC 構文検査は MSVC / SDL 依存のため省略。
+- 未検証: Clear の Undo、Clear 後の Pick で表示が戻るか、Character モード中の Clear。全回帰は未実行。
+
+## 2026-12-25 Character モードの Camera Workspace 追従
+
+- Play 中かつ Character モードでは `User.Camera.Workspace` を Character の最寄りの祖先 Workspace へエンジンが追従する。開始時 Character、Free/Program からの入場、親変更、再所属で張り替える。Workspace 外では直前の参照を維持する。Free / Program と Studio 編集中は明示参照のまま。Character モード中の Properties / Luau / Clear 書き込みは拒否して警告する。
+- 変更: `spec.md`、`doc/Core/User.md`、`doc/Instances/Workspace.md`、`doc/Editor/EditorManager.md`、`Camera.hpp/.cpp`、`User.hpp/.cpp`、`LuauEngine_Dispatch.cpp`、`StudioApplication.cpp`、`game_main.cpp`、`test_main.cpp`。`.vscode/launch.json`、`test_scene.yaml`、`workspaceShift.yaml` は未変更。
+- 検証: Windows/MSVC xmake Release で Recubin / RecubinEngine / RecubinTest をビルド。`--active-camera-regression` は開始時追従、書き込み拒否、親変更、Workspace 外維持、再所属、Free/Program 非追従、Character 入場、編集中の書き込み許可を含め PASS。`--free-camera-stop-regression` PASS。対象ファイルの `git diff --check` 成功。`python build.py build` は `app/` を入力に含めず up to date と判定したため、正式確認は xmake で行った。GCC 構文検査は MSVC / SDL 依存のため省略。
+- 未検証: Studio Play 中の L 切替と Character 親変更の実画面、Luau からの Character モード中代入。全回帰は未実行。

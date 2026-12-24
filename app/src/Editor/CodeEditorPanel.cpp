@@ -1,10 +1,14 @@
 #include <Editor/CodeEditorPanel.hpp>
 
 #include <Core/FileLoader.hpp>
+#include <Core/LuauEngine.hpp>
+#include <Core/PropertyRegistry.hpp>
 #include <Editor/Localization.hpp>
+#include <Editor/RecubinLuauDefinitions.hpp>
 #include <Editor/UiHelpers.hpp>
 #include <Instances/Instance.hpp>
 #include <Instances/Script.hpp>
+#include <Instances/Workspace.hpp>
 #include <Instances/Process.hpp>
 #include <Instances/TextFile.hpp>
 #include <Util/AssetPath.hpp>
@@ -15,6 +19,8 @@
 #include <Util/IPlatform.hpp>
 #include <include/imgui/imgui.h>
 #include <include/imgui/imgui_internal.h>
+#include <intellilune/IntelliLune.hpp>
+#include <intellilune/LanguageService.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -92,15 +98,63 @@ void addSpan(std::vector<CodeEditorPanel::HighlightSpan>& spans, int begin, int 
              ImU32 color) {
     if (end > begin) spans.push_back({begin, end, color});
 }
+
+bool isLuauIdentifier(std::string_view name) {
+    if (name.empty()) return false;
+    if (!isIdentifierStart(static_cast<unsigned char>(name.front()))) return false;
+    for (const char ch : name) {
+        if (!isIdentifierChar(static_cast<unsigned char>(ch))) return false;
+    }
+    return true;
+}
+
+bool isDeclaredInstanceClass(std::string_view className) {
+    if (className == "Instance" || className == "LocalScript" ||
+        className == "ModuleScript") {
+        return true;
+    }
+    for (const std::string_view registered : PropertyRegistry::registeredClassNames()) {
+        if (registered == className) return true;
+    }
+    for (const std::string_view dispatched : LuauEngine::dispatchClassNames()) {
+        if (dispatched == className) return true;
+    }
+    return false;
+}
+
+void appendSceneChildren(Instance* instance, intellilune::SceneNode& node,
+                         std::uint64_t& revision) {
+    if (!instance) return;
+    revision += instance->getChildrenRevision();
+    for (const auto& [name, child] : instance->getChildren()) {
+        if (!child) {
+            RCBN_ERROR("CodeEditorPanel: workspace child pointer is null under "
+                       << instance->getFullPath() << " (name=" << name << ")");
+            continue;
+        }
+        intellilune::SceneNode childNode;
+        childNode.name = child->Name;
+        const std::string className = child->getClassName();
+        if (isLuauIdentifier(className) && isDeclaredInstanceClass(className)) {
+            childNode.typeName = className;
+        } else {
+            childNode.typeName = "Instance";
+        }
+        appendSceneChildren(child.get(), childNode, revision);
+        node.children.push_back(std::move(childNode));
+    }
+}
 }
 
 CodeEditorPanel::CodeEditorPanel(std::shared_ptr<Instance> target, ImGuiID dockspaceId,
-                                 ImFont* codeFont, RuntimeFileSystem* runtimeFileSystem)
+                                 ImFont* codeFont, RuntimeFileSystem* runtimeFileSystem,
+                                 Workspace* workspace)
     : EditorPanel("Code Editor"), m_target(std::move(target)), m_dockspaceId(dockspaceId),
       m_codeFont(codeFont),
       m_codeFontSize(codeFont != nullptr && codeFont->LegacySize > 0.0f
                          ? codeFont->LegacySize : CODE_EDITOR_DEFAULT_FONT_SIZE),
-      m_runtimeFileSystem(runtimeFileSystem) {
+      m_runtimeFileSystem(runtimeFileSystem),
+      m_workspace(workspace) {
     auto instance = m_target.lock();
     title = instance ? instance->Name : "Code Editor";
     isOpen = instance != nullptr;
@@ -110,8 +164,13 @@ CodeEditorPanel::CodeEditorPanel(std::shared_ptr<Instance> target, ImGuiID docks
     loadTarget();
 }
 
+CodeEditorPanel::~CodeEditorPanel() = default;
+
 std::shared_ptr<Instance> CodeEditorPanel::target() const { return m_target.lock(); }
-bool CodeEditorPanel::isDirty() const { return m_dirty; }
+bool CodeEditorPanel::isDirty() const {
+    syncScriptBuffer();
+    return m_dirty;
+}
 bool CodeEditorPanel::isFocused() const { return m_focused; }
 bool CodeEditorPanel::wantsClose() const { return m_closeRequested; }
 void CodeEditorPanel::clearCloseRequest() { m_closeRequested = false; }
@@ -120,6 +179,10 @@ void CodeEditorPanel::setOpen(bool open) { isOpen = open; }
 const std::string& CodeEditorPanel::windowId() const { return m_windowId; }
 const std::string& CodeEditorPanel::targetPath() const { return m_targetPath; }
 const std::string& CodeEditorPanel::targetClassName() const { return m_targetClassName; }
+const std::string& CodeEditorPanel::editorText() const {
+    syncScriptBuffer();
+    return m_text;
+}
 
 bool CodeEditorPanel::captureTargetIdentity() {
     auto instance = m_target.lock();
@@ -144,18 +207,129 @@ void CodeEditorPanel::setRuntimeFileSystem(RuntimeFileSystem* runtimeFileSystem)
     m_runtimeFileSystem = runtimeFileSystem;
 }
 
+void CodeEditorPanel::setWorkspace(Workspace* workspace) {
+    m_workspace = workspace;
+    m_sceneTreeApplied = false;
+    m_fallbackDefinitionsApplied = false;
+    syncScriptSceneTree();
+}
+
 void CodeEditorPanel::setOnEmbeddedSourceChanged(
     std::function<bool(const std::shared_ptr<Script>&, const std::string&,
                        std::string&)> callback) {
     m_onEmbeddedSourceChanged = std::move(callback);
 }
 
+bool CodeEditorPanel::isScriptTarget() const {
+    return std::dynamic_pointer_cast<Script>(m_target.lock()) != nullptr;
+}
+
+void CodeEditorPanel::ensureScriptEditor() {
+    if (m_scriptEditor) return;
+    m_scriptEditor = std::make_unique<intellilune::IntelliLune>(m_text);
+    configureScriptEditor();
+}
+
+void CodeEditorPanel::configureScriptEditor() {
+    if (!m_scriptEditor) return;
+
+    intellilune::EditorConfig config = m_scriptEditor->config();
+    config.enableCompletion = !isLuarTarget();
+    m_scriptEditor->setConfig(config);
+    m_scriptEditor->setFont(m_codeFont);
+    m_scriptEditor->textField().setSaveCallback([this]() { (void)save(); });
+    m_scriptEditorLuar = isLuarTarget();
+
+    if (m_scriptEditorLuar) {
+        // Luar is not Luau; keep the buffer editable without Luau diagnostics.
+        m_scriptEditor->textField().setLanguageService(nullptr);
+        m_scriptEditor->clearSceneTree();
+        m_sceneTreeApplied = false;
+        m_fallbackDefinitionsApplied = false;
+        return;
+    }
+
+    m_scriptEditor->setLanguageService(nullptr);
+    m_scriptEditor->setBuiltinGlobalsEnabled(true);
+    m_scriptEditor->removeDefinition("@recubin/stub");
+    m_sceneTreeApplied = false;
+    m_fallbackDefinitionsApplied = false;
+    syncScriptSceneTree();
+}
+
+void CodeEditorPanel::syncScriptSceneTree() {
+    if (!m_scriptEditor || m_scriptEditorLuar) return;
+
+    if (!m_workspace) {
+        if (m_sceneTreeApplied) {
+            m_scriptEditor->clearSceneTree();
+            m_sceneTreeApplied = false;
+        }
+        if (!m_fallbackDefinitionsApplied) {
+            m_scriptEditor->setDefinition("@recubin/api", buildRecubinLuauDefinitions(true));
+            m_fallbackDefinitionsApplied = true;
+        }
+        m_sceneTreeRevision = 0;
+        return;
+    }
+
+    std::uint64_t revision = 0;
+    intellilune::SceneNode root;
+    root.name = "workspace";
+    root.typeName = "Workspace";
+    appendSceneChildren(m_workspace, root, revision);
+    if (m_sceneTreeApplied && revision == m_sceneTreeRevision) return;
+
+    m_scriptEditor->setDefinition("@recubin/api", buildRecubinLuauDefinitions(false));
+    m_scriptEditor->setSceneTree(std::move(root));
+    m_sceneTreeRevision = revision;
+    m_sceneTreeApplied = true;
+    m_fallbackDefinitionsApplied = false;
+}
+
+void CodeEditorPanel::syncScriptBuffer() const {
+    if (!m_scriptEditor) return;
+    m_text = m_scriptEditor->source();
+    m_dirty = m_text != m_loadedText;
+}
+
+void CodeEditorPanel::applyScriptEditorSource(const std::string& source, bool clearDirty) {
+    m_text = source;
+    if (!m_scriptEditor) {
+        ensureScriptEditor();
+    } else {
+        m_scriptEditor->setSource(source);
+    }
+    if (clearDirty && m_scriptEditor) {
+        m_scriptEditor->clearDirty();
+    }
+}
+
+void CodeEditorPanel::requestScriptEditorTextInput() const {
+    if (!m_focused || GImGui == nullptr) return;
+
+    ImGuiContext& context = *GImGui;
+    ImGuiViewport* viewport = ImGui::GetWindowViewport();
+    context.PlatformImeData.WantVisible = true;
+    context.PlatformImeData.WantTextInput = true;
+    context.PlatformImeData.InputPos = ImGui::GetCursorScreenPos();
+    context.PlatformImeData.InputLineHeight = ImGui::GetTextLineHeight();
+    if (viewport != nullptr) {
+        context.PlatformImeData.ViewportId = viewport->ID;
+    }
+    ImGui::SetNextFrameWantCaptureKeyboard(true);
+}
+
 void CodeEditorPanel::reloadEmbeddedSource() {
     auto script = std::dynamic_pointer_cast<Script>(m_target.lock());
     if (!script || !script->IsEmbedded) return;
-    m_text = script->Source;
-    m_loadedText = m_text;
+    m_loadedText = script->Source;
     m_dirty = false;
+    if (isScriptTarget()) {
+        applyScriptEditorSource(script->Source, true);
+        return;
+    }
+    m_text = script->Source;
     rebuildHighlightCache();
 }
 
@@ -198,6 +372,10 @@ void CodeEditorPanel::loadTarget() {
     m_loadedText = m_text;
     m_loaded = true;
     m_dirty = false;
+    if (std::dynamic_pointer_cast<Script>(instance)) {
+        applyScriptEditorSource(m_text, true);
+        return;
+    }
     rebuildHighlightCache();
 }
 
@@ -363,6 +541,7 @@ void CodeEditorPanel::drawHighlightedText(ImGuiWindow* parent, unsigned int inpu
 bool CodeEditorPanel::save() {
     auto instance = m_target.lock();
     if (!instance) return false;
+    syncScriptBuffer();
     if (!m_dirty) return true;
     if (auto script = std::dynamic_pointer_cast<Script>(instance)) {
         if (script->IsEmbedded) {
@@ -453,6 +632,9 @@ bool CodeEditorPanel::save() {
     }
     m_loadedText = m_text;
     m_dirty = false;
+    if (m_scriptEditor) {
+        m_scriptEditor->clearDirty();
+    }
     return true;
 }
 
@@ -488,10 +670,70 @@ void CodeEditorPanel::drawCloseConfirmation() {
     }
 }
 
+void CodeEditorPanel::drawLegacyEditor() {
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+        ImGui::GetIO().KeyCtrl) {
+        const bool increase = ImGui::IsKeyPressed(ImGuiKey_Equal) ||
+            ImGui::IsKeyPressed(ImGuiKey_KeypadAdd) ||
+            (ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_Semicolon));
+        const bool decrease = ImGui::IsKeyPressed(ImGuiKey_Minus) ||
+            ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract);
+        if (increase && !decrease) {
+            m_codeFontSize = std::min(m_codeFontSize + CODE_EDITOR_FONT_SIZE_STEP,
+                                      CODE_EDITOR_MAX_FONT_SIZE);
+        } else if (decrease && !increase) {
+            m_codeFontSize = std::max(m_codeFontSize - CODE_EDITOR_FONT_SIZE_STEP,
+                                      CODE_EDITOR_MIN_FONT_SIZE);
+        }
+    }
+
+    ImGui::PushFont(m_codeFont, m_codeFontSize);
+    const std::string lastLineNumber =
+        std::to_string(std::max(1, static_cast<int>(m_lineStarts.size())));
+    const float gutterWidth = std::max(
+        CODE_EDITOR_GUTTER_WIDTH, ImGui::CalcTextSize(lastLineNumber.c_str()).x + 16.0f);
+    ImGuiWindow* parent = GImGui->CurrentWindow;
+    const ImGuiID inputId = parent->GetID("##CodeInput");
+    const std::string before = m_text;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                        ImVec2(gutterWidth + CODE_EDITOR_FRAME_LEFT_PADDING,
+                               CODE_EDITOR_FRAME_TOP_PADDING));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.025f, 0.040f, 0.075f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_InputTextCursor, ImVec4(0.45f, 0.85f, 1.0f, 1.0f));
+    ImGui::InputTextMultiline("##CodeInput", m_text.data(), m_text.size() + 1,
+        ImVec2(-FLT_MIN, -FLT_MIN), ImGuiInputTextFlags_AllowTabInput |
+        ImGuiInputTextFlags_CallbackResize, &CodeEditorPanel::resizeInputCallback, &m_text);
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar();
+    if (m_text != before) {
+        m_text.resize(std::strlen(m_text.c_str()));
+        m_dirty = m_text != m_loadedText;
+        rebuildHighlightCache();
+    } else if (isLuarTarget() != m_highlightLuar) {
+        rebuildHighlightCache(); // PropertiesでScriptExtensionが切り替わった
+    }
+    drawHighlightedText(parent, inputId, gutterWidth);
+    ImGui::PopFont();
+}
+
+void CodeEditorPanel::drawScriptEditor() {
+    ensureScriptEditor();
+    if (isLuarTarget() != m_scriptEditorLuar) {
+        configureScriptEditor(); // PropertiesでScriptExtensionが切り替わった
+    }
+    m_scriptEditor->setFont(m_codeFont);
+    syncScriptSceneTree();
+    m_scriptEditor->render("##IntelliLune");
+    syncScriptBuffer();
+    requestScriptEditorTextInput();
+}
+
 void CodeEditorPanel::onRender() {
     auto instance = m_target.lock();
     if (!instance) { isOpen = false; m_closeRequested = true; return; }
     if (!m_loaded) loadTarget();
+    syncScriptBuffer();
     const std::string windowTitle = instance->Name + (m_dirty ? "*" : "") + m_windowId;
     ImGui::SetNextWindowDockID(m_dockspaceId, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(720.0f, 460.0f), ImGuiCond_FirstUseEver);
@@ -517,53 +759,15 @@ void CodeEditorPanel::onRender() {
             ImGui::SameLine();
             ImGui::TextDisabled("%s", script->Path.c_str());
         }
-        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-            ImGui::GetIO().KeyCtrl) {
-            const bool increase = ImGui::IsKeyPressed(ImGuiKey_Equal) ||
-                ImGui::IsKeyPressed(ImGuiKey_KeypadAdd) ||
-                (ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_Semicolon));
-            const bool decrease = ImGui::IsKeyPressed(ImGuiKey_Minus) ||
-                ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract);
-            if (increase && !decrease) {
-                m_codeFontSize = std::min(m_codeFontSize + CODE_EDITOR_FONT_SIZE_STEP,
-                                          CODE_EDITOR_MAX_FONT_SIZE);
-            } else if (decrease && !increase) {
-                m_codeFontSize = std::max(m_codeFontSize - CODE_EDITOR_FONT_SIZE_STEP,
-                                          CODE_EDITOR_MIN_FONT_SIZE);
-            }
+        if (isScriptTarget()) {
+            drawScriptEditor();
+        } else {
+            drawLegacyEditor();
         }
-
-        ImGui::PushFont(m_codeFont, m_codeFontSize);
-        const std::string lastLineNumber =
-            std::to_string(std::max(1, static_cast<int>(m_lineStarts.size())));
-        const float gutterWidth = std::max(
-            CODE_EDITOR_GUTTER_WIDTH, ImGui::CalcTextSize(lastLineNumber.c_str()).x + 16.0f);
-        ImGuiWindow* parent = GImGui->CurrentWindow;
-        const ImGuiID inputId = parent->GetID("##CodeInput");
-        const std::string before = m_text;
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                            ImVec2(gutterWidth + CODE_EDITOR_FRAME_LEFT_PADDING,
-                                   CODE_EDITOR_FRAME_TOP_PADDING));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.025f, 0.040f, 0.075f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_InputTextCursor, ImVec4(0.45f, 0.85f, 1.0f, 1.0f));
-        ImGui::InputTextMultiline("##CodeInput", m_text.data(), m_text.size() + 1,
-            ImVec2(-FLT_MIN, -FLT_MIN), ImGuiInputTextFlags_AllowTabInput |
-            ImGuiInputTextFlags_CallbackResize, &CodeEditorPanel::resizeInputCallback, &m_text);
-        ImGui::PopStyleColor(3);
-        ImGui::PopStyleVar();
-        if (m_text != before) {
-            m_text.resize(std::strlen(m_text.c_str()));
-            m_dirty = m_text != m_loadedText;
-            rebuildHighlightCache();
-        } else if (isLuarTarget() != m_highlightLuar) {
-            rebuildHighlightCache(); // PropertiesでScriptExtensionが切り替わった
-        }
-        drawHighlightedText(parent, inputId, gutterWidth);
-        ImGui::PopFont();
         ImGui::End();
     }
     if (wasOpen && !isOpen) {
+        syncScriptBuffer();
         if (m_dirty) {
             isOpen = true;
             if (!m_confirmClose) m_confirmCloseOpenedAt = ImGui::GetTime();

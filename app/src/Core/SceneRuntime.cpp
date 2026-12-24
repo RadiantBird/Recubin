@@ -410,8 +410,10 @@ Bound commitAndBind(StagedSceneLoad&& staged,
     }
     for (const auto& ws : workspaces) migrateLegacyLightingDirection(*ws);
     auto workspace = workspaces.front();
-    if (user->Camera && user->Camera->WorkspacePath.empty())
+    if (user->Camera && user->Camera->WorkspacePath.empty() &&
+        !user->Camera->hasAssignedWorkspaceReference()) {
         user->Camera->WorkspacePath = workspace->Name;
+    }
 
     // PathfindingService も Workspace 同様、System直下に無ければ自動生成する
     if (system->children.find("PathfindingService") == system->children.end()) {

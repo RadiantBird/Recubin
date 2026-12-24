@@ -190,6 +190,9 @@ public:
     std::shared_ptr<::Camera> getFreeCamera() const { return FreeCamera; }
     std::shared_ptr<::Camera> getActiveCamera() const;
     void setFreeCameraFrom(const ::Camera& camera);
+    void recoverFreeCameraWorkspace();
+    void followCameraWorkspaceReference(const std::string& previousPath);
+    void followCharacterCameraWorkspace();
     void initializeInventory();  // Inventory を User の子として追加（コンストラクタ後に呼ぶ）
     // ホットバー(Slots/currentTool)を全クリアする。シーン再読込の前に呼ぶこと。
     // Userはreloadをまたいで使い回されるため、これを呼ばないと前回シーンの

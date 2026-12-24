@@ -15,6 +15,7 @@
 #include <Instances/Weather.hpp>
 #include <Instances/Humanoid.hpp>
 #include <Core/User.hpp>
+#include <Core/CameraRotationCursor.hpp>
 #include <Instances/ChatService.hpp>
 #include <Instances/PathfindingService.hpp>
 
@@ -770,12 +771,16 @@ int main(int argc, char* argv[]) {
 
     auto syncCharacterWorkspace = [&] {
         Workspace* characterWorkspace = user->getCharacterWorkspace();
-        if (!characterWorkspace || characterWorkspace == workspace.get()) return;
+        if (!characterWorkspace || characterWorkspace == workspace.get()) {
+            user->followCharacterCameraWorkspace();
+            return;
+        }
         workspace = std::static_pointer_cast<Workspace>(characterWorkspace->shared_from_this());
         if (!workspace->getPhysicsEngine()) workspace->initPhysics();
         replication.setWorkspace(workspace);
         luauEngine->setGlobalInstance("workspace", workspace);
         luauEngine->setWorkspace(workspace);
+        user->followCharacterCameraWorkspace();
     };
 
     // ---- ゲーム開始 ----
@@ -824,6 +829,7 @@ int main(int argc, char* argv[]) {
     SystemState::get().isPlaying       = true;
     SystemState::get().viewportFocused = true;
     SystemState::get().inputState      = InputState::Gameplay;
+    user->followCharacterCameraWorkspace();
 
     using FrameClock = std::chrono::steady_clock;
     auto lastFrame = FrameClock::now();
@@ -853,7 +859,18 @@ int main(int argc, char* argv[]) {
             SDL_Event event;
             while (SDL_PollEvent(&event)) {
                 SDLInputBackend::processEvent(event);
-                if (sdlImGui) sdlImGui->processEvent(event);
+                if (sdlImGui) {
+                    if (user->isRotatingCamera()) {
+                        double anchorX = 0.0;
+                        double anchorY = 0.0;
+                        user->getRotationAnchor(anchorX, anchorY);
+                        sdlImGui->setUiMouseAnchorLock(true, static_cast<float>(anchorX),
+                                                       static_cast<float>(anchorY));
+                    } else {
+                        sdlImGui->setUiMouseAnchorLock(false, 0.0f, 0.0f);
+                    }
+                    sdlImGui->processEvent(event);
+                }
                 closing = closing || event.type == SDL_EVENT_QUIT ||
                     (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == windowId);
             }
@@ -881,9 +898,11 @@ int main(int argc, char* argv[]) {
                     physicalArea.x / pixelScaleX, physicalArea.y / pixelScaleY,
                     physicalArea.w / pixelScaleX, physicalArea.h / pixelScaleY};
                 const float gameAspect = physicalArea.w / physicalArea.h;
+                const CFrame cameraCFrame = user->getCameraCFrame();
                 user->setGameViewport(logicalArea.x, logicalArea.y,
-                    logicalArea.w, logicalArea.h, gameAspect, user->cpos,
-                    user->forward, user->right, user->up,
+                    logicalArea.w, logicalArea.h, gameAspect, cameraCFrame.Position,
+                    cameraCFrame.Rotation.getForward(), cameraCFrame.Rotation.getRight(),
+                    cameraCFrame.Rotation.getUp(),
                     logicalArea.x + logicalArea.w * 0.5,
                     logicalArea.y + logicalArea.h * 0.5, focused);
             }
@@ -979,6 +998,7 @@ int main(int argc, char* argv[]) {
                     replication.setWorkspace(workspace);
                     luauEngine->setGlobalInstance("workspace", workspace);
                     luauEngine->setWorkspace(workspace);
+                    user->followCharacterCameraWorkspace();
                 }
             }
         }
@@ -1043,7 +1063,9 @@ int main(int argc, char* argv[]) {
                     break;
                 }
                 if (renderWorkspace) sdlGuiResources->prepareFonts(*renderWorkspace);
+                pinImGuiMouseToRotationAnchor(*user);
                 ImGui::NewFrame();
+                applyFrameCursor(*user, true);
                 if (renderWorkspace && !sdlSurfaceGui->bake(*renderWorkspace, *frame.command, *sdlImGui,
                                          sdlGuiResources->drawing(), error)) {
                     RCBN_ERROR("SDL GPU runtime SurfaceGui bake failed: " << error);
@@ -1064,7 +1086,9 @@ int main(int argc, char* argv[]) {
             const unsigned drawHeight = static_cast<unsigned>(std::max(1.0f, lockedArea.h));
             const Matrix4 projection = sdlSceneViewProjection(
                 *user, static_cast<float>(drawWidth) / drawHeight);
-            if (!(renderWorkspace ? sdlScene->draw(*renderWorkspace, projection, user->cpos, user->forward, user->up,
+            const CFrame drawCamera = user->getCameraCFrame();
+            if (!(renderWorkspace ? sdlScene->draw(*renderWorkspace, projection, drawCamera.Position,
+                                drawCamera.Rotation.getForward(), drawCamera.Rotation.getUp(),
                                 SDL_SCENE_FOV_Y_DEGREES, effectTime, *frame.command, drawWidth, drawHeight,
                                 error, {}, &sdlSurfaceGui->layers())
                                   : sdlScene->prepareNoSignal(drawWidth, drawHeight, error))) {
@@ -1088,9 +1112,11 @@ int main(int argc, char* argv[]) {
                 const float logicalAreaY = lockedArea.y / pixelScaleY;
                 const float logicalAreaWidth = lockedArea.w / pixelScaleX;
                 const float logicalAreaHeight = lockedArea.h / pixelScaleY;
+                const CFrame guiCamera = user->getCameraCFrame();
                 GameGuiRenderContext context = GameGuiDrawing::makeContext(
                     logicalAreaX, logicalAreaY, logicalAreaWidth, logicalAreaHeight,
-                    user->cpos, user->forward, user->right, user->up,
+                    guiCamera.Position, guiCamera.Rotation.getForward(),
+                    guiCamera.Rotation.getRight(), guiCamera.Rotation.getUp(),
                     drawHeight > 0 ? static_cast<float>(drawWidth) /
                         static_cast<float>(drawHeight) : 1.0f,
                     false);
@@ -1127,6 +1153,7 @@ int main(int argc, char* argv[]) {
                 }
                 ImGui::End();
                 ImGui::PopStyleVar();
+                applyFrameCursor(*user, true);
                 ImGui::Render();
                 ImDrawData* drawData = ImGui::GetDrawData();
                 GameGuiDrawing::setDrawDataViewport(
