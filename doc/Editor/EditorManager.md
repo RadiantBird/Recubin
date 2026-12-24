@@ -124,7 +124,7 @@ Explorer の `Script` / `TextFile` 行をダブルクリックすると、`Edito
 `MainDockSpace` に `CodeEditorPanel` を追加する。同一 Instance は既存タブを再利用し、
 パネルは `weak_ptr` で対象を参照するため、シーン切替・Instance削除後に dangling pointer を残さない。
 Script 系タブの本文編集は IntelliLune、TextFile は従来の補助エディタを使う。
-Luau Script の補完には、開いている EditorManager の workspace を CodeEditorPanel へ渡す。パネルは workspace を根にしたシーンツリーを作り、子の追加・削除・改名で `getChildrenRevision()` が変わったら再設定する。workspace が無いときはシーンツリーを外し、定義側で `workspace` を `Workspace` として宣言する。
+Luau Script の補完には、開いている EditorManager の workspace を CodeEditorPanel へ渡す。パネルは workspace を根にしたシーンツリーを作り、子の追加・削除・改名で `getChildrenRevision()` が変わったら再設定する。workspace が無いときはシーンツリーを外し、`RCBN.luah` 側で `workspace` を `Workspace` として宣言する。
 JetBrains Mono は `Renderer::init()` で一度だけ読み込み、コード本文と行番号だけへ渡す。
 エディタへフォーカスがある間の Ctrl+S は Script の `Source` / 元の `Path`、または TextFile の
 RuntimeFileSystem overlay を保存し、通常の Ctrl+S は従来どおり Scene 保存として扱う。コードファイルの

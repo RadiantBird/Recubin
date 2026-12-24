@@ -1564,3 +1564,10 @@
 - 変更: `spec.md`、`doc/Core/User.md`、`doc/Instances/Workspace.md`、`doc/Editor/EditorManager.md`、`Camera.hpp/.cpp`、`User.hpp/.cpp`、`LuauEngine_Dispatch.cpp`、`StudioApplication.cpp`、`game_main.cpp`、`test_main.cpp`。`.vscode/launch.json`、`test_scene.yaml`、`workspaceShift.yaml` は未変更。
 - 検証: Windows/MSVC xmake Release で Recubin / RecubinEngine / RecubinTest をビルド。`--active-camera-regression` は開始時追従、書き込み拒否、親変更、Workspace 外維持、再所属、Free/Program 非追従、Character 入場、編集中の書き込み許可を含め PASS。`--free-camera-stop-regression` PASS。対象ファイルの `git diff --check` 成功。`python build.py build` は `app/` を入力に含めず up to date と判定したため、正式確認は xmake で行った。GCC 構文検査は MSVC / SDL 依存のため省略。
 - 未検証: Studio Play 中の L 切替と Character 親変更の実画面、Luau からの Character モード中代入。全回帰は未実行。
+
+## 2026-12-25 IntelliLune 定義を RCBN.luah に揃える
+
+- Studio の `@recubin/api` は PropertyRegistry / DispatchTable からメソッド宣言を生成していたため、`User.CharacterAdded:Connect` が関数型エラーになっていた。`RCBN.luah` を実行時 API に合わせて更新し、Studio がその内容を読むようにした。シーンツリー `@engine/scene` は従来どおり。workspace があるときは luah の `declare workspace` を外す。
+- 変更: `RCBN.luah`、`RecubinLuauDefinitions.cpp/.hpp`、`xmake.lua`（Studio 出力へコピー）、`Packager.cpp`（パッケージへコピー）、`doc/Editor/CodeEditorPanel.md`、`doc/Editor/EditorManager.md`。
+- 検証: この Linux 環境では Windows/MSVC Studio を起動できない。固定した Luau submodule で `luau-analyze` 相当の Frontend を Old solver で動かし、`RCBN.luah` の定義読み込み、`User.CharacterAdded:Connect`、シーンツリーの `workspace.Cube`、削除した `CameraCFrame` と number 扱いの `ControlMode` がエラーになることを確認。`RecubinLuauDefinitions.cpp` の `g++ -std=c++23 -fsyntax-only` と `git diff --check` は成功。定義生成の既存回帰テストは無い。
+- 未検証: Windows Studio での実画面診断、xmake による Studio 出力へのコピー、Packager 実行。全回帰は未実行。

@@ -15,6 +15,6 @@
 - Play終了時のSceneスナップショット復元では、開いているタブと編集バッファを保持し、同じパス・クラスのInstanceへ再接続する。通常のScene切替では従来どおりタブを閉じる。
 - Script タブにフォーカスがある間はテキスト入力中として扱い、シーンの Ctrl+Z / Ctrl+F を抑止する。IME 入力のため `WantTextInput` を立てる。
 
-補完の定義は `PropertyRegistry` と `LuauEngine` の DispatchTable から実行時に生成する。数学型と `script` / `System` / `User` / `wait` / `task` / `Instance` / `Enum` / `add` / `print` / `require` / `IO` / `IPC` は固定定義を使う。現行シーンの `workspace` を根にしたシーンツリーを渡し、`workspace.既存の子.` と `workspace:FindChild("` / `WaitChild("` に子名を出す。Luau 識別子にできない子名は定義からは外し、FindChild 補完用の子リストには残す。`script:FindChild("` はシーン根が `workspace` なので対象外とする。
+補完と型検査の定義は `RCBN.luah` を読み、`@recubin/api` として IntelliLune へ渡す。ファイルはカレントディレクトリ、実行ファイルの隣、その親ディレクトリの順で探す。見つからない場合はエラーを出し、定義を空にする。workspace があるときはファイル内の `declare workspace: Workspace` を外し、シーンツリー定義 `@engine/scene` が現行の `workspace` を宣言する。workspace が無いときは `RCBN.luah` の `workspace` 宣言をそのまま使う。シーンツリーは `workspace.既存の子.` と `workspace:FindChild("` / `WaitChild("` に子名を出す。Luau 識別子にできない子名は定義からは外し、FindChild 補完用の子リストには残す。`script:FindChild("` はシーン根が `workspace` なので対象外とする。
 
 ローカル変数の型推論（`local cube = workspace.Cube` のあと `cube.`）は未対応である。Luar Script は言語サービスと補完を切って編集する。TextFile と Process には IntelliLune 補完を出さない。

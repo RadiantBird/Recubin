@@ -407,6 +407,12 @@ rule("recubin.studio_runtime_assets")
         end
 
         batchcmds:mkdir(path.join(target_dir, "assets", "scenes"))
+
+        local luah_source = path.join(project_dir, "RCBN.luah")
+        if not os.isfile(luah_source) then
+            raise("Studio Luau definition file is missing: " .. luah_source)
+        end
+        batchcmds:cp(luah_source, path.join(target_dir, "RCBN.luah"))
     end)
 rule_end()
 
