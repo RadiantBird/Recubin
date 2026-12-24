@@ -8,15 +8,17 @@ ImGuizmo 操作、自由ドラッグなどのビューポート操作を統括�
 ## 構成
 
 メインビューポートとセカンダリビューポートは、どちらも同じ `ViewportPanel` クラスを使う。
-メインは `User` のカメラを共有し、セカンダリは `m_useOwnCamera` と `m_camPos` / `m_camYaw` /
-`m_camPitch` による独立カメラを使う。FBO、フォーカス、選択操作の処理は各インスタンスで独立する。
+メインは `User` の active Camera を共有し、セカンダリは `m_useOwnCamera` と `m_camPos` / `m_camYaw` /
+`m_camPitch` による独立カメラを使う。描画ターゲット、フォーカス、選択操作の処理は各インスタンスで独立する。
+F はフォーカス中 Viewport の表示カメラを選択 Spatial へ寄せる。Primary では active Camera、
+Secondary では独立カメラが対象である。Ctrl 押下中の F は実行しない。
 
 `onRender()` は ImGui と ImGuizmo のスコープを所有するフレームオーケストレーターであり、
 個々の機能は private メソッドへ分割されている。表示領域は private 値型 `ViewportLayout` に
 まとめ、レターボックス後の画像原点とサイズをすべての投影・入力処理で共有する。カメラ値は
 入力中に変化するため `ViewportLayout` には保存しない。
 
-FBOのカラーテクスチャは線形補間を使い、S/T方向を`GL_CLAMP_TO_EDGE`に設定する。これにより、
+Viewport 表示用のカラーテクスチャは mip なし、線形補間、CLAMP とする。これにより、
 レターボックスとの境界でテクスチャ端を補間するときに反対側の端が混ざるノイズを防ぐ。
 
 SDL GPU では各パネルが共通レンダラーから専用のカラーテクスチャを受け取って表示する。
@@ -36,7 +38,7 @@ private メソッドは次の責務に分かれる。
 | クリックツール | `updateTerrainBrush()`, `updateWeldMode()`, `handleViewportClick()` | クリックの優先消費と Picker／Decal／通常選択 |
 | 選択表示／操作 | `updateBoxSelection()`, `updateGizmo()`, `drawHoverHighlight()` | 矩形選択、ギズモ、クリック候補の事前ハイライト |
 | 画面GUI | `updateGuiEdit()` ほか（`ViewportGuiEdit.cpp`） | GUIタブ中の画面GUIのクリック選択、ドラッグ移動、選択枠、吸着ガイド |
-| ドラッグ／キー | `updateFreeDrag()`, `moveFreeDragSelection()`, `handlePivotShortcut()`, `handleFocusShortcut()` | 自由移動、Undo 記録、Tab ピボット、F フォーカス |
+| ドラッグ／キー | `updateFreeDrag()`, `moveFreeDragSelection()`, `handlePivotShortcut()`, `handleFocusShortcut()` | 自由移動、Undo 記録、Tab ピボット、F で表示カメラを選択対象へ寄せる |
 
 ## フレーム内の順序
 
@@ -49,7 +51,7 @@ private メソッドは次の責務に分かれる。
    行わない（フォーカス枠とFフォーカスだけ行う）。GUIタブ以外では選択中GUIの枠だけを描く。
 5. Terrain ブラシ、Weld、Picker、Decal、通常選択の順にクリックを処理する。
 6. 矩形選択、フォーカス枠、ギズモ、クリック候補の実形状外枠を更新・描画する。
-7. 自由ドラッグとその Undo 記録、Tab ピボット、F フォーカスを処理する。
+7. 自由ドラッグとその Undo 記録、Tab ピボット、F による表示カメラのフォーカスを処理する。
 8. ImGuizmo ID と ImGui ウィンドウのスコープを終了する。
 
 下位メソッドは ImGui の Begin/End や ImGuizmo の PushID/PopID を終了しない。
@@ -154,7 +156,7 @@ Group Scaleの倍率スナップは倍率の差分を指定刻みへ丸め、各
 Individualでは各Cubeへ同じサイズ差分を適用し、反対面固定で位置を補正するため、
 サイズ変更後に集合中心が変化してもImGuizmoの基準点は移動しない。
 `User::gizmoSize`は既定0.20で、シーンではなく`editor_settings.yaml`へ保存される。Primaryカメラ入力は
-キーボードズームをフォーカス、ホイールズームを画像ホバーで個別に許可する。
+active Camera を対象にし、キーボードズームをフォーカス、ホイールズームを画像ホバーで個別に許可する。
 
 ## 公開ライフサイクル
 

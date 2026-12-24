@@ -24,13 +24,21 @@ Weld を同期してワールド CFrame を維持したまま移動する。同�
 Camera側に保存する。`Camera.Workspace`は明示参照で、Cameraの座標は親階層に影響されない。
 Programスクリプトは`User.Camera.CFrame`を読み書きする。
 
-入力とPrimary Viewportは同じactive Cameraを使用する。Character/Programでは`User.Camera`、
-Freeでは保存対象外の内部`User.FreeCamera`を使用する。Free中に`User.Camera`の姿勢を変更しても
-表示は切り替わらず、内部FreeCameraの姿勢を変更すると表示へ反映する。Characterの移動方向も
-active Cameraの向きから計算する。Programの姿勢は組み込み入力で上書きしない。
+視点の正本は active Camera である。Character/Programでは`User.Camera`、
+Freeでは保存対象外の内部`User.FreeCamera`を使用する。`processInput`はフレーム開始時に
+active Camera から姿勢とズーム設定を読み、入力後に Program 以外だけ同じ Camera へ書き戻す。
+入力、Primary Viewport、ピッキング、ギズモ、`GetMouseRay`は同じ active Camera を使用する。
+Free中に`User.Camera`の姿勢を変更しても表示は切り替わらず、内部FreeCameraの姿勢を変更すると
+表示へ反映する。Characterの移動方向も active Cameraの向きから計算する。
+Programの姿勢は組み込み入力で上書きしない。
 Studioでは起動・編集用Scene読込の完了時にFreeへ切り替える。保存されたControlModeは編集視点を固定しない。
 `Camera.Workspace`のLuau APIはWorkspace Instanceまたはnilであり、使用中Cameraの参照がnilなら
 No Signalを表示する。
+
+Freeの移動はWASDで前後左右、Q/Eで上下、I/Oとホイールで視線方向へ動く。Ctrl押下中はWASD移動を行わない。
+CharacterのカメラはRootへ追従し、`cameraDistance <= firstPersonThreshold`（既定1.5）で一人称になる。
+ズームは距離変更で、最小は`minCameraDistance`（既定0.5）。
+Fはフォーカス中Viewportの表示カメラを選択Spatialへ寄せる。Ctrl押下中のFは実行しない。
 
 ### キャラクター
 
@@ -79,7 +87,8 @@ Humanoid死亡中もカメラ入力と`L`キーによるモード切り替えは
 | メソッド | 説明 |
 |---|---|
 | `updateVectors()` | `cam.Orientation` からカメラ基底ベクトルを再計算 |
-| `processInput(physics)` | キーボード・マウス入力を処理して位置・向きを更新 |
+| `processInput(physics)` | active Camera を読み、キーボード・マウス入力で更新し、Program 以外は書き戻す |
+| `getActiveCamera()` | Character/Program では `Camera`、Free では `FreeCamera` を返す |
 | `spawnCharacter()` | キャラクターモデル（Model + Cube 7 体）を生成してワールドへ追加 |
 | `despawnCharacter()` | キャラクターを削除してワールドからクリーンアップ |
 | `getCursorType()` / `setCursorType(type)` | 使用するカーソル種別を取得・設定 |
@@ -100,27 +109,30 @@ Humanoid死亡中もカメラ入力と`L`キーによるモード切り替えは
 
 | キー | 動作 |
 |---|---|
-| W / A / S / D | 移動（Free: カメラ前後左右、Character: キャラクター移動） |
+| W / A / S / D | 移動（Free: カメラ前後左右、Character: キャラクター移動）。Free では Ctrl 押下中は動かない |
+| Q / E | Free カメラの下降 / 上昇 |
+| I / O | Free では視線方向の前後移動、Character ではズームイン / アウト |
 | 右マウスドラッグ | カメラ回転 |
-| スクロール | ズーム |
+| スクロール | Free では視線方向の移動、Character ではズーム |
 | L | Free / Character モード切り替え |
 | LeftCtrl | CtrlLock ON/OFF 切り替え（Character モード） |
-| F | CtrlLock オフセット方向（Left / Right）切り替え |
+| F | CtrlLock オフセット方向（Left / Right）切り替え。Viewport 側の F フォーカスとは別に状態を保持する |
 | Space | ジャンプ（Character モード） |
 | F8 | gameplay入力中でフォーカスを持ち、テキスト入力中でなく、CameraInputEnabledのときMouseLockを切替 |
 
 ## 依存関係
 
-- GLFW, GLM
+- SDL 入力バックエンド
 - `Physics`（ジャンプ判定レイキャスト）
 - `Model`, `Cube`（キャラクター構築）
+- `Camera`
 - `SystemState`（ビューポートフォーカス確認）
 
 ## 使われる場所
 
-- `main.cpp` でフレームごとに `processInput()` を呼ぶ
-- `Renderer::renderScene()` でカメラ行列を取得するために参照される
-- `ViewportPanel` がギズモ操作時に `User` のカメラ行列を参照する
+- Studio / Engine がフレームごとに `processInput()` を呼ぶ
+- Primary Viewport と `GetMouseRay` が active Camera の姿勢を参照する
+- `ViewportPanel` がギズモ操作時に同じ表示カメラを参照する
 
 ## CharacterSmoothing
 

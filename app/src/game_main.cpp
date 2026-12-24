@@ -881,9 +881,11 @@ int main(int argc, char* argv[]) {
                     physicalArea.x / pixelScaleX, physicalArea.y / pixelScaleY,
                     physicalArea.w / pixelScaleX, physicalArea.h / pixelScaleY};
                 const float gameAspect = physicalArea.w / physicalArea.h;
+                const CFrame cameraCFrame = user->getCameraCFrame();
                 user->setGameViewport(logicalArea.x, logicalArea.y,
-                    logicalArea.w, logicalArea.h, gameAspect, user->cpos,
-                    user->forward, user->right, user->up,
+                    logicalArea.w, logicalArea.h, gameAspect, cameraCFrame.Position,
+                    cameraCFrame.Rotation.getForward(), cameraCFrame.Rotation.getRight(),
+                    cameraCFrame.Rotation.getUp(),
                     logicalArea.x + logicalArea.w * 0.5,
                     logicalArea.y + logicalArea.h * 0.5, focused);
             }
@@ -1064,7 +1066,9 @@ int main(int argc, char* argv[]) {
             const unsigned drawHeight = static_cast<unsigned>(std::max(1.0f, lockedArea.h));
             const Matrix4 projection = sdlSceneViewProjection(
                 *user, static_cast<float>(drawWidth) / drawHeight);
-            if (!(renderWorkspace ? sdlScene->draw(*renderWorkspace, projection, user->cpos, user->forward, user->up,
+            const CFrame drawCamera = user->getCameraCFrame();
+            if (!(renderWorkspace ? sdlScene->draw(*renderWorkspace, projection, drawCamera.Position,
+                                drawCamera.Rotation.getForward(), drawCamera.Rotation.getUp(),
                                 SDL_SCENE_FOV_Y_DEGREES, effectTime, *frame.command, drawWidth, drawHeight,
                                 error, {}, &sdlSurfaceGui->layers())
                                   : sdlScene->prepareNoSignal(drawWidth, drawHeight, error))) {
@@ -1088,9 +1092,11 @@ int main(int argc, char* argv[]) {
                 const float logicalAreaY = lockedArea.y / pixelScaleY;
                 const float logicalAreaWidth = lockedArea.w / pixelScaleX;
                 const float logicalAreaHeight = lockedArea.h / pixelScaleY;
+                const CFrame guiCamera = user->getCameraCFrame();
                 GameGuiRenderContext context = GameGuiDrawing::makeContext(
                     logicalAreaX, logicalAreaY, logicalAreaWidth, logicalAreaHeight,
-                    user->cpos, user->forward, user->right, user->up,
+                    guiCamera.Position, guiCamera.Rotation.getForward(),
+                    guiCamera.Rotation.getRight(), guiCamera.Rotation.getUp(),
                     drawHeight > 0 ? static_cast<float>(drawWidth) /
                         static_cast<float>(drawHeight) : 1.0f,
                     false);

@@ -218,12 +218,26 @@ Viewメニューの「音声デバッグ」で開く、音声の異常（ノイ�
     パイプライン全体が非リニアのため、PBRも同じ表示空間で計算し、拡散アンビエントは従来の0.3固定とする。
   - Materialは画像マップ（`BaseColorMap`/`RoughnessMap`/`MetallicMap`/`NormalMap`）を持てる。値は`FileRef`
     インスタンスへの参照（Materialの子の名前、またはSystemからのパス）で、Packagerは`FileRef`の`ContentPath`として
-    追跡する。貼り方はワールド基準のtriplanarで、`TextureScale`（1タイルあたりのstud数）ごとに繰り返す。
+    追跡する。貼り方はワールド基準のtriplanarで、`TextureScale`（1タイルあたりのstud数、既定 4）ごとに繰り返す。
+    サンプリングは「シーン用テクスチャ」節に従う。
     BaseColorは拡散色に乗算、Roughness/Metallicは各プロパティ値に乗算、Normalはタンジェント空間（OpenGL規約）で
     `NormalStrength`で強さを変える。マップを持つMaterialの参照元はインスタンス描画ではなく個別描画になる。
   - ExplorerでMaterialServiceを右クリック →「マテリアルプリセットを追加」で、ざらついたプラスチック／木の板／
     傷のある金属（画像と値を割り当て済みのMaterial）を追加できる。画像は`assets/materials/`にあり、
     `tools/generate_material_textures.py`で再生成できる。
+
+## シーン用テクスチャ
+
+見え方の契約は、SDL GPU 既定化直前の OpenGL 4.1 経路（master `98384da`）に合わせる。描画 API 名は問わない。
+
+- ファイル画像と GLB 埋め込み画像は、1x1 までの mip を持つ。mip は 2x2 平均で作り、奇数辺は端の画素を繰り返す。
+- 縮小は mip 間も含めた線形補間（`LINEAR_MIPMAP_LINEAR` 相当）、拡大は線形補間、繰り返しは REPEAT とする。
+- `Texture` は `StudsPerTileU` / `StudsPerTileV`（既定 1 stud）ごとに対象面へ繰り返す。
+  0 以下の値は繰り返しなしとして扱う。
+- Material の画像マップはワールド基準の triplanar で、`TextureScale`（既定 4 stud）ごとに繰り返す。
+- GUI ベイク、Viewport 表示、影、SurfaceMark の投影深度、Canvas は mip を持たない。GUI と Viewport 表示は
+  線形補間と CLAMP、影・SurfaceMark 深度・Canvas は最近傍とする。SurfaceMark の投影画像はファイル画像と同じ
+  mip / 線形補間 / REPEAT とする。
 
 ## システム拡張API
 - **System**: シングルトン。常に1つのみ存在。Insert Objectリストには登録しない。
@@ -501,14 +515,33 @@ Viewメニューの「音声デバッグ」で開く、音声の異常（ノイ�
 - clone後のキャラクター本体(`character`, Model)を持つ。個別の身体パーツへの参照は持たず、
   移動・ジャンプ・接地判定・歩行アニメーションは`character`内のHumanoidに委譲する
 - Cameraを持つ
-- `Camera` は `Spatial` Instanceで、User直下に既定Cameraを1つ生成する。`User.Camera` が使用視点を参照し、
-  Cameraは明示したWorkspaceをワールド座標で描画する。CameraのCFrameは親階層の変形や付替えの影響を受けない。
-  Characterでは従来の追従・ズーム処理が参照Cameraを更新し、ProgramではLuauがCamera.CFrameを制御する。
-  Freeでは内部FreeCameraが従来の自由操作を行い、Freeへ入る際は直前の姿勢とWorkspaceを引き継ぐ。
-  Studioの起動および編集用Scene読込後は、保存されたControlModeにかかわらずFreeで編集を開始する。
-  CameraまたはWorkspace参照が不正なら青背景の“No Signal”を表示して理由をログへ記録する。
+- 視点の正本は active Camera とする。Character / Program では `User.Camera`、Free では保存対象外の内部
+  `User.FreeCamera` を使う。`Camera` は `Spatial` Instanceで、User直下に既定Cameraを1つ生成する。
+  `User.Camera` が使用視点を参照し、Cameraは明示したWorkspaceをワールド座標で描画する。
+  CameraのCFrameは親階層の変形や付替えの影響を受けない。回転・ズーム・一人称・CtrlLockの設定も
+  Camera側に保存する。
+- `User::processInput` はフレーム開始時に active Camera から姿勢とズーム設定を読み、入力処理後に
+  Program 以外だけ同じ Camera へ書き戻す。Program の姿勢は組み込み入力で上書きしない。
+  Primary Viewport、ピッキング、ギズモ、`GetMouseRay` は同じ active Camera を使う。
+  Character の移動方向も active Camera の向きから計算する。
+- Free では内部 FreeCamera が従来の自由操作を行う。Free へ入る際は直前の `User.Camera` の姿勢と
+  Workspace を引き継ぐ。右ドラッグ、Alt フリールック、矢印キーで回転し、WASD で前後左右、
+  Q/E で上下へ移動する。I/O とホイールは視線方向の移動とする。Ctrl 押下中は WASD 移動を行わない。
+  Free 中に `User.Camera` の姿勢を変えても表示は切り替わらず、内部 FreeCamera の姿勢変更が表示へ反映する。
+- Character ではカメラが Root に追従する。一人称でないときは Root 位置 + `(0, 2, 0)` から視線後方へ
+  `cameraDistance` だけ離し、CtrlLock 中はさらに `right * ctrlLockOffsetDistance` を左右へ加える。
+  `cameraDistance <= firstPersonThreshold`（既定 1.5）で一人称になり、Root 位置 + `(0, 2.5, 0)` を使う。
+  ズームは距離変更で、最小は `minCameraDistance`（既定 0.5）。I は距離を減らし、O は距離を増やす。
+- Program では組み込みの回転・ズームを無視し、Luau が `Camera.CFrame` を制御する。
+- L で Free / Character を切り替える。Studio の起動および編集用 Scene 読込後は、保存された
+  ControlMode にかかわらず Free で編集を開始する。
+- Secondary Viewport は独立カメラを使う。F はフォーカス中 Viewport の表示カメラを、選択中 Spatial へ
+  寄せる。距離は `max(Size の最大成分 * 3, 5)`。Ctrl 押下中の F は実行しない。Ctrl+F はすべての
+  Instance で Explorer 表示に使用する。Character の CtrlLock オフセット左右切替も F を使う。
+- Camera または Workspace 参照が不正なら青背景の“No Signal”を表示して理由をログへ記録する。
+  視点切り替えだけで物理、スクリプト、ネットワークの対象を変更しない。
 - Camera専用の右クリックメニュー「このカメラの視点へ移動」は、姿勢とWorkspaceを対象ViewportのFreeCameraへコピーする。
-  User.Cameraは変更せず、以後のCamera変更にも追従しない。Ctrl+FはすべてのInstanceでExplorer表示に使用する。
+  User.Cameraは変更せず、以後のCamera変更にも追従しない。
   描画デバッグでは、表示Workspaceを参照するCameraを短い錐台・前方向・上方向の線で表示する。
 - 旧シーンにCamera参照がない場合は旧Userカメラ設定を既定Cameraへ移行する。新形式のCamera値を優先する。
 - 入力を管理する

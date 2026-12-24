@@ -1481,3 +1481,22 @@
 - 修正: `IPhysicsBackend` / `Physics` / `Box3DPhysicsBackend` に `isSupportedFromBelow()` を追加（`hasSupportContact` と接触判定ヘルパーを共有）。`support` が下方の静的/十分な質量の剛体に支えられている場合はキャラクター側の法線補正・歩行加速度の縮小を行わず、一方 `support` へ返す反力は常に `pointNormalScale` / `pointTangentScale` でスケーリングして軽量・小型物体への過大反力を防ぐ。
 - 検証: Windows/MSVC xmake Release で `RecubinTest` をビルドし、`--inertia-scene-probe`、`--character-hover-regression`、`--moving-platform-regression`、`--character-cube-fling-probe`、`--character-cube-gap-regression`、`--free-camera-stop-regression` がすべて PASS（`VeryLightCube` 最大速度 `149.331 → 0.00942`、`CharacterCubeFlingProbe` `15.3285 → 0.0267`）。`git diff --check` 成功（CRLF 警告のみ）。
 - 未検証: Studio (`Recubin.exe`) 実画面での `inertia_test.rcbn` の体感操作、および全回帰テスト。
+
+## 2026-12-24 確定仕様に基づく Camera と SDL シーンテクスチャ修正
+
+- 仕様正本は SDL GPU 既定化直前の OpenGL 4.1 / Camera 契約。Primary の F フォーカスは `User.cpos` だけを書いていたため、次の `processInput` で active Camera から戻っていた。`ViewportPanel::handleFocusShortcut` が active Camera の回転を保ったまま `User::setCameraCFrame` へ書くよう修正。User または Camera が無い場合は `RCBN_WARN` を出す。
+- Engine / Runtime のシーン投影、描画、GUI、`GetMouseRay` 記録は `User::getCameraCFrame()` を使う。音声と Terrain streaming は対象外のまま。
+- SDL GPU のシーン画像は mip が無く、sampler の `max_lod` も 0 だった。ファイル画像、GLB、Material マップ、Decal atlas、SurfaceMark 投影画像は 1x1 までの 2x2 平均 mip を持つ。奇数辺は端画素を繰り返す。シーン sampler は LINEAR / REPEAT / `max_lod=1000`。
+- GUI / preview / logo / cloud、SurfaceGui bake、Canvas は mip なし。SurfaceGui は LINEAR+CLAMP、Canvas は NEAREST。SurfaceMark 画像は LINEAR+REPEAT。影と SurfaceMark 深度は NEAREST のまま。
+- `--active-camera-regression` に、`setCameraCFrame` が次フレームも残ることと、`cpos` だけ書くと Camera から戻ることを追加。
+- 検証: `python build.py build` は `src/` 監視のため変更を検出せずスキップ。Windows/MSVC xmake Release で Recubin / RecubinEngine / RecubinTest / RecubinRuntime をビルド成功。`--active-camera-regression` 15チェック PASS、`--free-camera-stop-regression` PASS。`git diff --check` 成功。GCC 構文検査は MSVC / SDL GPU 依存のため省略。
+- 未検証: Studio 実画面での F フォーカス、遠くのタイル / Material の砂嵐解消、Canvas / SurfaceGui の見え方。全回帰は未実行。次: Primary Viewport で F を押し、タイル床を遠景で確認する。
+
+## 2026-12-25 Studio の test_scene オープン時アクセス違反修正
+
+- Redbird が Studio で `assets/scenes/test_scene.yaml` を開いたときの access violation を調査。xmake Release の `Recubin.pdb` は無く、`build/Release/Recubin.pdb` は 2026-11-14 の旧 CMake 成果物で現行バイナリに使えない。`%LOCALAPPDATA%\CrashDumps\Recubin.exe.22576.dmp`（2026-12-24 23:52）を解析した。
+- クラッシュは `SDL3.dll` の memcpy。呼び出し元は D3D12 の `SDL_UploadToGPUTexture` で、row pitch を 256 バイトへ揃える一時コピー。Recubin 側は `uploadSdlRgbaTexture` の mip アップロードループ。転送バッファへ mip を密に詰めていたため、4x4 以下の mip で残バイトが 256 未満になり、SDL がバッファ末尾を越えて読んでいた。Grass_Texture.png は 512x512、hehe.png は 256x256。
+- ヘッドレス `RecubinTest assets/scenes/test_scene.yaml` は access violation ではなく `Timeout waiting for scripts to finish`。GPU テクスチャアップロードを通らないため別件。
+- 修正は `app/src/Core/SdlBasicRenderer.cpp` の `uploadSdlRgbaTexture` のみ。各 mip の row pitch を 256、offset を 512 に揃え、`pixels_per_row` も揃えた pitch に合わせた。
+- 検証: Windows/MSVC xmake Release で Recubin を再ビルド。`--ui-automation --ui-automation-scene assets/scenes/test_scene.yaml` で Studio を開き、ウィンドウタイトル `Recubin Studio - test_scene.yaml` のまま 20 秒生存、access violation なし。`--active-camera-regression` 15チェック PASS、`--free-camera-stop-regression` PASS。`git diff --check -- app/src/Core/SdlBasicRenderer.cpp` 成功。GCC 構文検査は MSVC / SDL GPU 依存のため省略。
+- 未検証: 修正前バイナリでの Studio 再クラッシュ（調査時の起動ではヒープ配置により AV にならないことがあった）。環境フォールバック cubemap の同様な密詰めアップロード。全回帰は未実行。

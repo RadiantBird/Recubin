@@ -16325,6 +16325,20 @@ int runActiveCameraRegression() {
     freeCamera->setRuntimeWorkspace(nullptr);
     expect(freeCamera->WorkspacePath.empty() && !freeCamera->getReferencedWorkspace(),
            "nil clears both Workspace reference sources");
+    const CFrame focusedPose(Vector3(11, 12, 13), freeCamera->getCFrame().Rotation);
+    user->setCameraCFrame(focusedPose);
+    user->processInput(nullptr, 1.0f / 60, true, true, false, false);
+    expect(freeCamera->getPosition() == focusedPose.Position,
+           "setCameraCFrame survives next input frame");
+    expect(user->cpos == focusedPose.Position,
+           "User.cpos follows Camera after setCameraCFrame");
+    const Vector3 cameraPosition = freeCamera->getPosition();
+    user->cpos = Vector3(99, 98, 97);
+    user->processInput(nullptr, 1.0f / 60, true, true, false, false);
+    expect(user->cpos == cameraPosition,
+           "cpos-only write is restored from active Camera");
+    expect(freeCamera->getPosition() == cameraPosition,
+           "cpos-only write does not move active Camera");
     return failures ? 1 : 0;
 }
 

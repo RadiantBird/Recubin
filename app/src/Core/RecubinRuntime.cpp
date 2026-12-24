@@ -338,8 +338,10 @@ bool Engine::step(float deltaSeconds) {
             }
             if (!m_impl->stopRequested &&
                 !(renderWorkspace ? m_impl->sdlScene->draw(*renderWorkspace, projection,
-                                        m_impl->user->cpos, m_impl->user->forward,
-                                        m_impl->user->up, SDL_SCENE_FOV_Y_DEGREES, m_impl->effectTime, *frame.command,
+                                        m_impl->user->getCameraCFrame().Position,
+                                        m_impl->user->getCameraCFrame().Rotation.getForward(),
+                                        m_impl->user->getCameraCFrame().Rotation.getUp(),
+                                        SDL_SCENE_FOV_Y_DEGREES, m_impl->effectTime, *frame.command,
                                         drawWidth, drawHeight, renderError, {},
                                         &m_impl->sdlSurfaceGui->layers())
                                   : m_impl->sdlScene->prepareNoSignal(drawWidth, drawHeight, renderError))) {
@@ -365,11 +367,12 @@ bool Engine::step(float deltaSeconds) {
                     static_cast<float>((std::max)(1, logicalWidth));
                 const float pixelScaleY = static_cast<float>(frameHeight) /
                     static_cast<float>((std::max)(1, logicalHeight));
+                const CFrame guiCamera = m_impl->user->getCameraCFrame();
                 const GameGuiRenderContext context = GameGuiDrawing::makeContext(
                     lockedArea.x / pixelScaleX, lockedArea.y / pixelScaleY,
                     lockedArea.w / pixelScaleX, lockedArea.h / pixelScaleY,
-                    m_impl->user->cpos, m_impl->user->forward,
-                    m_impl->user->right, m_impl->user->up,
+                    guiCamera.Position, guiCamera.Rotation.getForward(),
+                    guiCamera.Rotation.getRight(), guiCamera.Rotation.getUp(),
                     static_cast<float>(drawWidth) / drawHeight, true);
                 bool activated = false;
                 ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);

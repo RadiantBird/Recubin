@@ -57,6 +57,7 @@ struct SdlBasicCube {
     bool doubleSided = false;
     bool castShadow = true;
     bool receiveShadow = true;
+    bool nearestFace = false;
 };
 
 struct SdlCloudDraw {
@@ -82,7 +83,8 @@ struct SdlSkyboxSource {
 };
 
 SDL_GPUTexture* uploadSdlRgbaTexture(SDL_GPUDevice& device, unsigned width, unsigned height,
-                                     std::span<const std::uint8_t> rgba, std::string& error);
+                                     std::span<const std::uint8_t> rgba, std::string& error,
+                                     bool generateMipmaps = false);
 
 class SdlBasicRenderer final {
 public:
@@ -103,7 +105,8 @@ public:
     bool releaseTexture(std::uint32_t handle, std::string& error);
     std::uint32_t uploadTexture(unsigned width, unsigned height,
                                 std::span<const std::uint8_t> rgba,
-                                std::string& error);
+                                std::string& error,
+                                bool generateMipmaps = true);
     // When supplying sky faces, place blended draws after all opaque draws.
     bool draw(SDL_GPUCommandBuffer& commandBuffer,
               unsigned width,
@@ -162,6 +165,8 @@ private:
     SDL_GPUShader* m_selectionOutlineFragmentShader = nullptr;
     SDL_GPUSampler* m_sampler = nullptr;
     SDL_GPUSampler* m_skySampler = nullptr;
+    SDL_GPUSampler* m_guiSampler = nullptr;
+    SDL_GPUSampler* m_canvasSampler = nullptr;
     SDL_GPUSampler* m_shadowSampler = nullptr;
     SDL_GPUSampler* m_selectionSampler = nullptr;
     SDL_GPUGraphicsPipeline* m_pipeline = nullptr;
