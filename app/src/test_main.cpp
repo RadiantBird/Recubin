@@ -74,6 +74,7 @@
 #include <stb_image.h>
 
 #include <Core/LuauEngine.hpp>
+#include <Core/RuntimeFrame.hpp>
 #include <Core/FileLoader.hpp>
 #include <Core/Packager.hpp>
 #include <Core/SelfCheck.hpp>
@@ -7502,6 +7503,32 @@ int runMultiWorkspaceRegression() {
     workspaceA->addChild(moveScript);
     expect(luau.execute(*moveScript) && user->getCharacterWorkspace() == workspaceB.get(),
            "Luau Character.Parent assignment moves Character workspace");
+
+    std::shared_ptr<Workspace> runtimeActive = workspaceA;
+    luau.setWorkspace(workspaceA);
+    RuntimeFrame::syncCharacterWorkspace(*user, runtimeActive, luau);
+    expect(runtimeActive.get() == workspaceB.get(),
+           "Runtime active Workspace follows Character.Parent in the same frame");
+    expect(runtimeActive && runtimeActive->getPhysicsEngine() == physicsB,
+           "Runtime Workspace follow rebinds Physics to the Character Workspace");
+    auto probeScript = std::make_shared<Script>();
+    probeScript->Name = "RuntimeWorkspaceProbe";
+    probeScript->Source = "if workspace ~= workspaceB then error('active workspace mismatch') end";
+    system->addChild(probeScript);
+    expect(luau.execute(*probeScript),
+           "Runtime Workspace follow rebinds Luau workspace");
+
+    character->setParent(nullptr);
+    RuntimeFrame::syncCharacterWorkspace(*user, runtimeActive, luau);
+    expect(user->getCharacterWorkspace() == nullptr && runtimeActive.get() == workspaceB.get(),
+           "Runtime keeps the active Workspace while Character is detached");
+    expect(user->moveCharacterToWorkspace(*workspaceA) &&
+               user->getCharacterWorkspace() == workspaceA.get(),
+           "Runtime Character can reattach before the next follow");
+    RuntimeFrame::syncCharacterWorkspace(*user, runtimeActive, luau);
+    expect(runtimeActive.get() == workspaceA.get() &&
+               runtimeActive->getPhysicsEngine() == physicsA,
+           "Runtime Workspace follow returns to the reattached Character Workspace");
 
     const std::uint64_t firstGeneration =
         replication.getWorkspaceGeneration();
