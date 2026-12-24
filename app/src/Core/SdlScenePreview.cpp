@@ -11,6 +11,7 @@
 #include <Core/RgbaImage.hpp>
 #include <Core/MeshDecalAtlas.hpp>
 #include <Core/SdlMeshDecalData.hpp>
+#include <Core/SdlMeshTextureData.hpp>
 #include <Core/SdlMaterialLighting.hpp>
 #include <Core/SdlSurfaceMarkDraw.hpp>
 #include <Core/SdlConstraintDraw.hpp>
@@ -24,6 +25,7 @@
 #include <Instances/Cylinder.hpp>
 #include <Instances/Sphere.hpp>
 #include <Instances/Skybox.hpp>
+#include <Instances/Texture.hpp>
 #include <Instances/TriangularPrism.hpp>
 #include <Instances/Wedge.hpp>
 #include <Util/Color4.hpp>
@@ -54,6 +56,7 @@
 #include <bit>
 #include <ranges>
 #include <array>
+#include <string_view>
 #include <cmath>
 #include <filesystem>
 #include <functional>
@@ -629,6 +632,7 @@ struct SdlLiveScene::State {
         std::vector<std::uint32_t> textures;
         std::vector<Vector3> sectionCenters;
         SdlMeshDecalData decalData;
+        SdlMeshTextureData textureData;
     };
     std::unordered_map<const BaseCube*, MeshCache> meshCache;
     struct DecalAtlas {
@@ -763,6 +767,87 @@ struct SdlLiveScene::State {
         atlas.used = true;
         cache.decalData.texture = atlas.texture;
         return true;
+    }
+
+    void refreshMeshTextures(MeshCube& mesh, MeshCache& cache) {
+        cache.textureData = {};
+        std::array<const Texture*, SDL_MESH_TEXTURE_FACE_COUNT> selected{};
+        std::array<std::string_view, SDL_MESH_TEXTURE_FACE_COUNT> selectedNames{};
+        std::array<bool, SDL_MESH_TEXTURE_FACE_COUNT> faceDecal{};
+        for (const auto& [name, child] : mesh.getChildren()) {
+            if (!child) {
+                RCBN_WARN("MeshCube face visual child is null: parent=" << mesh.getFullPath()
+                    << ", name=" << name);
+                continue;
+            }
+            if (child->IsA("Decal")) {
+                const auto& decal = *static_cast<const Decal*>(child.get());
+                if (decal.Mode != DecalMode::Face || decal.texturePath.empty()) {
+                    continue;
+                }
+                const int faceIndex = static_cast<int>(decal.face);
+                if (faceIndex < 0 || faceIndex >= static_cast<int>(SDL_MESH_TEXTURE_FACE_COUNT)) {
+                    RCBN_WARN("MeshCube Face Decal has invalid face index: child=" << decal.getFullPath()
+                        << ", face=" << faceIndex);
+                    continue;
+                }
+                faceDecal[static_cast<std::size_t>(faceIndex)] = true;
+                continue;
+            }
+            if (!child->IsA("Texture")) {
+                continue;
+            }
+            const auto& texture = *static_cast<const Texture*>(child.get());
+            const int faceIndex = static_cast<int>(texture.face);
+            if (faceIndex < 0 || faceIndex >= static_cast<int>(SDL_MESH_TEXTURE_FACE_COUNT)) {
+                RCBN_WARN("MeshCube Texture has invalid face index: child=" << texture.getFullPath()
+                    << ", face=" << faceIndex);
+                continue;
+            }
+            if (texture.texturePath.empty()) {
+                continue;
+            }
+            const auto face = static_cast<std::size_t>(faceIndex);
+            if (selected[face] && name >= selectedNames[face]) {
+                continue;
+            }
+            selected[face] = &texture;
+            selectedNames[face] = name;
+        }
+
+        const auto& minimum = cache.decalData.minimum;
+        const auto& maximum = cache.decalData.maximum;
+        const std::array<float, 3> extent = {
+            std::max(maximum[0] - minimum[0], 0.0001f),
+            std::max(maximum[1] - minimum[1], 0.0001f),
+            std::max(maximum[2] - minimum[2], 0.0001f)
+        };
+        const std::array<float, SDL_MESH_TEXTURE_FACE_COUNT> faceSizeU = {
+            mesh.Size.x * extent[0], mesh.Size.x * extent[0], mesh.Size.x * extent[0],
+            mesh.Size.x * extent[0], mesh.Size.z * extent[2], mesh.Size.z * extent[2]
+        };
+        const std::array<float, SDL_MESH_TEXTURE_FACE_COUNT> faceSizeV = {
+            mesh.Size.y * extent[1], mesh.Size.y * extent[1], mesh.Size.z * extent[2],
+            mesh.Size.z * extent[2], mesh.Size.y * extent[1], mesh.Size.y * extent[1]
+        };
+        for (std::size_t face = 0; face < SDL_MESH_TEXTURE_FACE_COUNT; ++face) {
+            if (faceDecal[face] || !selected[face]) {
+                continue;
+            }
+            const auto& texture = *selected[face];
+            const auto handle = resolveSceneImage(AssetPath::normalize(texture.texturePath));
+            if (!handle) {
+                continue;
+            }
+            auto& output = cache.textureData.faces[face];
+            output.texture = handle;
+            output.tint = {texture.Color.r, texture.Color.g, texture.Color.b, texture.Color.a};
+            output.uvScale = {
+                texture.StudsPerTileU > 0.0f ? faceSizeU[face] / texture.StudsPerTileU : 1.0f,
+                texture.StudsPerTileV > 0.0f ? faceSizeV[face] / texture.StudsPerTileV : 1.0f
+            };
+            cache.textureData.mask |= 1u << face;
+        }
     }
 
     bool refreshDecalAtlas(const std::vector<std::string>& paths, DecalAtlas& atlas,
@@ -1101,7 +1186,24 @@ bool SdlLiveScene::sync(Workspace& workspace, std::string& error) {
                               Matrix4::Scale(cube->Size.x, cube->Size.y, cube->Size.z);
         SdlBasicCube base;
         m_state->applyMaterial(*cube, base);
-        if (shape >= 0 && !m_state->collectFaceImages(*cube, error)) return false;
+        const bool fallbackMesh = mesh && mesh->isUsingFallback();
+        if ((shape >= 0 || fallbackMesh) && !m_state->collectFaceImages(*cube, error)) return false;
+        if (fallbackMesh) {
+            const auto faces = m_state->faceImages.find(cube);
+            if (faces != m_state->faceImages.end()) {
+                faces->second.material = {};
+                bool keep = false;
+                for (const auto& direct : faces->second.direct) {
+                    if (direct.handle) {
+                        keep = true;
+                        break;
+                    }
+                }
+                if (!keep) {
+                    m_state->faceImages.erase(faces);
+                }
+            }
+        }
         if (mesh && !mesh->isUsingFallback() && !mesh->cpuVertices().empty() &&
             !mesh->cpuIndices().empty()) {
             active.insert(cube);
@@ -1147,7 +1249,9 @@ bool SdlLiveScene::sync(Workspace& workspace, std::string& error) {
                 cache = std::move(replacement);
             }
             if (!m_state->refreshMeshDecals(*mesh, cache, error)) return false;
-            if (cache.decalData.count) base.meshDecals = &cache.decalData;
+            m_state->refreshMeshTextures(*mesh, cache);
+            base.meshDecals = &cache.decalData;
+            if (cache.textureData.mask) base.meshTextures = &cache.textureData;
             const auto geometry = cache.handle;
             const auto sections = mesh->cpuMaterialSections();
             if (sections.empty()) {
@@ -1301,7 +1405,7 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
     const Matrix4 cameraTranslation = Matrix4::Translate(cameraPosition.x, cameraPosition.y,
                                                           cameraPosition.z);
     const Matrix4 cameraRelativeProjection = viewProjection * cameraTranslation;
-    const auto append = [&](const State::MeshDraw& mesh) {
+    const auto append = [&](const State::MeshDraw& mesh) -> bool {
         auto draw = mesh.draw;
         std::copy_n(mesh.model.m, 16, draw.modelMatrix.begin());
         const Matrix4 mvp = viewProjection * mesh.model;
@@ -1324,7 +1428,18 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
         }
         const auto faces = m_state->faceImages.find(mesh.owner);
         if (surfaces || faces != m_state->faceImages.end()) {
-            const auto shape = static_cast<std::size_t>(primitiveShape(*mesh.owner));
+            int faceShape = primitiveShape(*mesh.owner);
+            const auto* fallbackMesh = dynamic_cast<const MeshCube*>(mesh.owner);
+            const bool useCubeFaces = fallbackMesh && fallbackMesh->isUsingFallback();
+            if (useCubeFaces) {
+                faceShape = 0;
+            }
+            if (faceShape < 0) {
+                error = "Face images were collected for a shape without face ranges: " +
+                        mesh.owner->getFullPath();
+                return false;
+            }
+            const auto shape = static_cast<std::size_t>(faceShape);
             if (shape == 0) draw.geometry = m_state->cubeFaces;
             const auto& ranges = m_state->primitiveFaces[shape];
             for (std::size_t face = 0; face < 6; ++face) {
@@ -1341,7 +1456,7 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
                         if (surfaces) (*surfaces)[face] = nullptr;
                         surface = nullptr;
                     } else if (!surface) {
-                        image = direct.handle ? direct : faces->second.material[face];
+                        image = direct.handle || useCubeFaces ? direct : faces->second.material[face];
                     }
                 }
                 draw.surfaceTexture = surface;
@@ -1351,9 +1466,10 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
                 draw.nearestFace = image.canvas;
                 draws.push_back(draw);
             }
-            return;
+            return true;
         }
         draws.push_back(draw);
+        return true;
     };
     auto& transparent = m_state->transparent;
     transparent.clear();
@@ -1366,8 +1482,8 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
                 return false;
             }
             transparent.push_back({&mesh, nullptr, depth});
-        } else {
-            append(mesh);
+        } else if (!append(mesh)) {
+            return false;
         }
     }
     if (!collectCelestialSpheres(workspace, cameraRelativeProjection, cameraForward,
@@ -1389,7 +1505,9 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
     std::ranges::stable_sort(transparent, std::greater{}, &State::TransparentDraw::depth);
     for (const auto& draw : transparent) {
         if (draw.mesh) {
-            append(*draw.mesh);
+            if (!append(*draw.mesh)) {
+                return false;
+            }
         } else if (draw.celestial) {
             draws.push_back(draw.celestial->draw);
         }

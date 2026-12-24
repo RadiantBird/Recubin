@@ -827,7 +827,7 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
     fi.entrypoint = "PSMain";
     fi.format = format;
     fi.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-    fi.num_samplers = 11;
+    fi.num_samplers = 17;
     fi.num_uniform_buffers = 2;
     m_fragmentShader = SDL_CreateGPUShader(&device, &fi);
     if (!m_fragmentShader) {
@@ -2253,6 +2253,20 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
                 if (!decalTexture) {
                     return false;
                 }
+                std::array<SDL_GPUTexture*, SDL_MESH_TEXTURE_FACE_COUNT> meshFaceTextures{};
+                meshFaceTextures.fill(m_whiteTexture);
+                if (cube.meshTextures != nullptr) {
+                    for (std::uint32_t face = 0; face < SDL_MESH_TEXTURE_FACE_COUNT; ++face) {
+                        if ((cube.meshTextures->mask & (1u << face)) == 0) {
+                            continue;
+                        }
+                        const auto faceTexture = resolveTexture(cube.meshTextures->faces[face].texture, error);
+                        if (!faceTexture) {
+                            return false;
+                        }
+                        meshFaceTextures[face] = faceTexture;
+                    }
+                }
                 const auto roughnessTexture = resolveTexture(cube.materialRoughnessMap, error);
                 const auto metallicTexture = resolveTexture(cube.materialMetallicMap, error);
                 const auto normalTexture = resolveTexture(cube.materialNormalMap, error);
@@ -2273,7 +2287,7 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
                     error = "SdlBasicRenderer: overlay sampler is unavailable";
                     return false;
                 }
-                const std::array<SDL_GPUTextureSamplerBinding, 11> samplerBindings = {
+                const std::array<SDL_GPUTextureSamplerBinding, 17> samplerBindings = {
                     SDL_GPUTextureSamplerBinding{texture, m_sampler},
                     SDL_GPUTextureSamplerBinding{shadows ? m_shadowTargets[0] : m_whiteTexture, m_shadowSampler},
                     SDL_GPUTextureSamplerBinding{overlayTexture, overlaySampler},
@@ -2287,7 +2301,13 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
                                                      : m_environmentFallbackCubemap,
                                                  m_environmentPrefilterSampler},
                     SDL_GPUTextureSamplerBinding{shadows ? m_shadowTargets[1] : m_whiteTexture, m_shadowSampler},
-                    SDL_GPUTextureSamplerBinding{shadows ? m_shadowTargets[2] : m_whiteTexture, m_shadowSampler}};
+                    SDL_GPUTextureSamplerBinding{shadows ? m_shadowTargets[2] : m_whiteTexture, m_shadowSampler},
+                    SDL_GPUTextureSamplerBinding{meshFaceTextures[0], m_sampler},
+                    SDL_GPUTextureSamplerBinding{meshFaceTextures[1], m_sampler},
+                    SDL_GPUTextureSamplerBinding{meshFaceTextures[2], m_sampler},
+                    SDL_GPUTextureSamplerBinding{meshFaceTextures[3], m_sampler},
+                    SDL_GPUTextureSamplerBinding{meshFaceTextures[4], m_sampler},
+                    SDL_GPUTextureSamplerBinding{meshFaceTextures[5], m_sampler}};
                 SDL_BindGPUFragmentSamplers(pass, 0, samplerBindings.data(),
                                             static_cast<Uint32>(samplerBindings.size()));
             } else {
@@ -2317,7 +2337,7 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
                 SDL_PushGPUFragmentUniformData(&commandBuffer, 0, shadowParams.data(),
                                                sizeof(shadowParams));
             } else {
-                std::array<float, 24 + SDL_MESH_DECAL_LIMIT * 8> fragmentParams = {
+                std::array<float, 24 + SDL_MESH_DECAL_LIMIT * 8 + 4 + SDL_MESH_TEXTURE_FACE_COUNT * 8> fragmentParams = {
                     (shadows && cube.receiveShadow) ? 1.0f : 0.0f,
                     cube.faceTexture != 0 ? 2.0f : (cube.surfaceTexture ? 1.0f : 0.0f),
                     cube.alphaThreshold,
@@ -2359,6 +2379,19 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
                 if (cube.materialNormalMap != 0) materialFlags |= 8u;
                 if (cube.unlit) materialFlags |= 16u;
                 fragmentParams[23] = static_cast<float>(materialFlags);
+                constexpr std::size_t meshTextureBase = 24 + SDL_MESH_DECAL_LIMIT * 8;
+                if (cube.meshTextures != nullptr) {
+                    fragmentParams[meshTextureBase] = static_cast<float>(cube.meshTextures->mask);
+                    for (std::size_t face = 0; face < SDL_MESH_TEXTURE_FACE_COUNT; ++face) {
+                        const auto& meshFace = cube.meshTextures->faces[face];
+                        const std::size_t tintOffset = meshTextureBase + 4 + face * 4;
+                        const std::size_t scaleOffset = meshTextureBase + 4 + SDL_MESH_TEXTURE_FACE_COUNT * 4 + face * 4;
+                        std::copy(meshFace.tint.begin(), meshFace.tint.end(),
+                                  fragmentParams.begin() + tintOffset);
+                        fragmentParams[scaleOffset] = meshFace.uvScale[0];
+                        fragmentParams[scaleOffset + 1] = meshFace.uvScale[1];
+                    }
+                }
                 SDL_PushGPUFragmentUniformData(&commandBuffer, 0, fragmentParams.data(),
                                                sizeof(fragmentParams));
             }
