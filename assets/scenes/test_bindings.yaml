@@ -78,7 +78,7 @@ Root:
                 Position: [0, 0, 0]
                 Size: [1, 1, 1]
                 Rotation: [0, 0, 0, 1]
-                ContentPath: assets/sound/Flight of the Bumblebee.mp3
+                ContentPath: assets/audio/binding_test_tone.wav
                 Looped: false
                 SoundGroup: SFX
                 AutoPlay: false

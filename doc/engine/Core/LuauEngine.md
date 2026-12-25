@@ -24,6 +24,14 @@ Systemの拡張権限に応じてRuntimeFileSystemをバインドする。`TextF
 
 Luau スクリプティングランタイム。C++ の Instance 階層を Luau 側に公開し、コルーチンベースの `wait()` に対応する。
 
+## コンパイル
+
+スクリプトは `LuauCompile::compile` で bytecode にする。既定の最適化レベルは 2。実行時は `luaL_sandboxthread` で `safeenv` になるため、`Global.Field` は `GETIMPORT` でロード時に一度だけ解決されうる。
+
+ライブ値、またはアクセスごとに新しい値を返すフィールドを持つグローバルは `mutableGlobals` に入れる。対象は Instance グローバル（`workspace`、`script`、`System`、`system`、`User`、`ChatService`、`setGlobalInstance` 名）と `Vector3`。`Vector3.zero` はアクセスごとに独立した mutable userdata を返す。
+
+エンジンが上書きした `assert` と `tostring` は `disabledBuiltins` に入れ、`safeenv` 下の FASTCALL で Luau 組み込みへ飛ばないようにする。Packager も同じ規則でコンパイルし、対象シーンの Workspace 名を `mutableGlobals` に渡す。
+
 ## メンバ変数
 
 | 変数 | 型 | 説明 |

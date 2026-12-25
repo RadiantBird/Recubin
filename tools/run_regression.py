@@ -429,7 +429,7 @@ def main() -> int:
         sound_scene = Path(tmp_dir) / "test_bindings_sound.yaml"
         sound_source = (ROOT_DIR / "assets/scenes/test_bindings.yaml").read_text(encoding="utf-8")
         sound_scene.write_text(sound_source.replace(
-            "assets/sound/Flight of the Bumblebee.mp3",
+            "assets/audio/binding_test_tone.wav",
             windows_process_path(sound_path)), encoding="utf-8")
 
         print(f"[INFO] Generating all-instances scene via {editor_exe.name} --gen-test-scene ...")

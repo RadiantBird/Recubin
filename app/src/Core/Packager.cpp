@@ -117,6 +117,7 @@ static bool copyDirectoryWithoutAutosave(const fs::path& src, const fs::path& ds
 // Compile a .luau/.luar source file to .luauc bytecode in-process. Returns output path, or "" on failure.
 // .luar is first transpiled to Luau (resolving !include), so the packaged game needs no Luar DLL.
 static std::string compileLuauInProc(const fs::path& src, const fs::path& dstDir,
+                                      const std::vector<std::string>& extraMutableGlobals,
                                       std::function<void(const std::string&)>& log) {
     std::error_code ec;
     fs::create_directories(dstDir, ec);
@@ -137,7 +138,7 @@ static std::string compileLuauInProc(const fs::path& src, const fs::path& dstDir
     }
 
     size_t bytecodeSize = 0;
-    char* bytecode = LuauCompile::compile(source, bytecodeSize);
+    char* bytecode = LuauCompile::compile(source, bytecodeSize, extraMutableGlobals);
 
     // First byte == 0 means compile error; rest of buffer is the error message
     if (!bytecode || bytecodeSize == 0 || (unsigned char)bytecode[0] == 0) {
@@ -358,6 +359,35 @@ static std::string findLegacyWalkContentPath(const YAML::Node& sceneNode) {
     const YAML::Node walk = findYamlMapValue(animations, "r6_walk");
     const YAML::Node contentPath = findYamlMapValue(walk, "ContentPath");
     return contentPath.IsScalar() ? contentPath.as<std::string>() : std::string();
+}
+
+static void collectWorkspaceGlobalNames(const YAML::Node& node, std::vector<std::string>& names) {
+    if (!node) {
+        return;
+    }
+    if (node.IsMap()) {
+        const YAML::Node className = findYamlMapValue(node, "ClassName");
+        if (className.IsScalar() && className.as<std::string>("") == "Workspace") {
+            const YAML::Node nameNode = findYamlMapValue(node, "Name");
+            std::string workspaceName = "Workspace";
+            if (nameNode.IsScalar()) {
+                workspaceName = nameNode.as<std::string>();
+            }
+            if (!workspaceName.empty() &&
+                std::find(names.begin(), names.end(), workspaceName) == names.end()) {
+                names.push_back(workspaceName);
+            }
+        }
+        for (auto it = node.begin(); it != node.end(); ++it) {
+            collectWorkspaceGlobalNames(it->second, names);
+        }
+        return;
+    }
+    if (node.IsSequence()) {
+        for (const auto& child : node) {
+            collectWorkspaceGlobalNames(child, names);
+        }
+    }
 }
 
 #ifdef __APPLE__
@@ -954,6 +984,9 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
     const fs::path assetBaseDirectory =
         AssetPath::sceneAssetBaseDirectory(AssetPath::toStored(scenePath), assetRoot);
 
+    std::vector<std::string> workspaceGlobalNames;
+    collectWorkspaceGlobalNames(sceneNode, workspaceGlobalNames);
+
     // Collect all asset paths referenced in the scene
     std::vector<std::string> rawPaths;
     std::vector<std::string> rawDirPaths;
@@ -1004,7 +1037,7 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
 
         if (isScript(rawPath)) {
             fs::path dstDir = reserveScriptDirectory(usedDestinations, gameDir / "assets/scripts", src);
-            std::string compiled = compileLuauInProc(src, dstDir, log);
+            std::string compiled = compileLuauInProc(src, dstDir, workspaceGlobalNames, log);
             if (!compiled.empty()) {
                 fs::path rel = fs::relative(AssetPath::fromStored(compiled), gameDir, ec);
                 const std::string storedRel = AssetPath::toStored(rel);

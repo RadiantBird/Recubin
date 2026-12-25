@@ -5,9 +5,11 @@
 
 // Luauスクリプトのコンパイル共通処理（LuauEngineとPackagerで共有する）。
 //
-// `workspace.Gravity` のように「グローバルのフィールド読み取り」は、既定のコンパイルだと
-// ロード時に一度だけ解決されて定数化(import最適化)され、以後__indexが呼ばれず値が古いままになる。
-// エンジンがInstanceを公開するグローバルはmutableGlobalsに登録し、この最適化を無効にする。
+// 既定の最適化は 2。スクリプト実行は luaL_sandboxthread で safeenv になるため、
+// Global.Field は GETIMPORT でロード時に一度だけ解決され、以後 __index が呼ばれない。
+// ライブ値や、アクセスごとに新しい値を返すフィールドを持つグローバルは
+// mutableGlobals に登録し、この import 最適化を無効にする。
+// エンジンが上書きした assert / tostring は disabledBuiltins で FASTCALL しない。
 namespace LuauCompile {
 
 // エンジンが常にInstanceを公開するグローバル名。

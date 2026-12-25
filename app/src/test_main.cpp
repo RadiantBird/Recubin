@@ -129,6 +129,7 @@
 #include <Util/AssetGuard.hpp>
 #include <Util/PngWriter.hpp>
 #include <Util/AssetPath.hpp>
+#include <Util/LuauCompile.hpp>
 #include <Util/RuntimeContentRoot.hpp>
 #include <Util/Platform.hpp>
 #include <Util/IPlatform.hpp>
@@ -13210,6 +13211,105 @@ static int runSceneHierarchyGroupingRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+static int runLuauOptimizeRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const std::string& message) {
+        std::cout << "[LuauOptimize] " << (condition ? "PASS: " : "FAIL: ")
+                  << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto workspace = std::make_shared<Workspace>();
+    workspace->Name = "Arena";
+    LuauEngine engine;
+    engine.setWorkspace(workspace);
+    engine.setGlobalInstance("Arena", workspace);
+
+    auto runSource = [&](const std::string& name, const std::string& source, bool precompiled) {
+        auto script = std::make_shared<Script>();
+        script->Name = name;
+        script->Source = source;
+        script->isPrecompiled = precompiled;
+        workspace->addChild(script);
+        const bool started = engine.execute(*script);
+        expect(started && script->Completed && !script->Aborted, name);
+    };
+
+    runSource(
+        "Vector3ZeroIndependent",
+        "local a = Vector3.zero "
+        "local b = Vector3.zero "
+        "assert(not rawequal(a, b), 'Vector3.zero must return independent userdata') "
+        "a:set(1, 2, 3) "
+        "assert(b.x == 0 and b.y == 0 and b.z == 0, 'mutating one Vector3.zero must not change another')",
+        false);
+    runSource(
+        "Vector3ZeroOptimize0",
+        "--!optimize 0\n"
+        "local a = Vector3.zero "
+        "local b = Vector3.zero "
+        "assert(not rawequal(a, b), 'Vector3.zero must stay independent at optimize 0') "
+        "a:set(4, 5, 6) "
+        "assert(b.x == 0 and b.y == 0 and b.z == 0, 'optimize 0 must keep Vector3.zero independent')",
+        false);
+    runSource(
+        "WorkspaceGravityLiveRead",
+        "workspace.Gravity = Vector3.new(0, -20, 0) "
+        "assert(math.abs(workspace.Gravity.y + 20) < 0.01, 'workspace.Gravity must observe the latest value')",
+        false);
+    runSource(
+        "TableTostringOverride",
+        "local nested = { label = 'outer', nested = { count = 2 } } "
+        "local text = tostring(nested) "
+        "assert(string.find(text, 'outer', 1, true) ~= nil, 'tostring must use the Recubin table formatter') "
+        "assert(string.find(text, 'count', 1, true) ~= nil, 'tostring must include nested table fields')",
+        false);
+
+    const auto root = std::filesystem::temp_directory_path() /
+        ("recubin_luau_optimize_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    std::filesystem::create_directories(root, ec);
+    engine.setRuntimeFileSystem(std::make_shared<RuntimeFileSystem>(true, root));
+    const auto seedPath = root / "seed.txt";
+    {
+        std::ofstream seed(seedPath, std::ios::binary);
+        seed << "seed";
+    }
+    auto textFile = std::make_shared<TextFile>();
+    textFile->Path = seedPath.string();
+    textFile->Name = "SaveData";
+    workspace->addChild(textFile);
+    engine.setGlobalInstance("SaveData", textFile);
+    runSource(
+        "SaveDataContentLiveRead",
+        "assert(SaveData.Content == 'seed', 'SaveData.Content must read the seed') "
+        "SaveData.Content = 'overlay' "
+        "assert(SaveData.Content == 'overlay', 'SaveData.Content must observe the overlay')",
+        false);
+
+    const std::string packagedSource =
+        "Arena.Gravity = Vector3.new(0, -9, 0) "
+        "assert(math.abs(Arena.Gravity.y + 9) < 0.01, 'Workspace name global must observe the latest Gravity')";
+    size_t bytecodeSize = 0;
+    char* bytecode = LuauCompile::compile(packagedSource, bytecodeSize, {"Arena"});
+    const bool compiled = bytecode && bytecodeSize > 0 && static_cast<unsigned char>(bytecode[0]) != 0;
+    expect(compiled, "Packager-equivalent compile accepts the Workspace name global");
+    if (compiled) {
+        runSource(
+            "PackagedWorkspaceNameLiveRead",
+            std::string(bytecode, bytecodeSize),
+            true);
+    } else if (bytecode && bytecodeSize > 1) {
+        std::cout << "[LuauOptimize] compile error: " << std::string(bytecode + 1, bytecodeSize - 1) << '\n';
+    }
+    if (bytecode) {
+        free(bytecode);
+    }
+
+    std::filesystem::remove_all(root, ec);
+    return failures == 0 ? 0 : 1;
+}
+
 static int runSystemExtensionRegression() {
     int failures = 0;
     auto expect = [&](bool condition, const std::string& message) {
@@ -21832,6 +21932,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--default-camera-mode-regression", runDefaultCameraModeRegression),
         REG("--scene-load-transaction-regression", runSceneLoadTransactionRegression),
         REG("--system-extension-regression", runSystemExtensionRegression),
+        REG("--luau-optimize-regression", runLuauOptimizeRegression),
         REG("--collision-group-regression", runCollisionGroupRegression),
         REG("--program-ipc-regression", runProgramIpcRegression),
         REG("--scene-hierarchy-grouping-regression", runSceneHierarchyGroupingRegression),
