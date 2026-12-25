@@ -3,22 +3,21 @@ recubin:
   version: 0
 Root:
   Properties:
-    MaxClonesPerFrame: 1000
-    MaxRestartsPerFrame: 100
-    ScriptLoopTimeoutSeconds: 2
     BaseResolution: [1920, 1080]
     UseNetwork: false
-    ApplicationId: 4e8470e0-299b-431e-9875-b17e26aa9760
+    NetworkInterpolationDelay: 0.1
     EnableIOAPI: false
     EnableIPCAPI: false
     EnableExternalFileAccess: false
+    EnableExecutingProcess: false
+    ProcessWatchdogTimeoutSeconds: 2
+    AutoSpawnPlayerCharacter: true
+    MaxClonesPerFrame: 1000
+    MaxRestartsPerFrame: 100
+    MaxTasksPerFrame: 1000
+    ScriptLoopTimeoutSeconds: 2
     DefaultCameraMode: Character
   Children:
-    - ClassName: Script
-      Name: Portal
-      Properties:
-        ContentPath: C:\Users\Ryarta\Documents\Recubin\scripts\Portal.luau
-        Enabled: true
     - ClassName: Users
       Name: Users
       Children:
@@ -27,16 +26,11 @@ Root:
           Properties:
             ControlMode: Free
             Speed: 0.25
-            RotationSpeed: 1
-            MouseRotationSpeed: 0.15
             CharacterSmoothing: 0.15
             MovementInputEnabled: true
             CameraInputEnabled: true
             HotkeyInputEnabled: true
             ToolInputEnabled: true
-            CameraDistance: 10
-            ZoomSpeed: 0.1
-            MouseZoomSpeed: 1
             CursorType: Default
             CursorImages:
               - Type: Type1
@@ -82,12 +76,28 @@ Root:
           Children:
             - ClassName: Folder
               Name: Inventory
+            - ClassName: Camera
+              Name: Camera
+              Properties:
+                Position: [0, -2, 5]
+                Size: [1, 1, 1]
+                Rotation: [0, 0, 0, 1]
+                RotationSpeed: 1
+                MouseRotationSpeed: 0.15
+                CameraDistance: 10
+                ZoomSpeed: 0.1
+                MouseZoomSpeed: 1
+                FirstPersonThreshold: 1.5
+                MinCameraDistance: 0.5
+                CtrlLockOffsetDistance: 2
+                Workspace: Frontrooms
     - ClassName: Workspace
       Name: Backrooms
       Properties:
         Gravity: [0, -196.20001, 0]
         Wind: [0, 0, 0]
         PhysicsEnabled: true
+        PhysicsSubsteps: 8
       Children:
         - ClassName: Cube
           Name: Button
@@ -96,19 +106,22 @@ Root:
             Size: [4, 1, 2]
             Rotation: [0, 0, 0, 1]
             Color: [0.29230767, 0.29230767, 0.29230767, 1]
-            Anchored: true
-            CanCollide: true
             CastShadow: true
             ShadowMode: Normal
             Unlit: false
-            Locked: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: true
+            CanCollide: true
+            CanTouch: true
             MassDensity: 1
             CCDMode: Default
-            LockFlags: []
             MaterialType: 0
             StaticFriction: 0.5
             DynamicFriction: 0.5
             Restitution: 0.1
+            Locked: false
+            LockFlags: []
           Children:
             - ClassName: ProximityPrompt
               Name: Prompt
@@ -119,6 +132,9 @@ Root:
                 Visible: true
                 BackgroundColor: [0.08, 0.08, 0.08, 0.85]
                 ZIndex: 0
+                FontSize: 0
+                UseFontFile: false
+                Font: Default
                 Mode: Parallel
                 SizeMode: Screen
                 Offset: [0, 0, 0]
@@ -128,12 +144,6 @@ Root:
                 Enabled: true
                 ActionText: Interact
                 ObjectText: ???
-        - ClassName: Lighting
-          Name: Lighting
-          Properties:
-            Direction: [1, -1, -1]
-            Brightness: 1
-            Color: [1, 1, 1, 1]
         - ClassName: Cube
           Name: Cube
           Properties:
@@ -141,19 +151,22 @@ Root:
             Size: [1024, 1, 1024]
             Rotation: [0, 0, 0, 1]
             Color: [0.1008284, 0.23050942, 0.65538466, 1]
-            Anchored: true
-            CanCollide: true
             CastShadow: true
             ShadowMode: Normal
             Unlit: false
-            Locked: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: true
+            CanCollide: true
+            CanTouch: true
             MassDensity: 1
             CCDMode: Default
-            LockFlags: []
             MaterialType: 0
             StaticFriction: 0.5
             DynamicFriction: 0.5
             Restitution: 0.1
+            Locked: false
+            LockFlags: []
         - ClassName: Cube
           Name: Cube1
           Properties:
@@ -161,27 +174,51 @@ Root:
             Size: [1, 1, 1]
             Rotation: [0, 0, 0, 1]
             Color: [1, 1, 1, 1]
-            Anchored: false
-            CanCollide: true
             CastShadow: true
             ShadowMode: Normal
             Unlit: false
-            Locked: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: false
+            CanCollide: true
+            CanTouch: true
             MassDensity: 1
             CCDMode: Default
-            LockFlags: []
             MaterialType: 0
             StaticFriction: 0.5
             DynamicFriction: 0.5
             Restitution: 0.1
-    - ClassName: PathfindingService
-      Name: PathfindingService
+            Locked: false
+            LockFlags: []
+        - ClassName: Lighting
+          Name: Lighting
+          Properties:
+            Brightness: 1
+            Color: [1, 1, 1, 1]
+            ShadowDistance: 160
+            ShadowFadeDistance: 20
+        - ClassName: Sun
+          Name: Sun
+          Properties:
+            Angle: [135, 35.26439]
+            Color: [1, 0.95, 0.8, 1]
+            Distance: 1000
+            GlowIntensity: 0
+            GlowRadius: 6
+            VeilIntensity: 0
+            VeilFalloff: 6
+            SpikeIntensity: 0
+            SpikeCount: 4
+            SpikeLength: 12
+            SpikeRotation: 0
+            HorizonFade: true
     - ClassName: Workspace
       Name: Frontrooms
       Properties:
         Gravity: [0, -196.20001, 0]
         Wind: [0, 0, 0]
         PhysicsEnabled: true
+        PhysicsSubsteps: 8
       Children:
         - ClassName: Cube
           Name: Button
@@ -190,19 +227,22 @@ Root:
             Size: [4, 1, 2]
             Rotation: [0, 0, 0, 1]
             Color: [0.29230767, 0.29230767, 0.29230767, 1]
-            Anchored: true
-            CanCollide: true
             CastShadow: true
             ShadowMode: Normal
             Unlit: false
-            Locked: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: true
+            CanCollide: true
+            CanTouch: true
             MassDensity: 1
             CCDMode: Default
-            LockFlags: []
             MaterialType: 0
             StaticFriction: 0.5
             DynamicFriction: 0.5
             Restitution: 0.1
+            Locked: false
+            LockFlags: []
           Children:
             - ClassName: ProximityPrompt
               Name: Prompt
@@ -213,6 +253,9 @@ Root:
                 Visible: true
                 BackgroundColor: [0.08, 0.08, 0.08, 0.85]
                 ZIndex: 0
+                FontSize: 0
+                UseFontFile: false
+                Font: Default
                 Mode: Parallel
                 SizeMode: Screen
                 Offset: [0, 0, 0]
@@ -222,12 +265,6 @@ Root:
                 Enabled: true
                 ActionText: Interact
                 ObjectText: ???
-        - ClassName: Lighting
-          Name: Lighting
-          Properties:
-            Direction: [1, -1, -1]
-            Brightness: 1
-            Color: [1, 1, 1, 1]
         - ClassName: Cube
           Name: Cube
           Properties:
@@ -235,19 +272,22 @@ Root:
             Size: [1024, 1, 1024]
             Rotation: [0, 0, 0, 1]
             Color: [0.1759068, 0.65538466, 0.1008284, 1]
-            Anchored: true
-            CanCollide: true
             CastShadow: true
             ShadowMode: Normal
             Unlit: false
-            Locked: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: true
+            CanCollide: true
+            CanTouch: true
             MassDensity: 1
             CCDMode: Default
-            LockFlags: []
             MaterialType: 0
             StaticFriction: 0.5
             DynamicFriction: 0.5
             Restitution: 0.1
+            Locked: false
+            LockFlags: []
         - ClassName: SpawnLocation
           Name: SpawnLocation
           Properties:
@@ -255,17 +295,59 @@ Root:
             Size: [8, 1, 8]
             Rotation: [0, 0, 0, 1]
             Color: [1, 1, 1, 1]
-            Anchored: true
-            CanCollide: true
             CastShadow: true
             ShadowMode: Normal
             Unlit: false
-            Locked: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: true
+            CanCollide: true
+            CanTouch: true
             MassDensity: 1
             CCDMode: Default
-            LockFlags: []
             MaterialType: 0
             StaticFriction: 0.5
             DynamicFriction: 0.5
             Restitution: 0.1
+            Locked: false
+            LockFlags: []
             Enabled: true
+        - ClassName: Lighting
+          Name: Lighting
+          Properties:
+            Brightness: 1
+            Color: [1, 1, 1, 1]
+            ShadowDistance: 160
+            ShadowFadeDistance: 20
+        - ClassName: Sun
+          Name: Sun
+          Properties:
+            Angle: [135, 35.26439]
+            Color: [1, 0.95, 0.8, 1]
+            Distance: 1000
+            GlowIntensity: 0
+            GlowRadius: 6
+            VeilIntensity: 0
+            VeilFalloff: 6
+            SpikeIntensity: 0
+            SpikeCount: 4
+            SpikeLength: 12
+            SpikeRotation: 0
+            HorizonFade: true
+    - ClassName: Script
+      Name: Portal
+      Properties:
+        Enabled: true
+        ContentPath: C:/Users/Ryarta/Documents/Recubin/scripts/Portal.luau
+        ScriptExtension: Luau
+    - ClassName: MaterialService
+      Name: MaterialService
+    - ClassName: PathfindingService
+      Name: PathfindingService
+      Properties:
+        AgentRadius: 1
+        AgentHeight: 5
+        AgentMaxClimb: 0.6
+        AgentMaxSlope: 50
+        MaxJumpDistance: 6
+        MaxJumpHeight: 4

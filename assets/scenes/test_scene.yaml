@@ -723,13 +723,6 @@ Root:
             Restitution: 0.1
             Locked: false
             LockFlags: []
-          Children:
-            - ClassName: Process
-              Name: Process
-              Properties:
-                ContentPath: C:/Users/Ryarta/Documents/Recubin/scripts/ProcessShowcase.cpp
-                Enabled: true
-                DllPath: C:/Users/Ryarta/Documents/Recubin/build/windows/x64/release/RecubinProcessShowcase.dll
         - ClassName: Cube
           Name: Cube
           Properties:

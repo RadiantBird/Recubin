@@ -23,5 +23,6 @@
         "**/tools/package.lua",
         "**/definitions/xmake.lua"
     ],
-    "luau-lsp.sourcemap.enabled": false
+    "luau-lsp.sourcemap.enabled": false,
+    "C_Cpp.default.compilerPath": "cl.exe"
 }
