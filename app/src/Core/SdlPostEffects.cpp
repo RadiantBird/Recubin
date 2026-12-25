@@ -44,6 +44,59 @@ std::string sdlError(const char* operation) {
     return result;
 }
 
+constexpr Uint32 SDL_GPU_MAX_SAMPLERS_PER_STAGE = 16;
+
+SDL_GPUShader* createGpuShader(SDL_GPUDevice& device, const SDL_GPUShaderCreateInfo& info,
+                               std::string_view label, std::string& error) {
+    if (info.num_samplers > SDL_GPU_MAX_SAMPLERS_PER_STAGE) {
+        error = "SdlPostEffects: " + std::string(label) + " sampler count " +
+                std::to_string(info.num_samplers) + " exceeds SDL GPU limit " +
+                std::to_string(SDL_GPU_MAX_SAMPLERS_PER_STAGE);
+        RCBN_WARN(error);
+        return nullptr;
+    }
+    SDL_ClearError();
+    SDL_GPUShader* shader = SDL_CreateGPUShader(&device, &info);
+    if (!shader) {
+        error = sdlError(("SDL_CreateGPUShader(" + std::string(label) + ")").c_str());
+        RCBN_WARN(error);
+        return nullptr;
+    }
+    return shader;
+}
+
+bool bindFragmentSamplers(SDL_GPURenderPass* pass, Uint32 firstSlot,
+                          const SDL_GPUTextureSamplerBinding* bindings, Uint32 count,
+                          std::string_view label, std::string& error) {
+    if (!pass) {
+        error = "SdlPostEffects: " + std::string(label) + " fragment sampler bind has no pass";
+        RCBN_WARN(error);
+        return false;
+    }
+    if (count > 0 && !bindings) {
+        error = "SdlPostEffects: " + std::string(label) + " fragment sampler bindings are null";
+        RCBN_WARN(error);
+        return false;
+    }
+    if (firstSlot + count > SDL_GPU_MAX_SAMPLERS_PER_STAGE) {
+        error = "SdlPostEffects: " + std::string(label) + " fragment sampler bind first_slot=" +
+                std::to_string(firstSlot) + " count=" + std::to_string(count) +
+                " exceeds SDL GPU limit " + std::to_string(SDL_GPU_MAX_SAMPLERS_PER_STAGE);
+        RCBN_WARN(error);
+        return false;
+    }
+    SDL_ClearError();
+    SDL_BindGPUFragmentSamplers(pass, firstSlot, bindings, count);
+    const char* detail = SDL_GetError();
+    if (detail != nullptr && detail[0] != '\0') {
+        error = "SdlPostEffects: " + std::string(label) + " SDL_BindGPUFragmentSamplers first_slot=" +
+                std::to_string(firstSlot) + " count=" + std::to_string(count) + ": " + detail;
+        RCBN_WARN(error);
+        return false;
+    }
+    return true;
+}
+
 std::string readFile(const std::filesystem::path& path, std::string& error) {
     std::ifstream stream(path, std::ios::binary);
     if (!stream) {
@@ -120,9 +173,9 @@ bool SdlPostEffects::initialize(SDL_GPUDevice& device, std::string& error) {
     vertexInfo.entrypoint = "VSMain";
     vertexInfo.format = direct3d12 ? SDL_GPU_SHADERFORMAT_DXIL : (metal ? SDL_GPU_SHADERFORMAT_MSL : SDL_GPU_SHADERFORMAT_SPIRV);
     vertexInfo.stage = SDL_GPU_SHADERSTAGE_VERTEX;
-    m_vertexShader = SDL_CreateGPUShader(&device, &vertexInfo);
+    m_vertexShader = createGpuShader(device, vertexInfo, "post effect vertex", error);
     if (!m_vertexShader) {
-        error = sdlError("SDL_CreateGPUShader(post effect vertex)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(post effect vertex)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -150,9 +203,9 @@ bool SdlPostEffects::initialize(SDL_GPUDevice& device, std::string& error) {
     fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
     fragmentInfo.num_samplers = 1;
     fragmentInfo.num_uniform_buffers = 1;
-    m_builtinFragmentShader = SDL_CreateGPUShader(&device, &fragmentInfo);
+    m_builtinFragmentShader = createGpuShader(device, fragmentInfo, "builtin post effect fragment", error);
     if (!m_builtinFragmentShader) {
-        error = sdlError("SDL_CreateGPUShader(builtin post effect fragment)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(builtin post effect fragment)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -280,9 +333,10 @@ bool SdlPostEffects::refreshEffect(EffectState& state, const std::string& path, 
     info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
     info.num_samplers = 1;
     info.num_uniform_buffers = 1;
-    SDL_GPUShader* shader = SDL_CreateGPUShader(m_device, &info);
+    SDL_GPUShader* shader = createGpuShader(*m_device, info, "custom fragment", error);
     if (!shader) {
-        error = path + ": " + sdlError("SDL_CreateGPUShader(custom fragment)");
+        if (error.empty()) error = path + ": " + sdlError("SDL_CreateGPUShader(custom fragment)");
+        else error = path + ": " + error;
         return false;
     }
     SDL_GPUColorTargetDescription target{};
@@ -380,7 +434,10 @@ bool SdlPostEffects::apply(Workspace& workspace, SDL_GPUCommandBuffer& commandBu
         }
         SDL_BindGPUGraphicsPipeline(pass, pipeline);
         SDL_GPUTextureSamplerBinding binding{source, m_sampler};
-        SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+        if (!bindFragmentSamplers(pass, 0, &binding, 1, "post effect", error)) {
+            SDL_EndGPURenderPass(pass);
+            return false;
+        }
         std::array<float, 8> params{};
         params[0] = static_cast<float>(width);
         params[1] = static_cast<float>(height);

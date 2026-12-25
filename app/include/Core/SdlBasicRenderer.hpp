@@ -215,7 +215,8 @@ private:
     SDL_GPUTexture* m_cloudNoiseTexture = nullptr;
     SDL_GPUTexture* m_colorTarget = nullptr;
     SDL_GPUTexture* m_depthTarget = nullptr;
-    std::array<SDL_GPUTexture*, 3> m_shadowTargets{};
+    SDL_GPUTexture* m_shadowTarget = nullptr;
+    SDL_GPUTexture* m_shadowFallbackArray = nullptr;
     SDL_GPUTexture* m_environmentFallbackCubemap = nullptr;
     SDL_GPUTexture* m_skyboxSourceCubemap = nullptr;
     SDL_GPUTexture* m_skyboxSourceDepth = nullptr;

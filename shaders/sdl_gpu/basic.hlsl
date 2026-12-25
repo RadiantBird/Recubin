@@ -83,75 +83,11 @@ SamplerState diffuseSampler : register(s0, space2);
 #ifdef __spirv__
 [[vk::combinedImageSampler]]
 #endif
-Texture2D<float> shadowTexture : register(t1, space2);
+Texture2DArray<float> shadowTexture : register(t1, space2);
 #ifdef __spirv__
 [[vk::combinedImageSampler]]
 #endif
 SamplerState shadowSampler : register(s1, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-Texture2D<float> shadowTexture1 : register(t9, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-SamplerState shadowSampler1 : register(s9, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-Texture2D<float> shadowTexture2 : register(t10, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-SamplerState shadowSampler2 : register(s10, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-Texture2D<float4> meshTexture0 : register(t11, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-SamplerState meshTextureSampler0 : register(s11, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-Texture2D<float4> meshTexture1 : register(t12, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-SamplerState meshTextureSampler1 : register(s12, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-Texture2D<float4> meshTexture2 : register(t13, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-SamplerState meshTextureSampler2 : register(s13, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-Texture2D<float4> meshTexture3 : register(t14, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-SamplerState meshTextureSampler3 : register(s14, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-Texture2D<float4> meshTexture4 : register(t15, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-SamplerState meshTextureSampler4 : register(s15, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-Texture2D<float4> meshTexture5 : register(t16, space2);
-#ifdef __spirv__
-[[vk::combinedImageSampler]]
-#endif
-SamplerState meshTextureSampler5 : register(s16, space2);
 #ifdef __spirv__
 [[vk::combinedImageSampler]]
 #endif
@@ -208,6 +144,54 @@ TextureCube<float4> environmentTexture : register(t8, space2);
 [[vk::combinedImageSampler]]
 #endif
 SamplerState environmentSampler : register(s8, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+Texture2D<float4> meshTexture0 : register(t9, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+SamplerState meshTextureSampler0 : register(s9, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+Texture2D<float4> meshTexture1 : register(t10, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+SamplerState meshTextureSampler1 : register(s10, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+Texture2D<float4> meshTexture2 : register(t11, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+SamplerState meshTextureSampler2 : register(s11, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+Texture2D<float4> meshTexture3 : register(t12, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+SamplerState meshTextureSampler3 : register(s12, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+Texture2D<float4> meshTexture4 : register(t13, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+SamplerState meshTextureSampler4 : register(s13, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+Texture2D<float4> meshTexture5 : register(t14, space2);
+#ifdef __spirv__
+[[vk::combinedImageSampler]]
+#endif
+SamplerState meshTextureSampler5 : register(s14, space2);
 
 struct SdlLocalLight {
     float4 positionAndRange;
@@ -252,9 +236,7 @@ float sampleCascadeShadow(float4 position, uint cascade, float3 worldNormal, flo
             if (sampleUv.x < 0.0 || sampleUv.x > 1.0 || sampleUv.y < 0.0 || sampleUv.y > 1.0) {
                 continue;
             }
-            const float depth = cascade == 0u ? shadowTexture.Sample(shadowSampler, sampleUv) :
-                                (cascade == 1u ? shadowTexture1.Sample(shadowSampler1, sampleUv) :
-                                                 shadowTexture2.Sample(shadowSampler2, sampleUv));
+            const float depth = shadowTexture.Sample(shadowSampler, float3(sampleUv, (float)cascade));
             shadowed += coord.z - bias > depth ? 1.0 : 0.0;
             samples += 1.0;
         }

@@ -1,5 +1,6 @@
 #include "Core/SdlBasicRenderer.hpp"
 #include <Util/Color4.hpp>
+#include <Util/Logger.hpp>
 #include <algorithm>
 #include <array>
 #include <basic_gpu_shaders.hpp>
@@ -30,6 +31,8 @@ namespace {
 constexpr SDL_GPUTextureFormat COLOR_FORMAT = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 constexpr SDL_GPUTextureFormat DEPTH_FORMAT = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
 constexpr unsigned SHADOW_MAP_SIZE = 2048;
+constexpr unsigned SHADOW_CASCADE_COUNT = 3;
+constexpr Uint32 SDL_GPU_MAX_SAMPLERS_PER_STAGE = 16;
 constexpr unsigned ENVIRONMENT_FALLBACK_SIZE = 32;
 constexpr unsigned ENVIRONMENT_FALLBACK_MIPS = 6;
 constexpr unsigned SKYBOX_SOURCE_SIZE = 256;
@@ -69,6 +72,93 @@ std::string sdlError(std::string_view operation) {
         message += detail;
     }
     return message;
+}
+bool checkGpuShaderSamplers(const SDL_GPUShaderCreateInfo& info, std::string_view label,
+                            std::string& error) {
+    if (info.num_samplers <= SDL_GPU_MAX_SAMPLERS_PER_STAGE) {
+        return true;
+    }
+    error = "SdlBasicRenderer: " + std::string(label) + " sampler count " +
+            std::to_string(info.num_samplers) + " exceeds SDL GPU limit " +
+            std::to_string(SDL_GPU_MAX_SAMPLERS_PER_STAGE);
+    RCBN_WARN(error);
+    return false;
+}
+SDL_GPUShader* createGpuShader(SDL_GPUDevice& device, const SDL_GPUShaderCreateInfo& info,
+                               std::string_view label, std::string& error) {
+    if (!checkGpuShaderSamplers(info, label, error)) {
+        return nullptr;
+    }
+    SDL_ClearError();
+    SDL_GPUShader* shader = SDL_CreateGPUShader(&device, &info);
+    if (!shader) {
+        error = sdlError(std::string("SDL_CreateGPUShader(") + std::string(label) + ")");
+        RCBN_WARN(error);
+        return nullptr;
+    }
+    return shader;
+}
+bool bindFragmentSamplers(SDL_GPURenderPass* pass, Uint32 firstSlot,
+                          const SDL_GPUTextureSamplerBinding* bindings, Uint32 count,
+                          std::string_view label, std::string& error) {
+    if (!pass) {
+        error = "SdlBasicRenderer: " + std::string(label) + " fragment sampler bind has no pass";
+        RCBN_WARN(error);
+        return false;
+    }
+    if (count > 0 && !bindings) {
+        error = "SdlBasicRenderer: " + std::string(label) + " fragment sampler bindings are null";
+        RCBN_WARN(error);
+        return false;
+    }
+    if (firstSlot + count > SDL_GPU_MAX_SAMPLERS_PER_STAGE) {
+        error = "SdlBasicRenderer: " + std::string(label) + " fragment sampler bind first_slot=" +
+                std::to_string(firstSlot) + " count=" + std::to_string(count) +
+                " exceeds SDL GPU limit " + std::to_string(SDL_GPU_MAX_SAMPLERS_PER_STAGE);
+        RCBN_WARN(error);
+        return false;
+    }
+    SDL_ClearError();
+    SDL_BindGPUFragmentSamplers(pass, firstSlot, bindings, count);
+    const char* detail = SDL_GetError();
+    if (detail != nullptr && detail[0] != '\0') {
+        error = "SdlBasicRenderer: " + std::string(label) + " SDL_BindGPUFragmentSamplers first_slot=" +
+                std::to_string(firstSlot) + " count=" + std::to_string(count) + ": " + detail;
+        RCBN_WARN(error);
+        return false;
+    }
+    return true;
+}
+bool bindVertexSamplers(SDL_GPURenderPass* pass, Uint32 firstSlot,
+                        const SDL_GPUTextureSamplerBinding* bindings, Uint32 count,
+                        std::string_view label, std::string& error) {
+    if (!pass) {
+        error = "SdlBasicRenderer: " + std::string(label) + " vertex sampler bind has no pass";
+        RCBN_WARN(error);
+        return false;
+    }
+    if (count > 0 && !bindings) {
+        error = "SdlBasicRenderer: " + std::string(label) + " vertex sampler bindings are null";
+        RCBN_WARN(error);
+        return false;
+    }
+    if (firstSlot + count > SDL_GPU_MAX_SAMPLERS_PER_STAGE) {
+        error = "SdlBasicRenderer: " + std::string(label) + " vertex sampler bind first_slot=" +
+                std::to_string(firstSlot) + " count=" + std::to_string(count) +
+                " exceeds SDL GPU limit " + std::to_string(SDL_GPU_MAX_SAMPLERS_PER_STAGE);
+        RCBN_WARN(error);
+        return false;
+    }
+    SDL_ClearError();
+    SDL_BindGPUVertexSamplers(pass, firstSlot, bindings, count);
+    const char* detail = SDL_GetError();
+    if (detail != nullptr && detail[0] != '\0') {
+        error = "SdlBasicRenderer: " + std::string(label) + " SDL_BindGPUVertexSamplers first_slot=" +
+                std::to_string(firstSlot) + " count=" + std::to_string(count) + ": " + detail;
+        RCBN_WARN(error);
+        return false;
+    }
+    return true;
 }
 bool makeFaceCubeVertices(std::array<SdlBasicVertex, 24>& vertices, std::string& error) {
     const auto source = createCubeVertices(1.0f);
@@ -340,6 +430,52 @@ SDL_GPUTexture* createEnvironmentPrefilterTarget(SDL_GPUDevice& device, std::str
     info.num_levels = ENVIRONMENT_PREFILTER_MIPS;
     SDL_GPUTexture* texture = SDL_CreateGPUTexture(&device, &info);
     if (!texture) error = sdlError("SDL_CreateGPUTexture(environment prefilter cubemap)");
+    return texture;
+}
+
+SDL_GPUTexture* createShadowFallbackArray(SDL_GPUDevice& device, std::string& error) {
+    SDL_GPUTextureCreateInfo info{};
+    info.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
+    info.format = DEPTH_FORMAT;
+    info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = 1;
+    info.height = 1;
+    info.layer_count_or_depth = SHADOW_CASCADE_COUNT;
+    info.num_levels = 1;
+    SDL_GPUTexture* texture = SDL_CreateGPUTexture(&device, &info);
+    if (!texture) {
+        error = sdlError("SDL_CreateGPUTexture(shadow fallback array)");
+        return nullptr;
+    }
+    SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(&device);
+    if (!command) {
+        error = sdlError("SDL_AcquireGPUCommandBuffer(shadow fallback array)");
+        SDL_ReleaseGPUTexture(&device, texture);
+        return nullptr;
+    }
+    for (unsigned layer = 0; layer < SHADOW_CASCADE_COUNT; ++layer) {
+        SDL_GPUDepthStencilTargetInfo depth{};
+        depth.texture = texture;
+        depth.layer = static_cast<Uint8>(layer);
+        depth.load_op = SDL_GPU_LOADOP_CLEAR;
+        depth.store_op = SDL_GPU_STOREOP_STORE;
+        depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+        depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+        depth.clear_depth = 1.0f;
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(command, nullptr, 0, &depth);
+        if (!pass) {
+            error = sdlError("SDL_BeginGPURenderPass(shadow fallback array)");
+            SDL_CancelGPUCommandBuffer(command);
+            SDL_ReleaseGPUTexture(&device, texture);
+            return nullptr;
+        }
+        SDL_EndGPURenderPass(pass);
+    }
+    if (!SDL_SubmitGPUCommandBuffer(command)) {
+        error = sdlError("SDL_SubmitGPUCommandBuffer(shadow fallback array)");
+        SDL_ReleaseGPUTexture(&device, texture);
+        return nullptr;
+    }
     return texture;
 }
 } // namespace
@@ -674,9 +810,13 @@ void SdlBasicRenderer::releaseResources() {
     if (m_depthTarget) {
         SDL_ReleaseGPUTexture(m_device, m_depthTarget);
     }
-    for (auto*& target : m_shadowTargets) {
-        if (target) SDL_ReleaseGPUTexture(m_device, target);
-        target = nullptr;
+    if (m_shadowTarget) {
+        SDL_ReleaseGPUTexture(m_device, m_shadowTarget);
+        m_shadowTarget = nullptr;
+    }
+    if (m_shadowFallbackArray) {
+        SDL_ReleaseGPUTexture(m_device, m_shadowFallbackArray);
+        m_shadowFallbackArray = nullptr;
     }
     if (m_cloudNoiseTexture) SDL_ReleaseGPUTexture(m_device, m_cloudNoiseTexture);
     if (m_environmentFallbackCubemap) SDL_ReleaseGPUTexture(m_device, m_environmentFallbackCubemap);
@@ -751,6 +891,8 @@ void SdlBasicRenderer::releaseResources() {
     m_whiteTexture = nullptr;
     m_colorTarget = nullptr;
     m_depthTarget = nullptr;
+    m_shadowTarget = nullptr;
+    m_shadowFallbackArray = nullptr;
     m_cloudNoiseTexture = nullptr;
     m_environmentFallbackCubemap = nullptr;
     m_skyboxSourceCubemap = nullptr;
@@ -814,9 +956,9 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
     vi.format = format;
     vi.stage = SDL_GPU_SHADERSTAGE_VERTEX;
     vi.num_uniform_buffers = 1;
-    m_vertexShader = SDL_CreateGPUShader(&device, &vi);
+    m_vertexShader = createGpuShader(device, vi, "VSMain", error);
     if (!m_vertexShader) {
-        error = sdlError("SDL_CreateGPUShader(VSMain)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(VSMain)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -827,11 +969,11 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
     fi.entrypoint = "PSMain";
     fi.format = format;
     fi.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-    fi.num_samplers = 17;
+    fi.num_samplers = 15;
     fi.num_uniform_buffers = 2;
-    m_fragmentShader = SDL_CreateGPUShader(&device, &fi);
+    m_fragmentShader = createGpuShader(device, fi, "PSMain", error);
     if (!m_fragmentShader) {
-        error = sdlError("SDL_CreateGPUShader(PSMain)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(PSMain)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -965,10 +1107,10 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         prefilterFragmentInfo.code = env_prefilter_gpu_fragment_spirv;
         prefilterFragmentInfo.code_size = sizeof(env_prefilter_gpu_fragment_spirv);
     }
-    m_environmentPrefilterVertexShader = SDL_CreateGPUShader(&device, &prefilterVertexInfo);
-    m_environmentPrefilterFragmentShader = SDL_CreateGPUShader(&device, &prefilterFragmentInfo);
+    m_environmentPrefilterVertexShader = createGpuShader(device, prefilterVertexInfo, "environment prefilter vertex", error);
+    m_environmentPrefilterFragmentShader = createGpuShader(device, prefilterFragmentInfo, "environment prefilter fragment", error);
     if (!m_environmentPrefilterVertexShader || !m_environmentPrefilterFragmentShader) {
-        error = sdlError("SDL_CreateGPUShader(environment prefilter)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(environment prefilter)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -1017,8 +1159,8 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         surfaceMarkFragmentInfo.code = surface_mark_gpu_fragment_spirv;
         surfaceMarkFragmentInfo.code_size = sizeof(surface_mark_gpu_fragment_spirv);
     }
-    m_surfaceMarkVertexShader = SDL_CreateGPUShader(&device, &surfaceMarkVertexInfo);
-    m_surfaceMarkFragmentShader = SDL_CreateGPUShader(&device, &surfaceMarkFragmentInfo);
+    m_surfaceMarkVertexShader = createGpuShader(device, surfaceMarkVertexInfo, "surface mark vertex", error);
+    m_surfaceMarkFragmentShader = createGpuShader(device, surfaceMarkFragmentInfo, "surface mark fragment", error);
     SDL_GPUShaderCreateInfo surfaceMarkDepthFragmentInfo = surfaceMarkFragmentInfo;
     surfaceMarkDepthFragmentInfo.num_samplers = 0;
     surfaceMarkDepthFragmentInfo.num_uniform_buffers = 0;
@@ -1032,9 +1174,9 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         surfaceMarkDepthFragmentInfo.code = surface_mark_depth_gpu_fragment_spirv;
         surfaceMarkDepthFragmentInfo.code_size = sizeof(surface_mark_depth_gpu_fragment_spirv);
     }
-    m_surfaceMarkDepthFragmentShader = SDL_CreateGPUShader(&device, &surfaceMarkDepthFragmentInfo);
+    m_surfaceMarkDepthFragmentShader = createGpuShader(device, surfaceMarkDepthFragmentInfo, "surface mark depth fragment", error);
     if (!m_surfaceMarkVertexShader || !m_surfaceMarkFragmentShader || !m_surfaceMarkDepthFragmentShader) {
-        error = sdlError("SDL_CreateGPUShader(surface mark)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(surface mark)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -1115,9 +1257,9 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         shadowShaderInfo.code = shadow_gpu_fragment_spirv;
         shadowShaderInfo.code_size = sizeof(shadow_gpu_fragment_spirv);
     }
-    m_shadowFragmentShader = SDL_CreateGPUShader(&device, &shadowShaderInfo);
+    m_shadowFragmentShader = createGpuShader(device, shadowShaderInfo, "shadow fragment", error);
     if (!m_shadowFragmentShader) {
-        error = sdlError("SDL_CreateGPUShader(shadow fragment)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(shadow fragment)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -1161,9 +1303,9 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         selectionShaderInfo.code = selection_mask_gpu_fragment_spirv;
         selectionShaderInfo.code_size = sizeof(selection_mask_gpu_fragment_spirv);
     }
-    m_selectionMaskFragmentShader = SDL_CreateGPUShader(&device, &selectionShaderInfo);
+    m_selectionMaskFragmentShader = createGpuShader(device, selectionShaderInfo, "selection mask", error);
     if (!m_selectionMaskFragmentShader) {
-        error = sdlError("SDL_CreateGPUShader(selection mask)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(selection mask)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -1214,9 +1356,9 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         highlightShaderInfo.code = highlight_fill_gpu_fragment_spirv;
         highlightShaderInfo.code_size = sizeof(highlight_fill_gpu_fragment_spirv);
     }
-    m_highlightFillFragmentShader = SDL_CreateGPUShader(&device, &highlightShaderInfo);
+    m_highlightFillFragmentShader = createGpuShader(device, highlightShaderInfo, "highlight fill", error);
     if (!m_highlightFillFragmentShader) {
-        error = sdlError("SDL_CreateGPUShader(highlight fill)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(highlight fill)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -1259,9 +1401,9 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         outlineVertexInfo.code = post_effect_gpu_vertex_spirv;
         outlineVertexInfo.code_size = sizeof(post_effect_gpu_vertex_spirv);
     }
-    m_selectionOutlineVertexShader = SDL_CreateGPUShader(&device, &outlineVertexInfo);
+    m_selectionOutlineVertexShader = createGpuShader(device, outlineVertexInfo, "selection outline vertex", error);
     if (!m_selectionOutlineVertexShader) {
-        error = sdlError("SDL_CreateGPUShader(selection outline vertex)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(selection outline vertex)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -1282,9 +1424,9 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         outlineFragmentInfo.code = selection_outline_gpu_fragment_spirv;
         outlineFragmentInfo.code_size = sizeof(selection_outline_gpu_fragment_spirv);
     }
-    m_selectionOutlineFragmentShader = SDL_CreateGPUShader(&device, &outlineFragmentInfo);
+    m_selectionOutlineFragmentShader = createGpuShader(device, outlineFragmentInfo, "selection outline fragment", error);
     if (!m_selectionOutlineFragmentShader) {
-        error = sdlError("SDL_CreateGPUShader(selection outline fragment)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(selection outline fragment)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -1337,10 +1479,10 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         guideFragmentInfo.code = terrain_guide_gpu_fragment_spirv;
         guideFragmentInfo.code_size = sizeof(terrain_guide_gpu_fragment_spirv);
     }
-    m_terrainGuideVertexShader = SDL_CreateGPUShader(&device, &guideVertexInfo);
-    m_terrainGuideFragmentShader = SDL_CreateGPUShader(&device, &guideFragmentInfo);
+    m_terrainGuideVertexShader = createGpuShader(device, guideVertexInfo, "terrain guide vertex", error);
+    m_terrainGuideFragmentShader = createGpuShader(device, guideFragmentInfo, "terrain guide fragment", error);
     if (!m_terrainGuideVertexShader || !m_terrainGuideFragmentShader) {
-        error = sdlError("SDL_CreateGPUShader(terrain guide)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(terrain guide)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -1394,10 +1536,10 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         celestialFragmentInfo.code = celestial_gpu_fragment_spirv;
         celestialFragmentInfo.code_size = sizeof(celestial_gpu_fragment_spirv);
     }
-    m_celestialVertexShader = SDL_CreateGPUShader(&device, &celestialVertexInfo);
-    m_celestialFragmentShader = SDL_CreateGPUShader(&device, &celestialFragmentInfo);
+    m_celestialVertexShader = createGpuShader(device, celestialVertexInfo, "celestial vertex", error);
+    m_celestialFragmentShader = createGpuShader(device, celestialFragmentInfo, "celestial fragment", error);
     if (!m_celestialVertexShader || !m_celestialFragmentShader) {
-        error = sdlError("SDL_CreateGPUShader(celestial)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(celestial)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -1588,6 +1730,12 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         return false;
     }
     m_whiteTexture = m_textures.at(whiteHandle);
+    m_shadowFallbackArray = createShadowFallbackArray(device, error);
+    if (!m_shadowFallbackArray) {
+        releaseResources();
+        m_device = nullptr;
+        return false;
+    }
 
     SDL_GPUShaderCreateInfo cloudVertexInfo{};
     cloudVertexInfo.format = format;
@@ -1616,10 +1764,10 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         cloudFragmentInfo.code = cloud_gpu_fragment_spirv;
         cloudFragmentInfo.code_size = sizeof(cloud_gpu_fragment_spirv);
     }
-    m_cloudVertexShader = SDL_CreateGPUShader(&device, &cloudVertexInfo);
-    m_cloudFragmentShader = SDL_CreateGPUShader(&device, &cloudFragmentInfo);
+    m_cloudVertexShader = createGpuShader(device, cloudVertexInfo, "cloud vertex", error);
+    m_cloudFragmentShader = createGpuShader(device, cloudFragmentInfo, "cloud fragment", error);
     if (!m_cloudVertexShader || !m_cloudFragmentShader) {
-        error = sdlError("SDL_CreateGPUShader(cloud)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(cloud)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -1675,7 +1823,7 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         (fi.format == SDL_GPU_SHADERFORMAT_DXIL ? particle_gpu_vertex_dxil : particle_gpu_vertex_spirv);
     particleVsInfo.code_size = metal ? sizeof(particle_gpu_vertex_msl) :
         (fi.format == SDL_GPU_SHADERFORMAT_DXIL ? sizeof(particle_gpu_vertex_dxil) : sizeof(particle_gpu_vertex_spirv));
-    m_particleVertexShader = SDL_CreateGPUShader(&device, &particleVsInfo);
+    m_particleVertexShader = createGpuShader(device, particleVsInfo, "particle vertex", error);
     SDL_GPUShaderCreateInfo particleFsInfo{};
     particleFsInfo.format = fi.format;
     particleFsInfo.entrypoint = "PSMain";
@@ -1684,9 +1832,9 @@ bool SdlBasicRenderer::initialize(SDL_GPUDevice& device, std::string& error) {
         (fi.format == SDL_GPU_SHADERFORMAT_DXIL ? particle_gpu_fragment_dxil : particle_gpu_fragment_spirv);
     particleFsInfo.code_size = metal ? sizeof(particle_gpu_fragment_msl) :
         (fi.format == SDL_GPU_SHADERFORMAT_DXIL ? sizeof(particle_gpu_fragment_dxil) : sizeof(particle_gpu_fragment_spirv));
-    m_particleFragmentShader = SDL_CreateGPUShader(&device, &particleFsInfo);
+    m_particleFragmentShader = createGpuShader(device, particleFsInfo, "particle fragment", error);
     if (!m_particleVertexShader || !m_particleFragmentShader) {
-        error = sdlError("SDL_CreateGPUShader(particle)");
+        if (error.empty()) error = sdlError("SDL_CreateGPUShader(particle)");
         releaseResources();
         m_device = nullptr;
         return false;
@@ -2083,33 +2231,24 @@ bool SdlBasicRenderer::ensureTargets(unsigned width, unsigned height, std::strin
 }
 
 bool SdlBasicRenderer::ensureShadowTarget(std::string& error) {
-    if (std::ranges::all_of(m_shadowTargets, [](SDL_GPUTexture* target) { return target != nullptr; })) {
+    if (m_shadowTarget) {
         return true;
     }
     SDL_GPUTextureCreateInfo info{};
-    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
     info.format = DEPTH_FORMAT;
     info.width = SHADOW_MAP_SIZE;
     info.height = SHADOW_MAP_SIZE;
-    info.layer_count_or_depth = 1;
+    info.layer_count_or_depth = SHADOW_CASCADE_COUNT;
     info.num_levels = 1;
     info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    std::array<SDL_GPUTexture*, 3> candidates{};
-    for (auto& candidate : candidates) {
-        candidate = SDL_CreateGPUTexture(m_device, &info);
-        if (!candidate) {
-            for (auto*& created : candidates) {
-                if (created) SDL_ReleaseGPUTexture(m_device, created);
-                created = nullptr;
-            }
-            error = sdlError("SDL_CreateGPUTexture(shadow cascade)");
-            return false;
-        }
+    SDL_GPUTexture* candidate = SDL_CreateGPUTexture(m_device, &info);
+    if (!candidate) {
+        error = sdlError("SDL_CreateGPUTexture(shadow cascade array)");
+        RCBN_WARN(error);
+        return false;
     }
-    for (std::size_t i = 0; i < m_shadowTargets.size(); ++i) {
-        if (m_shadowTargets[i]) SDL_ReleaseGPUTexture(m_device, m_shadowTargets[i]);
-        m_shadowTargets[i] = candidates[i];
-    }
+    m_shadowTarget = candidate;
     return true;
 }
 
@@ -2287,9 +2426,23 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
                     error = "SdlBasicRenderer: overlay sampler is unavailable";
                     return false;
                 }
-                const std::array<SDL_GPUTextureSamplerBinding, 17> samplerBindings = {
+                SDL_GPUTexture* shadowTexture = m_shadowFallbackArray;
+                if (shadows) {
+                    if (!m_shadowTarget) {
+                        error = "SdlBasicRenderer: shadow cascade array is unavailable";
+                        RCBN_WARN(error);
+                        return false;
+                    }
+                    shadowTexture = m_shadowTarget;
+                }
+                if (!shadowTexture) {
+                    error = "SdlBasicRenderer: shadow fallback array is unavailable";
+                    RCBN_WARN(error);
+                    return false;
+                }
+                const std::array<SDL_GPUTextureSamplerBinding, 15> samplerBindings = {
                     SDL_GPUTextureSamplerBinding{texture, m_sampler},
-                    SDL_GPUTextureSamplerBinding{shadows ? m_shadowTargets[0] : m_whiteTexture, m_shadowSampler},
+                    SDL_GPUTextureSamplerBinding{shadowTexture, m_shadowSampler},
                     SDL_GPUTextureSamplerBinding{overlayTexture, overlaySampler},
                     SDL_GPUTextureSamplerBinding{materialTexture, m_sampler},
                     SDL_GPUTextureSamplerBinding{decalTexture, m_sampler},
@@ -2300,19 +2453,22 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
                                                      ? m_skyboxPrefilteredCubemap
                                                      : m_environmentFallbackCubemap,
                                                  m_environmentPrefilterSampler},
-                    SDL_GPUTextureSamplerBinding{shadows ? m_shadowTargets[1] : m_whiteTexture, m_shadowSampler},
-                    SDL_GPUTextureSamplerBinding{shadows ? m_shadowTargets[2] : m_whiteTexture, m_shadowSampler},
                     SDL_GPUTextureSamplerBinding{meshFaceTextures[0], m_sampler},
                     SDL_GPUTextureSamplerBinding{meshFaceTextures[1], m_sampler},
                     SDL_GPUTextureSamplerBinding{meshFaceTextures[2], m_sampler},
                     SDL_GPUTextureSamplerBinding{meshFaceTextures[3], m_sampler},
                     SDL_GPUTextureSamplerBinding{meshFaceTextures[4], m_sampler},
                     SDL_GPUTextureSamplerBinding{meshFaceTextures[5], m_sampler}};
-                SDL_BindGPUFragmentSamplers(pass, 0, samplerBindings.data(),
-                                            static_cast<Uint32>(samplerBindings.size()));
+                if (!bindFragmentSamplers(pass, 0, samplerBindings.data(),
+                                          static_cast<Uint32>(samplerBindings.size()),
+                                          "scene color", error)) {
+                    return false;
+                }
             } else {
                 SDL_GPUTextureSamplerBinding binding{texture, m_sampler};
-                SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+                if (!bindFragmentSamplers(pass, 0, &binding, 1, "shadow", error)) {
+                    return false;
+                }
             }
             std::array<float, 88> u{};
             std::copy(cube.modelViewProjection.begin(), cube.modelViewProjection.end(), u.begin());
@@ -2320,7 +2476,7 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
                 std::copy(cube.shadowModelViewProjections[i].begin(), cube.shadowModelViewProjections[i].end(),
                           u.begin() + 16 + i * 16);
             }
-            if (shadowPass && cascade < 3) {
+            if (shadowPass && cascade < SHADOW_CASCADE_COUNT) {
                 std::copy(cube.shadowModelViewProjections[cascade].begin(),
                           cube.shadowModelViewProjections[cascade].end(), u.begin() + 16);
             }
@@ -2403,9 +2559,10 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
     };
 
     if (shadows) {
-        for (unsigned cascade = 0; cascade < 3; ++cascade) {
+        for (unsigned cascade = 0; cascade < SHADOW_CASCADE_COUNT; ++cascade) {
             SDL_GPUDepthStencilTargetInfo shadowDepth{};
-            shadowDepth.texture = m_shadowTargets[cascade];
+            shadowDepth.texture = m_shadowTarget;
+            shadowDepth.layer = static_cast<Uint8>(cascade);
             shadowDepth.load_op = SDL_GPU_LOADOP_CLEAR;
             shadowDepth.store_op = SDL_GPU_STOREOP_STORE;
             shadowDepth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -2476,7 +2633,7 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
         if (result) SDL_SetGPUViewport(result, &viewport);
         return result;
     };
-    auto drawCelestial = [&](SDL_GPURenderPass& pass, std::span<const SdlCelestialDraw> draws) {
+    auto drawCelestial = [&](SDL_GPURenderPass& pass, std::span<const SdlCelestialDraw> draws) -> bool {
         SDL_GPUTextureSamplerBinding depthBinding{m_depthTarget, m_shadowSampler};
         SDL_GPUGraphicsPipeline* bound = nullptr;
         for (const auto& draw : draws) {
@@ -2485,14 +2642,17 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
                                                           : m_celestialAdditivePipeline;
             if (pipeline != bound) {
                 SDL_BindGPUGraphicsPipeline(&pass, pipeline);
-                SDL_BindGPUVertexSamplers(&pass, 0, &depthBinding, 1);
-                SDL_BindGPUFragmentSamplers(&pass, 0, &depthBinding, 1);
+                if (!bindVertexSamplers(&pass, 0, &depthBinding, 1, "celestial", error) ||
+                    !bindFragmentSamplers(&pass, 0, &depthBinding, 1, "celestial", error)) {
+                    return false;
+                }
                 bound = pipeline;
             }
             SDL_PushGPUVertexUniformData(&commandBuffer, 0, &draw, sizeof(draw));
             SDL_PushGPUFragmentUniformData(&commandBuffer, 0, &draw, sizeof(draw));
             SDL_DrawGPUPrimitives(&pass, 6, 1, 0, 0);
         }
+        return true;
     };
 
     const auto firstFlare = std::ranges::find_if(celestial, [](const SdlCelestialDraw& draw) {
@@ -2669,7 +2829,13 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
                 SDL_BindGPUGraphicsPipeline(prefilterPass, m_environmentPrefilterPipeline);
                 SDL_GPUTextureSamplerBinding sourceBinding{sourceCubemap,
                                                             m_environmentPrefilterSampler};
-                SDL_BindGPUFragmentSamplers(prefilterPass, 0, &sourceBinding, 1);
+                if (!bindFragmentSamplers(prefilterPass, 0, &sourceBinding, 1,
+                                          "environment prefilter", error)) {
+                    SDL_EndGPURenderPass(prefilterPass);
+                    m_skyboxEnvironmentFailureSignature = skyboxSource->signature;
+                    releaseCandidates();
+                    return false;
+                }
                 const std::array<float, 4> uniforms{
                     roughness, static_cast<float>(face), static_cast<float>(ENVIRONMENT_PREFILTER_SIZE),
                     static_cast<float>(SKYBOX_SOURCE_SIZE)};
@@ -2715,7 +2881,10 @@ environment_update_done:
             error = sdlError("SDL_BeginGPURenderPass(celestial disc)");
             return false;
         }
-        drawCelestial(*pass, discDraws);
+        if (!drawCelestial(*pass, discDraws)) {
+            SDL_EndGPURenderPass(pass);
+            return false;
+        }
         SDL_EndGPURenderPass(pass);
     }
     if (!clouds.empty()) {
@@ -2738,7 +2907,10 @@ environment_update_done:
         SDL_GPUBufferBinding cloudVertexBinding{m_cloudGeometry.vertexBuffer, 0};
         SDL_BindGPUVertexBuffers(cloudPass, 0, &cloudVertexBinding, 1);
         SDL_GPUTextureSamplerBinding cloudTextureBinding{m_cloudNoiseTexture, m_cloudSampler};
-        SDL_BindGPUFragmentSamplers(cloudPass, 0, &cloudTextureBinding, 1);
+        if (!bindFragmentSamplers(cloudPass, 0, &cloudTextureBinding, 1, "cloud", error)) {
+            SDL_EndGPURenderPass(cloudPass);
+            return false;
+        }
         for (const auto& cloud : clouds) {
             std::array<float, 48> vertexUniform{};
             std::copy(cloud.view.begin(), cloud.view.end(), vertexUniform.begin());
@@ -2844,7 +3016,10 @@ environment_update_done:
             error = sdlError("SDL_BeginGPURenderPass(celestial flare)");
             return false;
         }
-        drawCelestial(*pass, flareDraws);
+        if (!drawCelestial(*pass, flareDraws)) {
+            SDL_EndGPURenderPass(pass);
+            return false;
+        }
         SDL_EndGPURenderPass(pass);
     }
     if (!surfaceMarks.empty()) {
@@ -2900,7 +3075,10 @@ environment_update_done:
             SDL_BindGPUGraphicsPipeline(depthPass, m_surfaceMarkDepthPipeline);
             SDL_GPUTextureSamplerBinding depthBindings[2] = {
                 {m_whiteTexture, m_surfaceMarkSampler}, {m_whiteTexture, m_surfaceMarkDepthSampler}};
-            SDL_BindGPUFragmentSamplers(depthPass, 0, depthBindings, 2);
+            if (!bindFragmentSamplers(depthPass, 0, depthBindings, 2, "surface mark depth", error)) {
+                SDL_EndGPURenderPass(depthPass);
+                return false;
+            }
             for (const auto& cube : cubes) {
                 if (!cube.owner ||
                     std::find(mark.targets.begin(), mark.targets.end(), cube.owner) == mark.targets.end()) {
@@ -2936,7 +3114,10 @@ environment_update_done:
             }
             SDL_GPUTextureSamplerBinding bindings[2] = {
                 {markTexture, m_surfaceMarkSampler}, {m_surfaceMarkDepthTarget, m_surfaceMarkDepthSampler}};
-            SDL_BindGPUFragmentSamplers(overlayPass, 0, bindings, 2);
+            if (!bindFragmentSamplers(overlayPass, 0, bindings, 2, "surface mark", error)) {
+                SDL_EndGPURenderPass(overlayPass);
+                return false;
+            }
             for (const auto& cube : cubes) {
                 if (!cube.owner ||
                     std::find(mark.targets.begin(), mark.targets.end(), cube.owner) == mark.targets.end()) {
@@ -3003,7 +3184,10 @@ bool SdlBasicRenderer::drawOutline(SDL_GPUCommandBuffer& commandBuffer, SDL_GPUT
             break;
         }
         SDL_GPUTextureSamplerBinding textureBinding{texture, m_sampler};
-        SDL_BindGPUFragmentSamplers(mask, 0, &textureBinding, 1);
+        if (!bindFragmentSamplers(mask, 0, &textureBinding, 1, "selection mask", error)) {
+            valid = false;
+            break;
+        }
         std::array<float, 88> uniforms{};
         std::copy(cube.modelViewProjection.begin(), cube.modelViewProjection.end(), uniforms.begin());
         std::copy(cube.shadowModelViewProjections[0].begin(),
@@ -3042,7 +3226,10 @@ bool SdlBasicRenderer::drawOutline(SDL_GPUCommandBuffer& commandBuffer, SDL_GPUT
     SDL_SetGPUViewport(outline, &viewport);
     SDL_BindGPUGraphicsPipeline(outline, m_selectionOutlinePipeline);
     SDL_GPUTextureSamplerBinding binding{m_selectionMaskTarget, m_selectionSampler};
-    SDL_BindGPUFragmentSamplers(outline, 0, &binding, 1);
+    if (!bindFragmentSamplers(outline, 0, &binding, 1, "selection outline", error)) {
+        SDL_EndGPURenderPass(outline);
+        return false;
+    }
     const std::array<float, 8> uniforms = {
         1.0f / static_cast<float>(m_width), 1.0f / static_cast<float>(m_height), thickness,
         0.0f, color.r, color.g, color.b, color.a};
