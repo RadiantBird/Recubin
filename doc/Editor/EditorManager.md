@@ -149,6 +149,12 @@ Ctrl+Z や Ctrl+F などのシーンショートカットを抑止する。
 - Fileメニューの`Restore Default Animations`をユーザーが明示実行した場合だけ標準Walk参照を再設定する。
 - `migrateCharacterAnimationBindings`はGUIを構築しないTree＋metadataの静的処理で、Editor表示側も同じ結果を利用する。
 
+## 1.0 で閉じる入口
+
+`RCBN_ENABLE_PROCESS`（既定0）が無効な間は、Settings の Process コンパイラ選択を表示しない。
+`RCBN_ENABLE_ROBLOX_CONVERSION`（既定0）が無効な間は、Open ダイアログに `.rbxlx` を出さず、
+`.rbxlx` を渡された場合は変換せず理由を表示する。どちらも 1.0 の必須機能ではない。
+
 ## Asset基準とSave As
 
 相対パス形式ではFileメニューの`Set Asset Directory...`から現在Sceneの基準フォルダを指定し、

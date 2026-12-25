@@ -1,4 +1,7 @@
 #include <Editor/InstanceCatalog.hpp>
+
+#include <Core/FeatureGates.hpp>
+
 #include <algorithm>
 #include <cctype>
 
@@ -39,12 +42,27 @@ std::string lower(std::string_view value) {
 }
 
 namespace InstanceCatalog {
-const std::vector<InstanceCatalogEntry>& entries() { return kEntries; }
+const std::vector<InstanceCatalogEntry>& entries() {
+#if RCBN_ENABLE_PROCESS
+    return kEntries;
+#else
+    static const std::vector<InstanceCatalogEntry> enabledEntries = [] {
+        std::vector<InstanceCatalogEntry> result;
+        result.reserve(kEntries.size());
+        for (const auto& entry : kEntries) {
+            if (entry.className == "Process") continue;
+            result.push_back(entry);
+        }
+        return result;
+    }();
+    return enabledEntries;
+#endif
+}
 
 std::vector<InstanceCatalogEntry> search(std::string_view query) {
     const std::string needle = lower(query);
     std::vector<InstanceCatalogEntry> result;
-    for (const auto& entry : kEntries)
+    for (const auto& entry : entries())
         if (needle.empty() || lower(entry.className).find(needle) != std::string::npos)
             result.push_back(entry);
     return result;

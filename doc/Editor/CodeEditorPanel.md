@@ -5,7 +5,7 @@
 - `SceneHierarchyPanel::onOpenEditor` がダブルクリックを `EditorManager` へ通知する。
 - `EditorManager` は対象 `Instance` ごとに一つのパネルを所有し、`MainDockSpace` へドッキングする。
 - `Script` / `LocalScript` / `ModuleScript` の本文は IntelliLune で編集する。Luau Script では識別子入力、`.` / `:`、Ctrl+Space で補完を出す。Tab / Enter / 矢印 / Escape は IntelliLune の既存操作を使う。
-- `TextFile` と `Process` は従来どおり `InputTextMultiline` と軽量 lexer を使う。本文と行番号は同じスクロール領域を使い、縦スクロールが同期する。横スクロールは本文だけが移動する。
+- `TextFile` と `Process` は従来どおり `InputTextMultiline` と軽量 lexer を使う。本文と行番号は同じスクロール領域を使い、縦スクロールが同期する。横スクロールは本文だけが移動する。Process は `RCBN_ENABLE_PROCESS`（既定0）の実験的機能であり、1.0 の必須機能ではない。
 - 本文と行番号には起動時に FontAtlas へ一度だけ追加した `assets/fonts/JetBrainsMono-Medium.ttf` を使う。通常の UI フォントは変更しない。
 - TextFile 側の Script 以外のハイライトは Luau の軽量 lexer（キーワード、型、文字列、数値、コメント、演算子）で色分けする。`--[[...]]` と `[[...]]` は行をまたいで状態を保持する。
 - Ctrl+S は外部Scriptの `Source` と元の `Path`、または TextFile の RuntimeFileSystem overlay (`StorageId`) へ反映する。埋め込みScriptは競合を確認して作業ファイルとScene内の`Source`を更新し、Sceneをdirtyにする。IntelliLune のディスク直書きは使わない。

@@ -1579,3 +1579,12 @@
 - 変更: `shaders/sdl_gpu/basic.hlsl`、`SdlMeshTextureData.hpp`、`SdlBasicRenderer.hpp/.cpp`、`SdlScenePreview.cpp`、`spec.md`、`doc/Instances/Texture.md`。
 - 検証: この Linux 環境では Windows x64 MSVC の公式ビルドと dxc が無い。`git diff --check` を実行する。
 - 未検証: MSVC ビルド、Vulkan/D3D12 での Front Texture の向きと繰り返し、Face Decal 優先、UV Decal の上乗せ、フォールバックの Cube 面見た目、既存 Cube Texture と Mesh Decal の非回帰。
+
+## 2026-12-25 Process と Roblox 変換の 1.0 マクロゲート
+
+- `RCBN_ENABLE_PROCESS` と `RCBN_ENABLE_ROBLOX_CONVERSION` を `app/include/Core/FeatureGates.hpp` に追加し、既定を 0 にした。
+- Process は登録、Studio 挿入カタログ、コンパイラ選択、Play / Engine 実行、Packager を閉じる。無効時の Scene 読込は Process を警告して除外する。Process を閉じると実験的 SDK も 1.0 必須から外す。
+- Roblox 変換は `convertFile`、Studio Open、`--convert` を閉じる。
+- RecubinRuntime の Character 自動生成は対象外。SDK ゲートにより 1.0 必須経路からは外れる。
+- 仕様と Process / Embedding / System / Editor / Packager 文書を更新した。
+- 回帰: カタログ、physical-file、`--process-regression`、`--process-packager-regression`、`--rbxlx-convert-regression`、`--deterministic-rcbn-serialization-regression` をゲート状態に合わせた。

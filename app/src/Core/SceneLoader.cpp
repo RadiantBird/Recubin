@@ -1,4 +1,5 @@
 #include <optional>
+#include <Core/FeatureGates.hpp>
 #include <Core/SceneLoader.hpp>
 #include <Core/FileLoader.hpp>
 #include <Core/BaseCubeFactory.hpp>
@@ -374,6 +375,9 @@ std::shared_ptr<Instance> SceneLoader::parseInstance(
         if (!instance) {
             if (className == "Sound" && !AudioService::instance) {
                 RCBN_WARN("[SceneLoader] Sound skipped: AudioService not initialized");
+            } else if (className == "Process" && !RCBN_ENABLE_PROCESS) {
+                RCBN_WARN("[SceneLoader] Process is disabled in this build — instance skipped");
+                std::cerr << "[SceneLoader] WARN: Process is disabled in this build\n";
             } else {
                 RCBN_WARN("[SceneLoader] Unknown ClassName '" + className + "' — instance skipped");
                 std::cerr << "[SceneLoader] WARN: Unknown ClassName '" << className << "'\n";

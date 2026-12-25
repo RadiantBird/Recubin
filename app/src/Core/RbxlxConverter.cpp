@@ -1,4 +1,5 @@
 #include <Core/RbxlxConverter.hpp>
+#include <Core/FeatureGates.hpp>
 #include <Core/RbxlxDocument.hpp>
 #include <Core/RobloxScriptTranspiler.hpp>
 #include <Util/AtomicFile.hpp>
@@ -898,6 +899,13 @@ std::vector<std::string> summarizeWarnings(const Context& ctx) {
 
 Result convertFile(const fs::path& input, const fs::path& output) {
     Result result;
+#if !RCBN_ENABLE_ROBLOX_CONVERSION
+    result.message = "Roblox .rbxlx conversion is disabled in this build";
+    RCBN_ERROR("[RbxlxConverter] " << result.message);
+    (void)input;
+    (void)output;
+    return result;
+#else
     std::string error;
     auto document = RbxlxDocument::load(input, error);
     if (!document) {
@@ -927,6 +935,7 @@ Result convertFile(const fs::path& input, const fs::path& output) {
     result.warnings = summarizeWarnings(ctx);
     result.message = "Converted " + std::to_string(count) + " instances to " + output.string();
     return result;
+#endif
 }
 
 } // namespace RbxlxConverter

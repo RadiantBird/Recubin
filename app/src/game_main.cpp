@@ -20,6 +20,7 @@
 #include <Instances/PathfindingService.hpp>
 
 #include <Core/Physics.hpp>
+#include <Core/FeatureGates.hpp>
 #include <Core/ProcessInstanceBridge.hpp>
 #include <Core/ProcessRuntimeManager.hpp>
 #include <atomic>
@@ -563,7 +564,12 @@ int main(int argc, char* argv[]) {
             system->EnableIOAPI,
             system->EnableIPCAPI,
             system->EnableExternalFileAccess,
-            system->EnableExecutingProcess};
+#if RCBN_ENABLE_PROCESS
+            system->EnableExecutingProcess
+#else
+            false
+#endif
+            };
         const auto applicationRoot = runtimeFs->root();
         const bool anyEnabled = permissions.io || permissions.ipc || permissions.external ||
                                 permissions.executingProcess;
@@ -789,7 +795,9 @@ int main(int argc, char* argv[]) {
     luauEngine->executeSystemScripts();
 
     std::vector<std::shared_ptr<Process>> processInstances;
+#if RCBN_ENABLE_PROCESS
     collectProcessInstances(system, processInstances);
+#endif
     ProcessInstanceBridge processBridge(system);
     std::atomic_bool processStopRequested{false};
     ProcessRuntimeManager processRuntime;

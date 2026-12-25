@@ -39,8 +39,9 @@ Scene YAMLは`recubin.type: scene`、`version: 0`を使用する。ヘッダー�
 
 Scene YAML（`.rcbn`）の各`Children`配列は、Explorerと同じカテゴリ優先度、クラス名、
 自然なInstance名の順で保存する。同じカテゴリ・クラス・名前のInstanceは、正規化した内容で順序を
-決定する。RBXLX変換では、この順序で重複名を一意化する。これは通常のScene保存とRBXLX変換出力の
-両方に適用する。プロパティは従来のschema定義順を維持する。
+決定する。RBXLX変換では、この順序で重複名を一意化する。これは通常のScene保存と、
+`RCBN_ENABLE_ROBLOX_CONVERSION` が有効なビルドのRBXLX変換出力の両方に適用する。
+プロパティは従来のschema定義順を維持する。
 
 ## アセット保存形式（.rcaet v1）
 
@@ -113,9 +114,10 @@ Scene の Instance node には、変換などで既知の破損を示す YAML �
 Scene 読み込み時には`AssetDependencies`が扱うファイル・sequence・directory参照を各 Instance ごとに検査し、
 参照先が存在しない、または期待するファイル種別でない場合も、その Instance を修復対象として扱う。
 動的な欠損検出は Instance 名と参照パスをログと Explorer の行ツールチップへ報告する。動的な検出状態は明示ラベルとは別の実行時状態であり、Scene YAMLへ保存しない。空の任意パスは欠損としない。
-RBXLX 変換では、利用できない Roblox アセット（空の Texture / Decal の Texture を含む）、未対応 Script API、変換時に破棄した Instance など、
+`RCBN_ENABLE_ROBLOX_CONVERSION` が有効なビルドの RBXLX 変換では、利用できない Roblox アセット（空の Texture / Decal の Texture を含む）、未対応 Script API、変換時に破棄した Instance など、
 変換警告の対象を出力 Instance の`AssetRepairRequired`と`AssetRepairWarnings`へ記録する。Instance 自体を出力しない場合は、
 placeholder Instanceを生成せず、その子を失った最寄りの出力親の警告詳細へ元のClassNameとNameを記録する。
+1.0 の既定ビルドではこの変換入口を閉じる。
 Explorer では警告がある行を淡い黄色で強調し、hover時のツールチップへ変換理由と動的欠損参照を表示する。問題を持つ子孫がある場合は、祖先行のクラスアイコンより前に警告三角形を表示する。警告が3件を超えるか本文が長い場合はツールチップで右クリックメニューを案内し、コンテキストメニューからスクロール可能な警告ダイアログを開ける。ダイアログはOKで閉じる。
 コンテキストメニューからノード以下の変換警告を確認済みにし、`AssetRepairRequired` と `AssetRepairWarnings` を解除できる。動的なファイル参照警告は確認済みにしても残し、参照先が有効なファイル／ディレクトリになると再検査して自動解除する。
 
@@ -145,6 +147,8 @@ Viewメニューの「音声デバッグ」で開く、音声の異常（ノイ�
 - `luar_compiler.dll`は`python build.py`のビルド/実行時に`Luar Programming Language/luar-rs`を`cargo build --release`し、`dlls/luar_compiler.dll`へ自動反映する。cargoが無い環境はコミット済みDLLを使う。
 
 ## Roblox Script の変換
+Roblox 変換は 1.0 の必須機能ではない。`RCBN_ENABLE_ROBLOX_CONVERSION`（既定0）が有効なビルドだけが
+`.rbxlx` 入口（Studio の Open、`--convert`）を持つ。無効時は変換を拒否し、理由を報告する。
 - RBXLXのScript / LocalScript / ModuleScriptはLuau ASTで変換し、コメント・文字列リテラルを誤置換しない。
 - Recubinに既存の対応APIがある場合だけ変換し、未対応APIは元の呼び出しを残して変換警告を出す。Roblox APIを実行時に模倣する機能追加はこの変換器の責務に含めない。
 - `IsA("BasePart")` はRecubinの対応型名 `BaseCube` に変換する。`Players`、Instance子孫列挙・通知、Attributesなど対応実装のないAPIは警告対象とする。
@@ -153,7 +157,10 @@ Viewメニューの「音声デバッグ」で開く、音声の異常（ノイ�
 
 ### Process（C++ DLL）
 
-`Process` Instance は `ContentPath`（C++ ソース）、`DllPath`（DLL）、`Enabled` を保持し、Play セッションの `ProcessRuntimeManager` が DLL のビルド・ロード・実行・停止を管理する。詳細な ABI と未実装範囲は `doc/Instances/Process.md` を参照する。
+Process と C++ SDK は実験的機能であり、1.0 の必須機能ではない。`RCBN_ENABLE_PROCESS`（既定0）が無効なビルドでは
+Process の登録、Studio の挿入とコンパイラ選択、Play / Packager の実行を閉じる。Process を閉じると SDK も閉じる。
+無効時に Scene へ残っている Process は読み込み時に警告して除外し、Process を含む Scene のパッケージは失敗させる。
+`RCBN_ENABLE_PROCESS` が有効な場合、`Process` Instance は `ContentPath`（C++ ソース）、`DllPath`（DLL）、`Enabled` を保持し、Play セッションの `ProcessRuntimeManager` が DLL のビルド・ロード・実行・停止を管理する。詳細な ABI と未実装範囲は `doc/Instances/Process.md` を参照する。
 
 - `System.EnableExecutingProcess` が `true` の場合のみ実行する。配布ゲームではネイティブコード実行の初回許可を要求する。
 - `System.UseNetwork` が `true` の場合は Process を実行しない。Process はローカル実行専用である。
@@ -264,7 +271,7 @@ Viewメニューの「音声デバッグ」で開く、音声の異常（ノイ�
   `"PlayerCharacter"`、ネットワークHost/ClientではHost割り当てPeerIdに基づく
   `"PlayerCharacter_<PeerId>"`となる。StarterCharacterが存在しない場合は、既定のリグ(旧来
   ハードコードされていたもの)を持つStarterCharacterが自動的にSystem直下に生成される。
-- **System.AutoSpawnPlayerCharacter**: ゲーム開始時にローカルPlayerCharacterを自動生成するかを指定する。
+- **System.AutoSpawnPlayerCharacter**: ゲーム開始時にローカルPlayerCharacterを自動生成するかを指定する。1.0 のゲーム実行体は Studio Play と RecubinEngine とする。実験的 SDK の RecubinRuntime は 1.0 の必須実行体ではない。
 - **System.NetworkInterpolationDelay**: ネットワークClientで、他プレイヤーとHostから同期される物体を
   何秒前の状態として補間表示するか（0〜1秒、既定0.1秒）。Hostの物理tick付きの姿勢を前後で補間する。
   既定値は`true`。`false`の場合はローカルPlayerCharacterを生成せず、既定カメラモードの設定値に

@@ -1,5 +1,6 @@
 #include <Core/Packager.hpp>
 #include <Core/AssetDependencies.hpp>
+#include <Core/FeatureGates.hpp>
 #include <Util/AssetPath.hpp>
 #include <Util/LuauCompile.hpp>
 #include <Core/LuarCompiler.hpp>
@@ -898,6 +899,36 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
         log("[ERROR] Failed to parse scene YAML: " + std::string(e.what()));
         return false;
     }
+
+#if !RCBN_ENABLE_PROCESS
+    auto sceneContainsProcess = [](auto& self, const YAML::Node& node) -> bool {
+        if (!node) {
+            return false;
+        }
+        if (node.IsMap()) {
+            const YAML::Node classNode = findYamlMapValue(node, "ClassName");
+            if (classNode.IsScalar() && classNode.as<std::string>("") == "Process") {
+                return true;
+            }
+            for (auto it = node.begin(); it != node.end(); ++it) {
+                if (self(self, it->second)) {
+                    return true;
+                }
+            }
+        } else if (node.IsSequence()) {
+            for (const auto& child : node) {
+                if (self(self, child)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    if (sceneContainsProcess(sceneContainsProcess, sceneNode)) {
+        log("[ERROR] Process is disabled in this build");
+        return false;
+    }
+#endif
 
     const std::string rawAppIconPath = findRootAppIconPath(sceneNode);
     const std::string legacyWalkContentPath = findLegacyWalkContentPath(sceneNode);

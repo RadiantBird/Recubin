@@ -1,5 +1,6 @@
 #include <Instances/Process.hpp>
 
+#include <Core/FeatureGates.hpp>
 #include <Core/PhysicalFileInstanceRegistry.hpp>
 #include <Core/PropertyRegistry.hpp>
 #include <Util/AssetPath.hpp>
@@ -19,6 +20,9 @@ std::shared_ptr<Instance> Process::clone() const {
 }
 
 void PhysicalFileInstanceRegistry::registerProcessType() {
+#if !RCBN_ENABLE_PROCESS
+    return;
+#else
     static const bool registered = [] {
         using namespace PropertyRegistry;
         registerType(
@@ -44,4 +48,5 @@ void PhysicalFileInstanceRegistry::registerProcessType() {
         return true;
     }();
     (void)registered;
+#endif
 }

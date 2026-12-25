@@ -48,6 +48,7 @@
 #include <Core/SceneLoader.hpp>
 #include <Core/AssetDependencies.hpp>
 #include <Core/SceneAssetCopy.hpp>
+#include <Core/FeatureGates.hpp>
 #include <Core/RbxlxConverter.hpp>
 #include <Instances/System.hpp>
 #include <include/imgui/imgui.h>
@@ -644,10 +645,12 @@ void EditorManager::render() {
                 Loc::setLanguage(Loc::Lang::JA);
             if (ImGui::MenuItem(Loc::t(Loc::LocKey::LanguageEnglish), nullptr, isEn))
                 Loc::setLanguage(Loc::Lang::EN);
+#if RCBN_ENABLE_PROCESS
             if (ImGui::MenuItem(Loc::t(Loc::LocKey::SettingsSelectProcessCompiler)) &&
                 m_processCompilerSelectionAction) {
                 m_processCompilerSelectionAction();
             }
+#endif
             ImGui::Separator();
             if (ImGui::BeginMenu(Loc::t(Loc::LocKey::SettingsTheme))) {
                 if (ImGui::MenuItem(Loc::t(Loc::LocKey::ThemeClassic), nullptr,
@@ -1479,8 +1482,12 @@ void EditorManager::renderRestoreR6Dialog() {
 
 // 開くダイアログのフィルター。.rbxlx は読み込み時に .rcbn へ変換する。
 static std::vector<FileFilter> sceneOpenFilters() {
-    return {{"Scene (*.rcbn;*.yaml;*.yml)", "*.rcbn;*.yaml;*.yml"},
-            {"Roblox Place (*.rbxlx)", "*.rbxlx"}};
+    std::vector<FileFilter> filters = {
+        {"Scene (*.rcbn;*.yaml;*.yml)", "*.rcbn;*.yaml;*.yml"}};
+#if RCBN_ENABLE_ROBLOX_CONVERSION
+    filters.push_back({"Roblox Place (*.rbxlx)", "*.rbxlx"});
+#endif
+    return filters;
 }
 
 static bool isRobloxPlacePath(const std::string& path) {
@@ -1523,6 +1530,12 @@ void EditorManager::requestSceneLoad(const std::string& path) {
 
     if (isEditMode()) {
         if (isRobloxPlacePath(path)) {
+#if !RCBN_ENABLE_ROBLOX_CONVERSION
+            const std::string error = "Roblox .rbxlx conversion is disabled in this build";
+            RCBN_ERROR("[RbxlxConverter] " << error);
+            showSceneLoadError(error);
+            return;
+#else
             // 変換結果は一時ファイルとして読み、無題・未保存で開く（Save で .rcbn の保存先を聞く。.rbxlx は上書きしない）
             std::string error;
             const auto converted = convertRobloxPlace(path, m_autosave.storageRoot(), error);
@@ -1534,6 +1547,7 @@ void EditorManager::requestSceneLoad(const std::string& path) {
             pendingScene = {true, PendingSceneKind::Formal, *converted, std::string(), true};
             if (welcomePanel) welcomePanel->isOpen = false;
             return;
+#endif
         }
         if (auto candidate = m_autosave.findCrashRecoveryForScene(path)) {
             if (!m_autosave.isActive() || candidate->directory != m_autosave.autosaveDirectory()) {
