@@ -814,6 +814,10 @@ void SdlBasicRenderer::releaseResources() {
         SDL_ReleaseGPUTexture(m_device, m_shadowTarget);
         m_shadowTarget = nullptr;
     }
+    if (m_shadowScratch) {
+        SDL_ReleaseGPUTexture(m_device, m_shadowScratch);
+        m_shadowScratch = nullptr;
+    }
     if (m_shadowFallbackArray) {
         SDL_ReleaseGPUTexture(m_device, m_shadowFallbackArray);
         m_shadowFallbackArray = nullptr;
@@ -892,6 +896,7 @@ void SdlBasicRenderer::releaseResources() {
     m_colorTarget = nullptr;
     m_depthTarget = nullptr;
     m_shadowTarget = nullptr;
+    m_shadowScratch = nullptr;
     m_shadowFallbackArray = nullptr;
     m_cloudNoiseTexture = nullptr;
     m_environmentFallbackCubemap = nullptr;
@@ -2231,7 +2236,7 @@ bool SdlBasicRenderer::ensureTargets(unsigned width, unsigned height, std::strin
 }
 
 bool SdlBasicRenderer::ensureShadowTarget(std::string& error) {
-    if (m_shadowTarget) {
+    if (m_shadowTarget && m_shadowScratch) {
         return true;
     }
     SDL_GPUTextureCreateInfo info{};
@@ -2242,13 +2247,26 @@ bool SdlBasicRenderer::ensureShadowTarget(std::string& error) {
     info.layer_count_or_depth = SHADOW_CASCADE_COUNT;
     info.num_levels = 1;
     info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    SDL_GPUTexture* candidate = SDL_CreateGPUTexture(m_device, &info);
+    SDL_GPUTexture* candidate = m_shadowTarget ? m_shadowTarget : SDL_CreateGPUTexture(m_device, &info);
     if (!candidate) {
         error = sdlError("SDL_CreateGPUTexture(shadow cascade array)");
         RCBN_WARN(error);
         return false;
     }
+    SDL_GPUTextureCreateInfo scratchInfo = info;
+    scratchInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    scratchInfo.layer_count_or_depth = 1;
+    SDL_GPUTexture* scratch = m_shadowScratch ? m_shadowScratch : SDL_CreateGPUTexture(m_device, &scratchInfo);
+    if (!scratch) {
+        if (!m_shadowTarget) {
+            SDL_ReleaseGPUTexture(m_device, candidate);
+        }
+        error = sdlError("SDL_CreateGPUTexture(shadow cascade scratch)");
+        RCBN_WARN(error);
+        return false;
+    }
     m_shadowTarget = candidate;
+    m_shadowScratch = scratch;
     return true;
 }
 
@@ -2561,8 +2579,8 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
     if (shadows) {
         for (unsigned cascade = 0; cascade < SHADOW_CASCADE_COUNT; ++cascade) {
             SDL_GPUDepthStencilTargetInfo shadowDepth{};
-            shadowDepth.texture = m_shadowTarget;
-            shadowDepth.layer = static_cast<Uint8>(cascade);
+            shadowDepth.texture = m_shadowScratch;
+            shadowDepth.layer = 0;
             shadowDepth.load_op = SDL_GPU_LOADOP_CLEAR;
             shadowDepth.store_op = SDL_GPU_STOREOP_STORE;
             shadowDepth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -2580,6 +2598,17 @@ bool SdlBasicRenderer::draw(SDL_GPUCommandBuffer& commandBuffer, unsigned width,
             const bool shadowDrawn = drawPass(shadowPass, Pass::Shadow, cubes, cascade);
             SDL_EndGPURenderPass(shadowPass);
             if (!shadowDrawn) return false;
+            SDL_GPUCopyPass* shadowCopy = SDL_BeginGPUCopyPass(&commandBuffer);
+            if (!shadowCopy) {
+                error = sdlError("SDL_BeginGPUCopyPass(shadow cascade)");
+                RCBN_WARN(error);
+                return false;
+            }
+            SDL_GPUTextureLocation shadowSrc{m_shadowScratch, 0, 0, 0, 0, 0};
+            SDL_GPUTextureLocation shadowDst{m_shadowTarget, 0, cascade, 0, 0, 0};
+            SDL_CopyGPUTextureToTexture(shadowCopy, &shadowSrc, &shadowDst,
+                                        SHADOW_MAP_SIZE, SHADOW_MAP_SIZE, 1, false);
+            SDL_EndGPUCopyPass(shadowCopy);
         }
     }
 

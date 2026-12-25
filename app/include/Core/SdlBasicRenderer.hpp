@@ -216,6 +216,7 @@ private:
     SDL_GPUTexture* m_colorTarget = nullptr;
     SDL_GPUTexture* m_depthTarget = nullptr;
     SDL_GPUTexture* m_shadowTarget = nullptr;
+    SDL_GPUTexture* m_shadowScratch = nullptr;
     SDL_GPUTexture* m_shadowFallbackArray = nullptr;
     SDL_GPUTexture* m_environmentFallbackCubemap = nullptr;
     SDL_GPUTexture* m_skyboxSourceCubemap = nullptr;
