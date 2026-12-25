@@ -33,6 +33,7 @@ std::string EditorConfig::toToml() const {
     editor.insert("auto_close_blocks", autoCloseBlocks);
     editor.insert("auto_indent", autoIndent);
     editor.insert("auto_close_quotes", autoCloseQuotes);
+    editor.insert("auto_close_brackets", autoCloseBrackets);
     editor.insert("enable_completion", enableCompletion);
     editor.insert("use_spaces", useSpaces);
     editor.insert("indent_size", static_cast<int64_t>(clampIndentSize(indentSize)));
@@ -62,6 +63,9 @@ std::expected<EditorConfig, std::string> EditorConfig::fromToml(std::string_view
         }
         if (const auto val = section["auto_close_quotes"].value<bool>()) {
             config.autoCloseQuotes = *val;
+        }
+        if (const auto val = section["auto_close_brackets"].value<bool>()) {
+            config.autoCloseBrackets = *val;
         }
         if (const auto val = section["enable_completion"].value<bool>()) {
             config.enableCompletion = *val;

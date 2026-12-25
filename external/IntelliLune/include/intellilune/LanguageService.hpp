@@ -20,6 +20,8 @@ namespace intellilune {
 /// - "textDocument/semanticTokens/full"
 /// - "textDocument/diagnostic"
 /// - "textDocument/completion"
+/// - "textDocument/hover"
+/// - "textDocument/signatureHelp"
 class ILanguageService {
 public:
     virtual ~ILanguageService() = default;
@@ -46,6 +48,9 @@ enum class SemanticTokenType : int {
     Punctuation = 6,
     Global = 7,
     Literal = 8,
+    Type = 9,
+    Function = 10,
+    Property = 11,
 };
 
 /// Element offsets inside each 5-integer entry of the LSP semanticTokens/full "data" array.
@@ -100,6 +105,17 @@ public:
     /// Clears the registered scene hierarchy and removes "@engine/scene".
     void clearSceneTree() noexcept;
 
+    /// Records the workspace-relative path of the script currently being edited
+    /// (for example "Cube\\Logic"). Used to resolve `script` and `script.Parent`.
+    void setCurrentScriptPath(std::string path);
+
+    /// Clears the current script path used for scene-instance completion.
+    void clearCurrentScriptPath() noexcept;
+
+    [[nodiscard]] const std::optional<std::string>& currentScriptPath() const noexcept {
+        return currentScriptPath_;
+    }
+
     /// Generates a virtual .d.luau declaration string for a scene hierarchy.
     [[nodiscard]] static std::string buildSceneDefinition(const SceneNode& root);
 
@@ -124,6 +140,7 @@ private:
 
     std::map<std::string, std::string> definitions_;
     std::optional<SceneNode> sceneTree_;
+    std::optional<std::string> currentScriptPath_;
     bool builtinGlobalsEnabled_ = true;
     std::uint64_t definitionRevision_ = 0;
     mutable SymbolCache symbolCache_;

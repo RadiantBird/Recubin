@@ -140,6 +140,14 @@ void IntelliLune::clearSceneTree() noexcept {
     languageService_.clearSceneTree();
 }
 
+void IntelliLune::setCurrentScriptPath(std::string path) {
+    languageService_.setCurrentScriptPath(std::move(path));
+}
+
+void IntelliLune::clearCurrentScriptPath() noexcept {
+    languageService_.clearCurrentScriptPath();
+}
+
 void IntelliLune::setLanguageService(const ILanguageService* service) {
     externalLanguageService_ = service;
     textField_.setLanguageService(

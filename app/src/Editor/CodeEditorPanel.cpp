@@ -244,6 +244,7 @@ void CodeEditorPanel::configureScriptEditor() {
         // Luar is not Luau; keep the buffer editable without Luau diagnostics.
         m_scriptEditor->textField().setLanguageService(nullptr);
         m_scriptEditor->clearSceneTree();
+        m_scriptEditor->clearCurrentScriptPath();
         m_sceneTreeApplied = false;
         m_fallbackDefinitionsApplied = false;
         return;
@@ -260,11 +261,22 @@ void CodeEditorPanel::configureScriptEditor() {
 void CodeEditorPanel::syncScriptSceneTree() {
     if (!m_scriptEditor || m_scriptEditorLuar) return;
 
+    auto syncCurrentScriptPath = [this]() {
+        auto script = std::dynamic_pointer_cast<Script>(m_target.lock());
+        if (!script) {
+            RCBN_ERROR("CodeEditorPanel: scene tree sync requires a Script target");
+            m_scriptEditor->clearCurrentScriptPath();
+            return;
+        }
+        m_scriptEditor->setCurrentScriptPath(script->getWorkspaceRelativePath());
+    };
+
     if (!m_workspace) {
         if (m_sceneTreeApplied) {
             m_scriptEditor->clearSceneTree();
             m_sceneTreeApplied = false;
         }
+        m_scriptEditor->clearCurrentScriptPath();
         if (!m_fallbackDefinitionsApplied) {
             m_scriptEditor->setDefinition("@recubin/api", buildRecubinLuauDefinitions(true));
             m_fallbackDefinitionsApplied = true;
@@ -278,10 +290,14 @@ void CodeEditorPanel::syncScriptSceneTree() {
     root.name = "workspace";
     root.typeName = "Workspace";
     appendSceneChildren(m_workspace, root, revision);
-    if (m_sceneTreeApplied && revision == m_sceneTreeRevision) return;
+    if (m_sceneTreeApplied && revision == m_sceneTreeRevision) {
+        syncCurrentScriptPath();
+        return;
+    }
 
     m_scriptEditor->setDefinition("@recubin/api", buildRecubinLuauDefinitions(false));
     m_scriptEditor->setSceneTree(std::move(root));
+    syncCurrentScriptPath();
     m_sceneTreeRevision = revision;
     m_sceneTreeApplied = true;
     m_fallbackDefinitionsApplied = false;

@@ -105,6 +105,8 @@ public:
     void clearDefinitions() noexcept;
     void setSceneTree(SceneNode root);
     void clearSceneTree() noexcept;
+    void setCurrentScriptPath(std::string path);
+    void clearCurrentScriptPath() noexcept;
 
     /// Overrides the language service used by this instance (nullptr restores the built-in one).
     void setLanguageService(const ILanguageService* service);

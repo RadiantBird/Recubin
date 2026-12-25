@@ -13,6 +13,7 @@ struct EditorConfig {
     bool autoCloseBlocks = true;
     bool autoIndent = true;
     bool autoCloseQuotes = true;
+    bool autoCloseBrackets = true;
     bool enableCompletion = true;
     bool useSpaces = true;
     std::size_t indentSize = 4;

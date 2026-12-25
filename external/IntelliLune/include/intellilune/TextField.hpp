@@ -123,6 +123,7 @@ private:
 
     void insertTypedText(std::string_view text);
     void insertQuote(char quote);
+    void insertBracket(char open, char close);
     void insertNewlineWithAutoEdit();
     void acceptCompletion();
     void requestCompletion(bool manual);
@@ -130,7 +131,28 @@ private:
     void closeCompletion() noexcept;
     [[nodiscard]] bool isAutoCompletionContext() const noexcept;
     void renderCompletionPopup(const ImVec2& caretPos, float lineHeight) const;
+    void updateInfoPopup(
+        const ImVec2& caretPos,
+        float lineHeight,
+        const ImVec2& textOrigin,
+        bool mouseOverText);
+    void renderInfoPopup();
+    void hideInfoPopup() noexcept;
+    void noteInfoPopupEdit() noexcept;
+    void showInfoPopup(
+        const std::string& key,
+        const std::string& text,
+        const ImVec2& anchor,
+        bool above,
+        float lineHeight,
+        float caretLineY);
     void renderFindBar();
+    void toggleLineComment();
+    void refreshSignatureHelp();
+    void refreshHoverInfo(std::size_t hoverOffset);
+    [[nodiscard]] bool isCursorInsideStringOrComment() const;
+    [[nodiscard]] bool skipClosingBracket(char close);
+    void deleteBracketPairIfEmpty();
     void rebuildFindMatches();
     void selectFindMatch(std::size_t index);
     void requestCaretFollow() noexcept { followCaret_ = true; }
@@ -180,6 +202,37 @@ private:
     Completion completion_;
     bool completionManual_ = false;
     Diagnostics diagnostics_;
+    std::string hoverText_;
+    std::size_t hoverOffset_ = static_cast<std::size_t>(-1);
+    std::string signatureLabel_;
+    int signatureActiveParameter_ = 0;
+    bool signatureOpen_ = false;
+    enum class InfoPopupPhase {
+        Hidden,
+        Armed,
+        Visible,
+        Inspecting,
+    };
+
+    std::string infoPopupKey_;
+    std::string infoPopupText_;
+    std::string infoPopupBuffer_;
+    ImVec2 infoPopupAnchor_{0.0f, 0.0f};
+    ImVec2 infoPopupRectMin_{0.0f, 0.0f};
+    ImVec2 infoPopupRectMax_{0.0f, 0.0f};
+    ImVec2 infoPopupLastMouse_{0.0f, 0.0f};
+    bool infoPopupAbove_ = false;
+    bool infoPopupVisible_ = false;
+    bool infoPopupLocked_ = false;
+    bool infoPopupRectValid_ = false;
+    InfoPopupPhase infoPopupPhase_ = InfoPopupPhase::Hidden;
+    double infoPopupArmedAt_ = -1.0;
+    double infoPopupReleaseAt_ = -1.0;
+    double infoPopupEditAt_ = -1.0;
+    double infoPopupMouseIdleAt_ = -1.0;
+    float infoPopupLineHeight_ = 16.0f;
+    float infoPopupCaretLineY_ = 0.0f;
+    std::size_t infoPopupCaret_ = static_cast<std::size_t>(-1);
     float fontScale_ = 1.0f;
     bool dirty_ = false;
     bool highlightDirty_ = true;

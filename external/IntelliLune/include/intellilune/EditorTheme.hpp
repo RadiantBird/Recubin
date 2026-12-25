@@ -24,6 +24,8 @@ struct EditorTheme {
     ImU32 warningLine = IM_COL32(229, 192, 123, 24);
     ImU32 findMatch = IM_COL32(120, 100, 40, 120);
     ImU32 currentFindMatch = IM_COL32(180, 140, 40, 170);
+    ImU32 currentLine = IM_COL32(255, 255, 255, 12);
+    ImU32 matchingBracket = IM_COL32(80, 120, 180, 90);
     ImU32 completionBackground = IM_COL32(34, 38, 46, 245);
     ImU32 completionText = IM_COL32(190, 198, 212, 255);
     ImU32 completionSelectedText = IM_COL32(255, 255, 255, 255);
@@ -37,6 +39,9 @@ struct EditorTheme {
     ImU32 punctuation = IM_COL32(171, 178, 191, 255);
     ImU32 global = IM_COL32(97, 175, 239, 255);
     ImU32 literal = IM_COL32(209, 154, 102, 255);
+    ImU32 type = IM_COL32(229, 192, 123, 255);
+    ImU32 function = IM_COL32(97, 175, 239, 255);
+    ImU32 property = IM_COL32(224, 108, 117, 255);
 
     [[nodiscard]] ImU32 colorForTokenType(SemanticTokenType tokenType) const noexcept {
         switch (tokenType) {
@@ -58,6 +63,12 @@ struct EditorTheme {
             return global;
         case SemanticTokenType::Literal:
             return literal;
+        case SemanticTokenType::Type:
+            return type;
+        case SemanticTokenType::Function:
+            return function;
+        case SemanticTokenType::Property:
+            return property;
         default:
             return text;
         }

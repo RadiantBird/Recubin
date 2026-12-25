@@ -1609,3 +1609,52 @@
 - `progress.md` は master のゲート記録と、この PR の決定済み仕様修正記録を両方残した。
 - 自動マージした `spec.md`、`EditorManager.cpp`、`StudioApplication.cpp`、`game_main.cpp`、`test_main.cpp`、`EditorManager.md`、`SceneHierarchyPanel.md` は、PR 6 のゲートとこの PR のカメラ・入力・契約更新を両方残している。
 - merge はしていない。
+
+## 2026-12-25 IntelliLune を Studio 1.0 向けに改良
+
+- Studio の Luau Script 編集向けに、`script` / `script.Parent` / local 束縛のシーン解決、FindChild・WaitChild 子名補完、Luau autocomplete による型メンバー補完、型・関数・プロパティのハイライト、`{}` `()` `[]` 自動閉じ、ホバー型、引数ヒント、補完 UI、Ctrl+/、現在行、`require(` の ModuleScript パス補完を入れた。
+- Old solver の autocomplete / hover / signature は `globalsForAutocomplete` と `moduleResolverForAutocomplete` を使う。定義もそちらへ読む。
+- 変更: IntelliLune の LanguageService / TextField / Highlighter / EditorTheme / EditorConfig / IntelliLune と smoke test、`CodeEditorPanel.cpp`、`doc/engine/Editor/CodeEditorPanel.md`。
+- 検証: Windows/MSVC xmake Release で Recubin / RecubinEngine / RecubinTest をビルド。IntelliLune smoke test はシーン補完、括弧、Ctrl+/、ホバー、引数ヒントを含め成功。`git diff --check` 成功。GCC 構文検査は Luau / ImGui / MSVC 依存のため省略。
+- 未検証: Studio 実画面での Script 編集、ホバー、`require(`、Ctrl+/。対応する RecubinTest 回帰は無いため全回帰は未実行。commit / push / PR なし。
+
+## 2026-12-25 IntelliLune 補完で workspace と Cube プロパティが消える問題
+
+- 定義ファイルの型検査は常に `frontend.globals` を見る。補完用 Frontend では builtins と `RCBN.luah` を autocomplete 側だけへ載せていたため、`setmetatable` 不明で定義読み込みが失敗し、`workspace` と `Cube` のメンバーが消えていた。
+- 修正: autocomplete 用でも `frontend.globals` と `globalsForAutocomplete` の両方へ builtins と定義を読む。型注釈の `:` のあとスペースがあっても型候補を出し、補完を閉じない。
+- 変更: `LanguageService.cpp`、`TextField.cpp`、`smoke_test.cpp`。
+- 検証: `RCBN.luah` 付きの補完ダンプで `wor` に `workspace`、`workspace.Cube.` に `Anchored`、`local c: ` に `Cube` が出ることを確認。IntelliLune smoke test 成功。Windows/MSVC xmake Release で Recubin / RecubinEngine / RecubinTest をビルド。`git diff --check` 成功。GCC 構文検査は Luau / ImGui / MSVC 依存のため省略。
+- 未検証: Studio 実画面での再確認。全回帰は未実行。
+
+## 2026-12-26 IntelliLune ツールチップの折り返しとコピー
+
+- 引数ヒント、型ホバー、診断は約1秒カーソルを止めると出す。長い内容は複数行に折り返す。ツールチップ上にいる間とテキスト選択中は消えない。エラーと定義は選択してコピーできる。
+- マウスが本文上にあっても、ホバー内容が空なら引数ヒントを出す。ツールチップ操作中はエディタ側の Ctrl+C を止めて、エラーと定義をコピーできるようにした。
+- 変更: `TextField.hpp/.cpp`、`doc/engine/Editor/CodeEditorPanel.md`。
+- 検証: Windows/MSVC xmake Release で Recubin をビルド。`git diff --check` 成功。GCC 構文検査は ImGui / MSVC 依存のため省略。
+- 未検証: Studio 実画面での遅延表示、折り返し、選択コピー。全回帰は未実行。
+
+## 2026-12-26 IntelliLune ツールチップの遅延・幅・消去
+
+- 表示遅延を約0.5秒にした。最大幅を 960、最大高さを 320 にし、画面幅の 85% まで使えるようにした。
+- 署名ヒントがキャレット位置だけで残り、クリック後も InputText が active のまま固定されていた。ツールチップ上と選択中以外は、十分離れたら閉じる。同じ内容はキャレット移動か再接近まで出し直さない。
+- 変更: `TextField.hpp/.cpp`、`doc/engine/Editor/CodeEditorPanel.md`。
+- 検証: Windows/MSVC xmake Release で Recubin をビルド。`git diff --check` 成功。GCC 構文検査は ImGui / MSVC 依存のため省略。
+- 未検証: Studio 実画面での 0.5 秒表示、幅、離れたときの消去。全回帰は未実行。
+
+## 2026-12-26 IntelliLune ツールチップの幅と消去
+
+- 短い型名でも最小幅 520 を使い、最大幅 1100、最大高さ 420 にした。InputText の余白とスクロールバー分を幅に含め、`Vector3` が途中で切れないようにした。
+- ホバーキーが文字位置ごとに変わると待ち時間がリセットされ、古いツールチップが残っていた。識別子単位のキーにし、対象から外れたら閉じる。引数ヒントはマウスが大きく離れたら閉じる。
+- 変更: `TextField.hpp/.cpp`。
+- 検証: Windows/MSVC xmake Release で Recubin をビルド。`git diff --check` 成功。GCC 構文検査は ImGui / MSVC 依存のため省略。
+- 未検証: Studio 実画面での幅と消去。全回帰は未実行。
+
+## 2026-12-26 IntelliLune ツールチップを入力優先で再設計
+
+- 入力、キャレット移動、補完表示中は情報ポップアップを出さない。手を約0.5秒止めたときだけ出す。
+- ホバーと診断はマウスを同じ対象の上で止めたとき、引数ヒントは呼び出し内でキャレットが止まりマウスが識別子を調べていないときに出す。
+- 幅は内容に合わせ、キャレット行は覆わない。ツールチップ上と選択中は残し、文字入力で編集へ戻る。
+- 変更: `TextField.hpp/.cpp`、`doc/engine/Editor/CodeEditorPanel.md`。
+- 検証: Windows/MSVC xmake Release で Recubin / RecubinEngine / RecubinTest をビルド。`git diff --check` 成功。GCC 構文検査は ImGui / MSVC 依存のため省略。
+- 未検証: Studio 実画面での入力中非表示、停止後表示、再開時消去、内容幅、コピー。全回帰は未実行。

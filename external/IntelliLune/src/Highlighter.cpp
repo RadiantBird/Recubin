@@ -92,6 +92,12 @@ ImU32 Highlighter::colorForTokenType(SemanticTokenType tokenType) noexcept {
         return IM_COL32(171, 178, 191, 255); // soft gray
     case SemanticTokenType::Global:
         return IM_COL32(97, 175, 239, 255); // blue for globals / libraries
+    case SemanticTokenType::Type:
+        return IM_COL32(229, 192, 123, 255); // gold for type names
+    case SemanticTokenType::Function:
+        return IM_COL32(97, 175, 239, 255); // blue for functions / methods
+    case SemanticTokenType::Property:
+        return IM_COL32(224, 108, 117, 255); // red for properties / members
     default:
         return kDefaultTextColor;
     }

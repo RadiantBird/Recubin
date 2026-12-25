@@ -15,6 +15,8 @@
 - Play終了時のSceneスナップショット復元では、開いているタブと編集バッファを保持し、同じパス・クラスのInstanceへ再接続する。通常のScene切替では従来どおりタブを閉じる。
 - Script タブにフォーカスがある間はテキスト入力中として扱い、シーンの Ctrl+Z / Ctrl+F を抑止する。IME 入力のため `WantTextInput` を立てる。
 
-補完と型検査の定義は `RCBN.luah` を読み、`@recubin/api` として IntelliLune へ渡す。ファイルはカレントディレクトリ、実行ファイルの隣、その親ディレクトリの順で探す。見つからない場合はエラーを出し、定義を空にする。workspace があるときはファイル内の `declare workspace: Workspace` を外し、シーンツリー定義 `@engine/scene` が現行の `workspace` を宣言する。workspace が無いときは `RCBN.luah` の `workspace` 宣言をそのまま使う。シーンツリーは `workspace.既存の子.` と `workspace:FindChild("` / `WaitChild("` に子名を出す。Luau 識別子にできない子名は定義からは外し、FindChild 補完用の子リストには残す。`script:FindChild("` はシーン根が `workspace` なので対象外とする。
+補完と型検査の定義は `RCBN.luah` を読み、`@recubin/api` として IntelliLune へ渡す。ファイルはカレントディレクトリ、実行ファイルの隣、その親ディレクトリの順で探す。見つからない場合はエラーを出し、定義を空にする。workspace があるときはファイル内の `declare workspace: Workspace` を外し、シーンツリー定義 `@engine/scene` が現行の `workspace` を宣言する。workspace が無いときは `RCBN.luah` の `workspace` 宣言をそのまま使う。開いている Script の workspace 相対パスも IntelliLune へ渡し、`script` と `script.Parent` をシーン実体へ結び付ける。
 
-ローカル変数の型推論（`local cube = workspace.Cube` のあと `cube.`）は未対応である。Luar Script は言語サービスと補完を切って編集する。TextFile と Process には IntelliLune 補完を出さない。
+シーンツリー補完は `workspace.既存の子.`、`script.`、`script.Parent.`、および `local c = workspace.Cube` / `local c: Cube = workspace.Cube` / `FindChild`・`WaitChild` で束縛したローカルの `.` に、子名と型メンバーを出す。`FindChild("` / `WaitChild("` の文字列補完も、同じ解決で得た Instance の子名を出す。Luau 識別子にできない子名は定義からは外し、FindChild 補完用の子リストには残す。`require(` ではシーン内の `ModuleScript` へのパス式を出す。型名、関数、メンバーはハイライトする。識別子ホバー、診断、引数ヒントは入力中と補完表示中は出さない。手を約0.5秒止めたときだけ出し、入力を再開するとすぐ消える。ホバーと診断はマウスを同じ対象の上で止めたとき、引数ヒントは呼び出し内でキャレットが止まりマウスが識別子を調べていないときに出す。幅は内容に合わせ、長い内容だけ複数行にする。キャレット行は覆わない。ツールチップ上にいる間と選択中は残り、エラーと定義は選択してコピーできる。`{}` `()` `[]` は自動で閉じ、Ctrl+/ で行コメントを切り替える。
+
+Luar Script は言語サービスと補完を切って編集する。TextFile と Process には IntelliLune 補完を出さない。

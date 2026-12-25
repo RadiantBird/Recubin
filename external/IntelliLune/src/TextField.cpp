@@ -1,11 +1,24 @@
 #include "intellilune/TextField.hpp"
 #include "intellilune/KeyMap.hpp"
 
+#include <luau/Ast.h>
+#include <luau/Lexer.h>
+#include <nlohmann/json.hpp>
+
+#if __has_include("include/imgui/imgui_internal.h")
+#include "include/imgui/imgui_internal.h"
+#else
+#include <imgui_internal.h>
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace intellilune {
 
@@ -132,6 +145,21 @@ namespace {
     return std::isalnum(uc) != 0 || c == '_' || uc >= 0x80;
 }
 
+[[nodiscard]] std::size_t lineColToOffsetForLexer(
+    std::string_view source,
+    unsigned line,
+    unsigned column) noexcept {
+    std::size_t currentLine = 0;
+    std::size_t i = 0;
+    while (i < source.size() && currentLine < line) {
+        if (source[i] == '\n') {
+            ++currentLine;
+        }
+        ++i;
+    }
+    return std::min(i + column, source.size());
+}
+
 [[nodiscard]] bool isChildStringCompletionContext(
     std::string_view source,
     std::size_t cursor) noexcept {
@@ -158,6 +186,231 @@ namespace {
         return false;
     }
     return pos > 0 && (source[pos - 1] == ':' || source[pos - 1] == '.');
+}
+
+[[nodiscard]] bool isTypeAnnotationContext(std::string_view source, std::size_t cursor) noexcept {
+    std::size_t pos = std::min(cursor, source.size());
+    while (pos > 0 && isWordChar(source[pos - 1])) {
+        --pos;
+    }
+    while (pos > 0 && (source[pos - 1] == ' ' || source[pos - 1] == '\t')) {
+        --pos;
+    }
+    if (pos == 0 || source[pos - 1] != ':') {
+        return false;
+    }
+    --pos;
+    while (pos > 0 && (source[pos - 1] == ' ' || source[pos - 1] == '\t')) {
+        --pos;
+    }
+    if (pos > 0 && source[pos - 1] == ')') {
+        return true;
+    }
+
+    const std::size_t nameEnd = pos;
+    while (pos > 0 && isWordChar(source[pos - 1])) {
+        --pos;
+    }
+    if (pos == nameEnd) {
+        return false;
+    }
+    while (pos > 0 && (source[pos - 1] == ' ' || source[pos - 1] == '\t')) {
+        --pos;
+    }
+    if (pos > 0 && (source[pos - 1] == '(' || source[pos - 1] == ',')) {
+        return true;
+    }
+
+    const std::size_t wordEnd = pos;
+    while (pos > 0 && isWordChar(source[pos - 1])) {
+        --pos;
+    }
+    const std::string_view previous = source.substr(pos, wordEnd - pos);
+    return previous == "local" || previous == "for";
+}
+
+[[nodiscard]] bool isRequireCompletionContext(
+    std::string_view source,
+    std::size_t cursor) noexcept {
+    std::size_t pos = std::min(cursor, source.size());
+    while (pos > 0 && isWordChar(source[pos - 1])) {
+        --pos;
+    }
+    while (pos > 0 && (source[pos - 1] == ' ' || source[pos - 1] == '\t')) {
+        --pos;
+    }
+    if (pos == 0 || source[pos - 1] != '(') {
+        return false;
+    }
+    --pos;
+    const std::size_t nameEnd = pos;
+    while (pos > 0 && isWordChar(source[pos - 1])) {
+        --pos;
+    }
+    return source.substr(pos, nameEnd - pos) == "require";
+}
+
+[[nodiscard]] bool isInsideStringOrComment(std::string_view source, std::size_t cursor) {
+    if (source.empty()) {
+        return false;
+    }
+    Luau::Allocator allocator;
+    Luau::AstNameTable names(allocator);
+    Luau::Lexer lexer(source.data(), source.size(), names);
+    lexer.setSkipComments(false);
+    const std::size_t target = std::min(cursor, source.size());
+    while (true) {
+        const Luau::Lexeme lexeme = lexer.next();
+        if (lexeme.type == Luau::Lexeme::Eof) {
+            return false;
+        }
+        const std::size_t begin = lineColToOffsetForLexer(source, lexeme.location.begin.line, lexeme.location.begin.column);
+        const std::size_t end = lineColToOffsetForLexer(source, lexeme.location.end.line, lexeme.location.end.column);
+        if (target > begin && target <= end) {
+            return lexeme.type == Luau::Lexeme::QuotedString ||
+                   lexeme.type == Luau::Lexeme::RawString ||
+                   lexeme.type == Luau::Lexeme::InterpStringSimple ||
+                   lexeme.type == Luau::Lexeme::InterpStringBegin ||
+                   lexeme.type == Luau::Lexeme::InterpStringMid ||
+                   lexeme.type == Luau::Lexeme::InterpStringEnd ||
+                   lexeme.type == Luau::Lexeme::Comment ||
+                   lexeme.type == Luau::Lexeme::BlockComment ||
+                   lexeme.type == Luau::Lexeme::BrokenString ||
+                   lexeme.type == Luau::Lexeme::BrokenComment;
+        }
+        if (begin >= target) {
+            return false;
+        }
+    }
+}
+
+[[nodiscard]] std::optional<std::pair<std::size_t, std::size_t>> findMatchingBrackets(
+    std::string_view source,
+    std::size_t cursor) {
+    if (source.empty()) {
+        return std::nullopt;
+    }
+
+    std::size_t probe = cursor;
+    if (probe < source.size() &&
+        (source[probe] == '(' || source[probe] == ')' || source[probe] == '{' ||
+         source[probe] == '}' || source[probe] == '[' || source[probe] == ']')) {
+        // use cursor
+    } else if (probe > 0 &&
+               (source[probe - 1] == '(' || source[probe - 1] == ')' || source[probe - 1] == '{' ||
+                source[probe - 1] == '}' || source[probe - 1] == '[' || source[probe - 1] == ']')) {
+        probe -= 1;
+    } else {
+        return std::nullopt;
+    }
+
+    Luau::Allocator allocator;
+    Luau::AstNameTable names(allocator);
+    Luau::Lexer lexer(source.data(), source.size(), names);
+    lexer.setSkipComments(true);
+
+    struct Bracket {
+        char ch = 0;
+        std::size_t pos = 0;
+    };
+    std::vector<Bracket> stack;
+    std::optional<std::pair<std::size_t, std::size_t>> match;
+
+    while (true) {
+        const Luau::Lexeme lexeme = lexer.next();
+        if (lexeme.type == Luau::Lexeme::Eof) {
+            break;
+        }
+        if (lexeme.type != '(' && lexeme.type != ')' && lexeme.type != '{' &&
+            lexeme.type != '}' && lexeme.type != '[' && lexeme.type != ']') {
+            continue;
+        }
+        const std::size_t pos =
+            lineColToOffsetForLexer(source, lexeme.location.begin.line, lexeme.location.begin.column);
+        const char ch = static_cast<char>(lexeme.type);
+        if (ch == '(' || ch == '{' || ch == '[') {
+            stack.push_back(Bracket{ch, pos});
+            continue;
+        }
+        if (stack.empty()) {
+            continue;
+        }
+        const Bracket open = stack.back();
+        const bool paired =
+            (open.ch == '(' && ch == ')') || (open.ch == '{' && ch == '}') ||
+            (open.ch == '[' && ch == ']');
+        if (!paired) {
+            stack.pop_back();
+            continue;
+        }
+        stack.pop_back();
+        if (open.pos == probe || pos == probe) {
+            match = std::pair<std::size_t, std::size_t>{open.pos, pos};
+        }
+    }
+    return match;
+}
+
+[[nodiscard]] const char* completionKindLabel(int kind) noexcept {
+    switch (kind) {
+    case 2:
+        return "method";
+    case 3:
+        return "function";
+    case 5:
+        return "member";
+    case 6:
+        return "variable";
+    case 7:
+        return "type";
+    case 9:
+        return "module";
+    case 14:
+        return "keyword";
+    default:
+        return "item";
+    }
+}
+
+constexpr double kInfoPopupShowDelaySec = 0.5;
+constexpr double kInfoPopupHideGraceSec = 0.2;
+constexpr float kInfoPopupMaxWidth = 720.0f;
+constexpr float kInfoPopupMaxHeight = 320.0f;
+constexpr float kInfoPopupMouseMovePx = 2.0f;
+
+[[nodiscard]] bool isInfoPopupIdentChar(char c) noexcept {
+    const unsigned char uc = static_cast<unsigned char>(c);
+    return std::isalnum(uc) != 0 || c == '_';
+}
+
+void infoPopupIdentSpan(
+    std::string_view source,
+    std::size_t pos,
+    std::size_t& start,
+    std::size_t& end) noexcept {
+    start = pos;
+    end = pos;
+    if (source.empty()) {
+        return;
+    }
+    if (pos > source.size()) {
+        pos = source.size();
+    }
+    if (pos < source.size() && isInfoPopupIdentChar(source[pos])) {
+        start = pos;
+        end = pos + 1;
+    } else if (pos > 0 && isInfoPopupIdentChar(source[pos - 1])) {
+        start = pos - 1;
+        end = pos;
+    } else {
+        return;
+    }
+    while (start > 0 && isInfoPopupIdentChar(source[start - 1])) {
+        --start;
+    }
+    while (end < source.size() && isInfoPopupIdentChar(source[end])) {
+        ++end;
+    }
 }
 
 [[nodiscard]] bool isCtrlPressed(const ImGuiIO& io) noexcept {
@@ -504,6 +757,8 @@ void TextField::refreshHighlightIfNeeded() {
     }
     highlighter_.update(*languageService_, sourceCode_);
     diagnostics_.update(*languageService_, sourceCode_);
+    hoverOffset_ = static_cast<std::size_t>(-1);
+    hoverText_.clear();
     highlightDirty_ = false;
 }
 
@@ -531,6 +786,12 @@ bool TextField::isAutoCompletionContext() const noexcept {
     if (isChildStringCompletionContext(sourceCode_, cursorPos_)) {
         return true;
     }
+    if (isRequireCompletionContext(sourceCode_, cursorPos_)) {
+        return true;
+    }
+    if (isTypeAnnotationContext(sourceCode_, cursorPos_)) {
+        return true;
+    }
 
     std::size_t start = cursorPos_;
     while (start > 0 && isWordChar(sourceCode_[start - 1])) {
@@ -552,7 +813,9 @@ void TextField::requestCompletion(bool manual) {
     completion_.request(*languageService_, sourceCode_, line, col);
     if (!completion_.isOpen()) {
         completionManual_ = false;
+        return;
     }
+    hideInfoPopup();
 }
 
 void TextField::triggerCompletion() {
@@ -644,6 +907,91 @@ void TextField::insertQuote(char quote) {
     }
 }
 
+bool TextField::isCursorInsideStringOrComment() const {
+    return isInsideStringOrComment(sourceCode_, cursorPos_);
+}
+
+bool TextField::skipClosingBracket(char close) {
+    if (!isCursorAtEnd() && sourceCode_[cursorPos_] == close) {
+        ++cursorPos_;
+        clearSelection();
+        return true;
+    }
+    return false;
+}
+
+void TextField::insertBracket(char open, char close) {
+    if (hasSelection()) {
+        const std::size_t cursorBefore = cursorPos_;
+        const std::size_t anchorBefore = selectionAnchor_;
+        const std::size_t start = selectionStart();
+        const std::size_t end = selectionEnd();
+        std::string removed = sourceCode_.substr(start, end - start);
+        std::string wrapped;
+        wrapped.reserve(removed.size() + 2);
+        wrapped.push_back(open);
+        wrapped += removed;
+        wrapped.push_back(close);
+        sourceCode_.replace(start, end - start, wrapped);
+        cursorPos_ = start + wrapped.size() - 1;
+        selectionAnchor_ = start + 1;
+        pushCommand(EditCommand{
+            .pos = start,
+            .removed = std::move(removed),
+            .inserted = std::move(wrapped),
+            .cursorBefore = cursorBefore,
+            .anchorBefore = anchorBefore,
+            .cursorAfter = cursorPos_,
+            .anchorAfter = selectionAnchor_,
+        });
+        dirty_ = true;
+        return;
+    }
+
+    std::string pair;
+    pair.push_back(open);
+    pair.push_back(close);
+    insertText(pair);
+    --cursorPos_;
+    clearSelection();
+    if (!undoStack_.empty()) {
+        undoStack_.back().cursorAfter = cursorPos_;
+        undoStack_.back().anchorAfter = selectionAnchor_;
+    }
+}
+
+void TextField::deleteBracketPairIfEmpty() {
+    if (hasSelection() || isCursorAtStart() || isCursorAtEnd()) {
+        return;
+    }
+    const char open = sourceCode_[cursorPos_ - 1];
+    const char close = sourceCode_[cursorPos_];
+    const bool paired =
+        (open == '(' && close == ')') || (open == '{' && close == '}') ||
+        (open == '[' && close == ']') || (open == '"' && close == '"') ||
+        (open == '\'' && close == '\'') || (open == '`' && close == '`');
+    if (!paired) {
+        return;
+    }
+    const std::size_t cursorBefore = cursorPos_;
+    const std::size_t anchorBefore = selectionAnchor_;
+    const std::size_t pos = cursorPos_ - 1;
+    std::string removed = sourceCode_.substr(pos, 2);
+    sourceCode_.erase(pos, 2);
+    cursorPos_ = pos;
+    clearSelection();
+    pushCommand(EditCommand{
+        .pos = pos,
+        .removed = std::move(removed),
+        .inserted = {},
+        .cursorBefore = cursorBefore,
+        .anchorBefore = anchorBefore,
+        .cursorAfter = cursorPos_,
+        .anchorAfter = selectionAnchor_,
+    });
+    dirty_ = true;
+}
+
 void TextField::insertTypedText(std::string_view text) {
     if (text.empty()) {
         return;
@@ -655,18 +1003,45 @@ void TextField::insertTypedText(std::string_view text) {
         } else {
             closeCompletion();
         }
+        refreshSignatureHelp();
         return;
+    }
+
+    if (text.size() == 1 && config_.autoCloseBrackets && !isCursorInsideStringOrComment()) {
+        const char ch = text[0];
+        if (ch == ')' || ch == '}' || ch == ']') {
+            if (skipClosingBracket(ch)) {
+                closeCompletion();
+                refreshSignatureHelp();
+                return;
+            }
+        }
+        if (ch == '(' || ch == '{' || ch == '[') {
+            const char close = (ch == '(') ? ')' : (ch == '{') ? '}' : ']';
+            insertBracket(ch, close);
+            if (ch == '(' && config_.enableCompletion && languageService_ != nullptr) {
+                requestCompletion(false);
+            } else {
+                closeCompletion();
+            }
+            refreshSignatureHelp();
+            return;
+        }
     }
 
     insertText(text);
     const bool isTriggerChar =
         text.size() == 1 &&
         (isWordChar(text[0]) || text[0] == '.' || text[0] == ':' || text[0] == '(');
-    if (isTriggerChar && config_.enableCompletion && languageService_ != nullptr) {
+    const bool keepTypeCompletion =
+        text.size() == 1 && (text[0] == ' ' || text[0] == '\t') && isAutoCompletionContext();
+    if ((isTriggerChar || keepTypeCompletion) && config_.enableCompletion &&
+        languageService_ != nullptr) {
         requestCompletion(false);
     } else {
         closeCompletion();
     }
+    refreshSignatureHelp();
 }
 
 void TextField::insertNewlineWithAutoEdit() {
@@ -698,6 +1073,511 @@ void TextField::insertNewlineWithAutoEdit() {
         insertText("\n" + indent);
     }
     closeCompletion();
+    refreshSignatureHelp();
+}
+
+void TextField::toggleLineComment() {
+    const std::size_t startPos = hasSelection() ? selectionStart() : cursorPos_;
+    const std::size_t endPos = hasSelection() ? selectionEnd() : cursorPos_;
+    const std::size_t firstLineStart = lineStartOf(startPos);
+    std::size_t lastLineStart = lineStartOf(endPos);
+    if (hasSelection() && endPos > startPos && endPos > 0 && sourceCode_[endPos - 1] == '\n') {
+        lastLineStart = lineStartOf(endPos - 1);
+    }
+
+    std::vector<std::size_t> lineStarts;
+    std::size_t lineStart = firstLineStart;
+    while (true) {
+        lineStarts.push_back(lineStart);
+        if (lineStart >= lastLineStart) {
+            break;
+        }
+        const std::size_t lineEnd = lineEndOf(lineStart);
+        if (lineEnd >= sourceCode_.size()) {
+            break;
+        }
+        lineStart = lineEnd + 1;
+    }
+
+    bool allCommented = true;
+    for (const std::size_t start : lineStarts) {
+        const std::size_t end = lineEndOf(start);
+        std::size_t i = start;
+        while (i < end && (sourceCode_[i] == ' ' || sourceCode_[i] == '\t')) {
+            ++i;
+        }
+        if (i + 1 >= end || sourceCode_[i] != '-' || sourceCode_[i + 1] != '-') {
+            if (i < end) {
+                allCommented = false;
+                break;
+            }
+        }
+    }
+
+    const std::size_t cursorBefore = cursorPos_;
+    const std::size_t anchorBefore = selectionAnchor_;
+    const std::size_t replaceEnd = lineEndOf(lastLineStart);
+    std::string removed = sourceCode_.substr(firstLineStart, replaceEnd - firstLineStart);
+    std::string inserted;
+    inserted.reserve(removed.size() + lineStarts.size() * 3);
+
+    for (std::size_t i = 0; i < lineStarts.size(); ++i) {
+        const std::size_t start = lineStarts[i];
+        const std::size_t end = lineEndOf(start);
+        std::string_view line(sourceCode_.data() + start, end - start);
+        std::size_t indent = 0;
+        while (indent < line.size() && (line[indent] == ' ' || line[indent] == '\t')) {
+            ++indent;
+        }
+        inserted.append(line.substr(0, indent));
+        if (allCommented) {
+            std::size_t rest = indent;
+            if (rest + 1 < line.size() && line[rest] == '-' && line[rest + 1] == '-') {
+                rest += 2;
+                if (rest < line.size() && line[rest] == ' ') {
+                    ++rest;
+                }
+            }
+            inserted.append(line.substr(rest));
+        } else {
+            if (indent < line.size()) {
+                inserted += "-- ";
+            }
+            inserted.append(line.substr(indent));
+        }
+        if (i + 1 < lineStarts.size()) {
+            inserted.push_back('\n');
+        }
+    }
+
+    sourceCode_.replace(firstLineStart, replaceEnd - firstLineStart, inserted);
+    const std::ptrdiff_t delta =
+        static_cast<std::ptrdiff_t>(inserted.size()) - static_cast<std::ptrdiff_t>(removed.size());
+    auto shiftPos = [&](std::size_t pos) {
+        if (pos < firstLineStart) {
+            return pos;
+        }
+        if (pos >= replaceEnd) {
+            return static_cast<std::size_t>(static_cast<std::ptrdiff_t>(pos) + delta);
+        }
+        return firstLineStart + std::min(pos - firstLineStart, inserted.size());
+    };
+    cursorPos_ = shiftPos(cursorBefore);
+    selectionAnchor_ = shiftPos(anchorBefore);
+    pushCommand(EditCommand{
+        .pos = firstLineStart,
+        .removed = std::move(removed),
+        .inserted = std::move(inserted),
+        .cursorBefore = cursorBefore,
+        .anchorBefore = anchorBefore,
+        .cursorAfter = cursorPos_,
+        .anchorAfter = selectionAnchor_,
+    });
+    dirty_ = true;
+    closeCompletion();
+}
+
+void TextField::refreshHoverInfo(std::size_t hoverOffset) {
+    if (languageService_ == nullptr) {
+        hoverText_.clear();
+        hoverOffset_ = static_cast<std::size_t>(-1);
+        return;
+    }
+    if (hoverOffset_ == hoverOffset) {
+        return;
+    }
+    hoverOffset_ = hoverOffset;
+    hoverText_.clear();
+
+    std::size_t line = 0;
+    std::size_t lineStart = 0;
+    for (std::size_t i = 0; i < hoverOffset && i < sourceCode_.size(); ++i) {
+        if (sourceCode_[i] == '\n') {
+            ++line;
+            lineStart = i + 1;
+        }
+    }
+    const nlohmann::json request{
+        {"jsonrpc", "2.0"},
+        {"id", 3},
+        {"method", "textDocument/hover"},
+        {"params",
+         {
+             {"textDocument", {{"text", sourceCode_}}},
+             {"position", {{"line", line}, {"character", hoverOffset - lineStart}}},
+         }},
+    };
+    const nlohmann::json res =
+        nlohmann::json::parse(languageService_->handleJsonRpc(request.dump()), nullptr, false);
+    if (res.is_discarded() || !res.contains("result") || res["result"].is_null()) {
+        return;
+    }
+    const nlohmann::json& result = res["result"];
+    if (result.contains("contents") && result["contents"].is_object() &&
+        result["contents"].contains("value") && result["contents"]["value"].is_string()) {
+        hoverText_ = result["contents"]["value"].get<std::string>();
+    }
+}
+
+void TextField::refreshSignatureHelp() {
+    signatureOpen_ = false;
+    signatureLabel_.clear();
+    signatureActiveParameter_ = 0;
+    if (languageService_ == nullptr || !focused_) {
+        return;
+    }
+
+    std::size_t depth = 0;
+    std::size_t i = cursorPos_;
+    bool found = false;
+    while (i > 0) {
+        --i;
+        const char ch = sourceCode_[i];
+        if (ch == ')') {
+            ++depth;
+        } else if (ch == '(') {
+            if (depth == 0) {
+                found = true;
+                break;
+            }
+            --depth;
+        }
+    }
+    if (!found) {
+        return;
+    }
+
+    const auto [line, col] = cursorLineCol();
+    const nlohmann::json request{
+        {"jsonrpc", "2.0"},
+        {"id", 4},
+        {"method", "textDocument/signatureHelp"},
+        {"params",
+         {
+             {"textDocument", {{"text", sourceCode_}}},
+             {"position", {{"line", line}, {"character", col}}},
+         }},
+    };
+    const nlohmann::json res =
+        nlohmann::json::parse(languageService_->handleJsonRpc(request.dump()), nullptr, false);
+    if (res.is_discarded() || !res.contains("result") || res["result"].is_null()) {
+        return;
+    }
+    const nlohmann::json& result = res["result"];
+    if (!result.contains("signatures") || !result["signatures"].is_array() ||
+        result["signatures"].empty()) {
+        return;
+    }
+    const nlohmann::json& signature = result["signatures"][0];
+    if (!signature.contains("label") || !signature["label"].is_string()) {
+        return;
+    }
+    signatureLabel_ = signature["label"].get<std::string>();
+    if (result.contains("activeParameter") && result["activeParameter"].is_number_integer()) {
+        signatureActiveParameter_ = result["activeParameter"].get<int>();
+    }
+    signatureOpen_ = !signatureLabel_.empty();
+}
+
+void TextField::updateInfoPopup(
+    const ImVec2& caretPos,
+    float lineHeight,
+    const ImVec2& textOrigin,
+    bool mouseOverText) {
+    const double now = ImGui::GetTime();
+    const ImGuiIO& io = ImGui::GetIO();
+
+    if (infoPopupEditAt_ < 0.0) {
+        infoPopupEditAt_ = now;
+    }
+    if (infoPopupMouseIdleAt_ < 0.0) {
+        infoPopupMouseIdleAt_ = now;
+        infoPopupLastMouse_ = io.MousePos;
+    }
+
+    const float mouseDx = io.MousePos.x - infoPopupLastMouse_.x;
+    const float mouseDy = io.MousePos.y - infoPopupLastMouse_.y;
+    const bool mouseMoved =
+        (mouseDx * mouseDx + mouseDy * mouseDy) >= (kInfoPopupMouseMovePx * kInfoPopupMouseMovePx);
+    if (mouseMoved) {
+        infoPopupLastMouse_ = io.MousePos;
+        infoPopupMouseIdleAt_ = now;
+    }
+
+    if (cursorPos_ != infoPopupCaret_) {
+        infoPopupCaret_ = cursorPos_;
+        refreshSignatureHelp();
+        noteInfoPopupEdit();
+    }
+
+    if (completion_.isOpen()) {
+        hideInfoPopup();
+        return;
+    }
+
+    if (infoPopupLocked_) {
+        infoPopupPhase_ = InfoPopupPhase::Inspecting;
+        infoPopupReleaseAt_ = -1.0;
+        infoPopupVisible_ = !infoPopupText_.empty();
+        return;
+    }
+
+    const bool editIdle = now - infoPopupEditAt_ >= kInfoPopupShowDelaySec;
+    const bool mouseIdle = now - infoPopupMouseIdleAt_ >= kInfoPopupShowDelaySec;
+
+    std::string candidateKey;
+    std::string candidateText;
+    ImVec2 candidateAnchor = caretPos;
+    bool candidateAbove = false;
+    bool hoverPending = false;
+    std::size_t hoverOffset = 0;
+    bool mouseInspecting = false;
+
+    if (mouseOverText) {
+        hoverOffset = posFromScreenPos(io.MousePos, textOrigin, lineHeight);
+        const std::size_t hoverLineStart = lineStartOf(hoverOffset);
+        std::size_t hoverLine = 0;
+        for (std::size_t i = 0; i < hoverLineStart; ++i) {
+            if (sourceCode_[i] == '\n') {
+                ++hoverLine;
+            }
+        }
+        const std::size_t hoverCol = hoverOffset - hoverLineStart;
+        const float lineY = textOrigin.y + static_cast<float>(hoverLine) * lineHeight;
+        candidateAnchor = ImVec2(io.MousePos.x, lineY + lineHeight);
+        candidateAbove = false;
+
+        if (const DiagnosticItem* hovered = diagnostics_.itemAt(hoverLine, hoverCol)) {
+            candidateKey = "diag:" + std::to_string(hoverLine) + ":" +
+                hovered->source + ":" + hovered->message;
+            candidateText = "[";
+            candidateText += hovered->source.empty() ? "diag" : hovered->source;
+            candidateText += "] ";
+            candidateText += hovered->message;
+            mouseInspecting = true;
+        } else if (languageService_ != nullptr) {
+            std::size_t identStart = hoverOffset;
+            std::size_t identEnd = hoverOffset;
+            infoPopupIdentSpan(sourceCode_, hoverOffset, identStart, identEnd);
+            if (identEnd > identStart) {
+                hoverOffset = identStart;
+                candidateKey = "hover:" + std::to_string(identStart) + ":" + std::to_string(identEnd);
+                hoverPending = true;
+                mouseInspecting = true;
+            }
+        }
+    }
+
+    if (mouseInspecting && !mouseIdle) {
+        candidateKey.clear();
+        candidateText.clear();
+        hoverPending = false;
+    }
+
+    if (candidateKey.empty() && focused_ && editIdle && !mouseInspecting) {
+        if (signatureOpen_ && !signatureLabel_.empty()) {
+            candidateKey = "sig:" + std::to_string(cursorPos_) + ":" + signatureLabel_;
+            candidateText = signatureLabel_;
+            candidateText += "\narg ";
+            candidateText += std::to_string(signatureActiveParameter_ + 1);
+            candidateAnchor = caretPos;
+            candidateAbove = true;
+        }
+    }
+
+    if (candidateKey.empty()) {
+        if (infoPopupVisible_ && infoPopupKey_.rfind("sig:", 0) != 0) {
+            if (infoPopupReleaseAt_ < 0.0) {
+                infoPopupReleaseAt_ = now + kInfoPopupHideGraceSec;
+            }
+            if (now < infoPopupReleaseAt_) {
+                return;
+            }
+        }
+        hideInfoPopup();
+        return;
+    }
+
+    if (!editIdle && candidateKey.rfind("sig:", 0) == 0) {
+        hideInfoPopup();
+        return;
+    }
+
+    if (candidateKey != infoPopupKey_) {
+        if (infoPopupVisible_) {
+            hideInfoPopup();
+        }
+        infoPopupKey_ = candidateKey;
+        infoPopupArmedAt_ = now;
+        infoPopupPhase_ = InfoPopupPhase::Armed;
+    }
+
+    const bool hoverLike = candidateKey.rfind("sig:", 0) != 0;
+    const bool ready = hoverLike ? mouseIdle : editIdle;
+    if (!ready) {
+        infoPopupPhase_ = InfoPopupPhase::Armed;
+        return;
+    }
+
+    if (hoverPending) {
+        refreshHoverInfo(hoverOffset);
+        candidateText = hoverText_;
+    }
+    if (candidateText.empty() && hoverPending && focused_ && editIdle &&
+        signatureOpen_ && !signatureLabel_.empty()) {
+        candidateKey = "sig:" + std::to_string(cursorPos_) + ":" + signatureLabel_;
+        candidateText = signatureLabel_;
+        candidateText += "\narg ";
+        candidateText += std::to_string(signatureActiveParameter_ + 1);
+        candidateAnchor = caretPos;
+        candidateAbove = true;
+    }
+    if (candidateText.empty()) {
+        hideInfoPopup();
+        return;
+    }
+
+    showInfoPopup(
+        candidateKey,
+        candidateText,
+        candidateAnchor,
+        candidateAbove,
+        lineHeight,
+        caretPos.y);
+}
+
+void TextField::hideInfoPopup() noexcept {
+    infoPopupVisible_ = false;
+    infoPopupLocked_ = false;
+    infoPopupRectValid_ = false;
+    infoPopupPhase_ = InfoPopupPhase::Hidden;
+    infoPopupKey_.clear();
+    infoPopupText_.clear();
+    infoPopupBuffer_.clear();
+    infoPopupArmedAt_ = -1.0;
+    infoPopupReleaseAt_ = -1.0;
+}
+
+void TextField::noteInfoPopupEdit() noexcept {
+    if (ImGui::GetCurrentContext() != nullptr) {
+        infoPopupEditAt_ = ImGui::GetTime();
+    }
+    hideInfoPopup();
+}
+
+void TextField::showInfoPopup(
+    const std::string& key,
+    const std::string& text,
+    const ImVec2& anchor,
+    bool above,
+    float lineHeight,
+    float caretLineY) {
+    infoPopupKey_ = key;
+    infoPopupText_ = text;
+    infoPopupBuffer_ = text;
+    infoPopupAnchor_ = anchor;
+    infoPopupAbove_ = above;
+    infoPopupLineHeight_ = lineHeight;
+    infoPopupCaretLineY_ = caretLineY;
+    infoPopupVisible_ = true;
+    infoPopupPhase_ = InfoPopupPhase::Visible;
+    infoPopupReleaseAt_ = -1.0;
+}
+
+void TextField::renderInfoPopup() {
+    infoPopupLocked_ = false;
+    if (!infoPopupVisible_ || infoPopupBuffer_.empty()) {
+        return;
+    }
+
+    const ImGuiIO& io = ImGui::GetIO();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float maxWidth = std::min(kInfoPopupMaxWidth, std::max(160.0f, io.DisplaySize.x * 0.7f));
+    const float padX = 16.0f + style.FramePadding.x * 2.0f + style.ScrollbarSize;
+    const float padY = 16.0f + style.FramePadding.y * 2.0f;
+    const ImVec2 unwrapped = ImGui::CalcTextSize(infoPopupBuffer_.c_str(), nullptr, false, -1.0f);
+    float width = unwrapped.x + padX;
+    if (width > maxWidth) {
+        width = maxWidth;
+    }
+    if (width < 80.0f) {
+        width = 80.0f;
+    }
+    const float wrapWidth = std::max(64.0f, width - padX);
+    const ImVec2 wrapped = ImGui::CalcTextSize(infoPopupBuffer_.c_str(), nullptr, false, wrapWidth);
+    const float minHeight = ImGui::GetTextLineHeight() + padY;
+    const float height = std::clamp(wrapped.y + padY, minHeight, kInfoPopupMaxHeight);
+
+    ImVec2 pos = infoPopupAnchor_;
+    if (infoPopupAbove_) {
+        pos.y = infoPopupCaretLineY_ - height - 4.0f;
+        if (pos.y < 8.0f) {
+            pos.y = infoPopupCaretLineY_ + infoPopupLineHeight_ + 4.0f;
+        }
+    } else {
+        pos.y += 4.0f;
+        const float caretTop = infoPopupCaretLineY_;
+        const float caretBottom = caretTop + infoPopupLineHeight_;
+        const bool overlapsCaret = pos.y < caretBottom && pos.y + height > caretTop;
+        if (overlapsCaret) {
+            pos.y = caretBottom + 4.0f;
+        }
+    }
+    pos.x = std::clamp(pos.x, 8.0f, std::max(8.0f, io.DisplaySize.x - width - 8.0f));
+    pos.y = std::clamp(pos.y, 8.0f, std::max(8.0f, io.DisplaySize.y - height - 8.0f));
+
+    constexpr ImGuiWindowFlags kPopupFlags =
+        ImGuiWindowFlags_NoTitleBar |
+        ImGuiWindowFlags_NoResize |
+        ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoFocusOnAppearing |
+        ImGuiWindowFlags_NoNav |
+        ImGuiWindowFlags_NoSavedSettings;
+
+    ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, theme_.completionBackground);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, theme_.completionBackground);
+    ImGui::PushStyleColor(ImGuiCol_Text, theme_.completionText);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 6.0f));
+    if (ImGui::Begin("##InfoPopup", nullptr, kPopupFlags)) {
+        const ImGuiInputTextFlags flags =
+            ImGuiInputTextFlags_ReadOnly |
+            ImGuiInputTextFlags_WordWrap |
+            ImGuiInputTextFlags_NoUndoRedo;
+        ImGui::InputTextMultiline(
+            "##InfoPopupText",
+            infoPopupBuffer_.data(),
+            infoPopupBuffer_.size() + 1,
+            ImVec2(-1.0f, -1.0f),
+            flags);
+        const ImGuiID itemId = ImGui::GetItemID();
+        bool hasSelection = false;
+        if (ImGuiInputTextState* state = ImGui::GetInputTextState(itemId)) {
+            hasSelection = state->HasSelection();
+        }
+        const bool hovered = ImGui::IsWindowHovered(
+            ImGuiHoveredFlags_AllowWhenBlockedByActiveItem |
+            ImGuiHoveredFlags_ChildWindows);
+        const bool selecting =
+            hasSelection || (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left));
+        infoPopupLocked_ = hovered || selecting;
+        if (infoPopupLocked_) {
+            infoPopupPhase_ = InfoPopupPhase::Inspecting;
+        } else if (infoPopupVisible_) {
+            infoPopupPhase_ = InfoPopupPhase::Visible;
+        }
+        infoPopupRectMin_ = ImGui::GetWindowPos();
+        infoPopupRectMax_ = ImVec2(
+            infoPopupRectMin_.x + ImGui::GetWindowSize().x,
+            infoPopupRectMin_.y + ImGui::GetWindowSize().y);
+        infoPopupRectValid_ = true;
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(3);
 }
 
 void TextField::renderCompletionPopup(const ImVec2& caretPos, float lineHeight) const {
@@ -720,7 +1600,7 @@ void TextField::renderCompletionPopup(const ImVec2& caretPos, float lineHeight) 
 
     if (ImGui::Begin("##CompletionPopup", nullptr, kPopupFlags)) {
         const auto& items = completion_.items();
-        const std::size_t maxVisible = std::min<std::size_t>(items.size(), 8);
+        const std::size_t maxVisible = std::min<std::size_t>(items.size(), 12);
         const std::size_t selected = completion_.selectedIndex();
         const std::size_t startIdx =
             selected >= maxVisible ? (selected - maxVisible + 1) : 0;
@@ -731,11 +1611,19 @@ void TextField::renderCompletionPopup(const ImVec2& caretPos, float lineHeight) 
             const CompletionCandidate& item = items[i];
             if (isSelected) {
                 ImGui::PushStyleColor(ImGuiCol_Text, theme_.completionSelectedText);
-                ImGui::Text("> %s  (%s)", item.label.c_str(), item.detail.c_str());
+                ImGui::Text(
+                    "> %s  [%s]  %s",
+                    item.label.c_str(),
+                    completionKindLabel(item.kind),
+                    item.detail.c_str());
                 ImGui::PopStyleColor();
             } else {
                 ImGui::PushStyleColor(ImGuiCol_Text, theme_.completionText);
-                ImGui::Text("  %s  (%s)", item.label.c_str(), item.detail.c_str());
+                ImGui::Text(
+                    "  %s  [%s]  %s",
+                    item.label.c_str(),
+                    completionKindLabel(item.kind),
+                    item.detail.c_str());
                 ImGui::PopStyleColor();
             }
         }
@@ -805,6 +1693,7 @@ void TextField::undo() {
     applyUndo(cmd);
     redoStack_.push_back(std::move(cmd));
     closeCompletion();
+    noteInfoPopupEdit();
 }
 
 void TextField::redo() {
@@ -816,6 +1705,7 @@ void TextField::redo() {
     applyRedo(cmd);
     undoStack_.push_back(std::move(cmd));
     closeCompletion();
+    noteInfoPopupEdit();
 }
 
 void TextField::setFontScale(float scale) noexcept {
@@ -853,6 +1743,7 @@ void TextField::insertText(std::string_view text) {
     sourceCode_.insert(pos, text);
     cursorPos_ = pos + text.size();
     clearSelection();
+    noteInfoPopupEdit();
     pushCommand(EditCommand{
         .pos = pos,
         .removed = std::move(removed),
@@ -902,6 +1793,7 @@ void TextField::finishCursorMove(bool extendSelection) noexcept {
     }
     closeCompletion();
     requestCaretFollow();
+    noteInfoPopupEdit();
 }
 
 void TextField::deleteSelection() {
@@ -916,6 +1808,7 @@ void TextField::deleteSelection() {
     sourceCode_.erase(start, end - start);
     cursorPos_ = start;
     clearSelection();
+    noteInfoPopupEdit();
     pushCommand(EditCommand{
         .pos = start,
         .removed = std::move(removed),
@@ -1122,6 +2015,13 @@ void TextField::backspace() {
     if (isCursorAtStart()) {
         return;
     }
+    if ((config_.autoCloseBrackets || config_.autoCloseQuotes) && !isCursorAtEnd()) {
+        const std::size_t sizeBefore = sourceCode_.size();
+        deleteBracketPairIfEmpty();
+        if (sourceCode_.size() != sizeBefore) {
+            return;
+        }
+    }
     const std::size_t cursorBefore = cursorPos_;
     const std::size_t anchorBefore = selectionAnchor_;
     const std::size_t pos = prevUtf8Pos(sourceCode_, cursorPos_);
@@ -1129,6 +2029,7 @@ void TextField::backspace() {
     sourceCode_.erase(pos, cursorPos_ - pos);
     cursorPos_ = pos;
     clearSelection();
+    noteInfoPopupEdit();
     pushCommand(EditCommand{
         .pos = pos,
         .removed = std::move(removed),
@@ -1156,6 +2057,7 @@ void TextField::deleteChar() {
     std::string removed = sourceCode_.substr(pos, next - pos);
     sourceCode_.erase(pos, next - pos);
     clearSelection();
+    noteInfoPopupEdit();
     pushCommand(EditCommand{
         .pos = pos,
         .removed = std::move(removed),
@@ -1187,6 +2089,9 @@ bool TextField::handleKey(ImGuiKey key, bool shift, bool ctrl) {
             if (onSave_) {
                 onSave_();
             }
+            return true;
+        case ImGuiKey_Slash:
+            toggleLineComment();
             return true;
         case ImGuiKey_Z:
             if (shift) {
@@ -1392,6 +2297,9 @@ void TextField::receiveInput() {
         }
         if (ImGui::IsKeyPressed(ImGuiKey_H, false)) {
             handleKey(ImGuiKey_H, shift, true);
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Slash, false)) {
+            handleKey(ImGuiKey_Slash, shift, true);
         }
         return;
     }
@@ -1617,7 +2525,22 @@ void TextField::render(const char* id, const ImVec2& size) {
             }
 
             if (focused_ && !findWantsKeyboard) {
-                receiveInput();
+                if (infoPopupLocked_) {
+                    const bool resumeEdit =
+                        io.InputQueueCharacters.Size > 0 ||
+                        ImGui::IsKeyPressed(ImGuiKey_Backspace, true) ||
+                        ImGui::IsKeyPressed(ImGuiKey_Delete, true) ||
+                        ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                        ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ||
+                        ImGui::IsKeyPressed(ImGuiKey_Tab, false) ||
+                        (isCtrlPressed(io) && ImGui::IsKeyPressed(ImGuiKey_V, true));
+                    if (resumeEdit) {
+                        hideInfoPopup();
+                        receiveInput();
+                    }
+                } else {
+                    receiveInput();
+                }
             }
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
@@ -1655,6 +2578,13 @@ void TextField::render(const char* id, const ImVec2& size) {
                 const char* lineBeginPtr = sourceCode_.data() + lineStart;
                 const char* lineEndPtr = sourceCode_.data() + lineEnd;
                 const bool cursorOnLine = isCursorInLine(lineStart, lineEnd);
+
+                if (cursorOnLine) {
+                    drawList->AddRectFilled(
+                        ImVec2(textOrigin.x, y),
+                        ImVec2(origin.x + std::max(contentSize.x, maxLineWidth), y + lineHeight),
+                        theme_.currentLine);
+                }
 
                 if (diagnostics_.hasErrorOnLine(lineIndex)) {
                     drawList->AddRectFilled(
@@ -1845,28 +2775,34 @@ void TextField::render(const char* id, const ImVec2& size) {
                 y += lineHeight;
             }
 
-            if (ImGui::IsWindowHovered() && !diagnostics_.empty() && io.MousePos.x >= textOrigin.x) {
-                const std::size_t hoverOffset =
-                    posFromScreenPos(io.MousePos, textOrigin, lineHeight);
-                const std::size_t hoverLineStart = lineStartOf(hoverOffset);
-                std::size_t hoverLine = 0;
-                for (std::size_t i = 0; i < hoverLineStart; ++i) {
-                    if (sourceCode_[i] == '\n') {
-                        ++hoverLine;
+            if (const auto brackets = findMatchingBrackets(sourceCode_, cursorPos_)) {
+                auto drawBracket = [&](std::size_t pos) {
+                    const std::size_t start = lineStartOf(pos);
+                    const std::size_t end = std::min(pos + 1, sourceCode_.size());
+                    std::size_t lineIndex = 0;
+                    for (std::size_t i = 0; i < start; ++i) {
+                        if (sourceCode_[i] == '\n') {
+                            ++lineIndex;
+                        }
                     }
-                }
-                const std::size_t hoverCol = hoverOffset - hoverLineStart;
-                if (const DiagnosticItem* hovered = diagnostics_.itemAt(hoverLine, hoverCol)) {
-                    ImGui::BeginTooltip();
-                    ImGui::PushStyleColor(
-                        ImGuiCol_Text, Diagnostics::colorForSeverity(hovered->severity));
-                    ImGui::Text("[%s]", hovered->source.empty() ? "diag" : hovered->source.c_str());
-                    ImGui::PopStyleColor();
-                    ImGui::SameLine();
-                    ImGui::TextUnformatted(hovered->message.c_str());
-                    ImGui::EndTooltip();
-                }
+                    const float yBracket = textOrigin.y + static_cast<float>(lineIndex) * lineHeight;
+                    const char* lineBeginPtr = sourceCode_.data() + start;
+                    const float x0 =
+                        textOrigin.x + ImGui::CalcTextSize(lineBeginPtr, sourceCode_.data() + pos).x;
+                    const float x1 =
+                        textOrigin.x + ImGui::CalcTextSize(lineBeginPtr, sourceCode_.data() + end).x;
+                    drawList->AddRectFilled(
+                        ImVec2(x0, yBracket),
+                        ImVec2(std::max(x1, x0 + 4.0f), yBracket + lineHeight),
+                        theme_.matchingBracket);
+                };
+                drawBracket(brackets->first);
+                drawBracket(brackets->second);
             }
+
+            const bool mouseOverText =
+                ImGui::IsWindowHovered() && io.MousePos.x >= textOrigin.x;
+            updateInfoPopup(caretPos, lineHeight, textOrigin, mouseOverText);
 
             if (followCaret_ && !panning_) {
                 const float marginX = 12.0f * fontScale_;
@@ -1892,6 +2828,7 @@ void TextField::render(const char* id, const ImVec2& size) {
             }
 
             ImGui::Dummy(ImVec2(maxLineWidth, totalHeight));
+            renderInfoPopup();
             renderCompletionPopup(caretPos, lineHeight);
             ImGui::PopFont();
         }

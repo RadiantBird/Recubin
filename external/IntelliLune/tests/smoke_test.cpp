@@ -257,7 +257,21 @@ int main() {
         assert(!highlighter.empty());
         assert(highlighter.tokens()[0].tokenType == intellilune::SemanticTokenType::Global);
         assert(highlighter.tokens()[2].tokenType == intellilune::SemanticTokenType::Global);
-        assert(highlighter.tokens()[4].tokenType == intellilune::SemanticTokenType::Variable);
+        assert(highlighter.tokens()[4].tokenType == intellilune::SemanticTokenType::Function);
+
+        highlighter.update(customService, "local part: Part = workspace.MyPart\nprint(part.Name)");
+        bool foundTypeToken = false;
+        bool foundPropertyToken = false;
+        for (const auto& token : highlighter.tokens()) {
+            if (token.tokenType == intellilune::SemanticTokenType::Type) {
+                foundTypeToken = true;
+            }
+            if (token.tokenType == intellilune::SemanticTokenType::Property) {
+                foundPropertyToken = true;
+            }
+        }
+        assert(foundTypeToken);
+        assert(foundPropertyToken);
 
         // Global and member completion (math., workspace.)
         completion.request(service, "pri", 0, 3);
@@ -281,21 +295,83 @@ int main() {
         assert(completion.selectedItem() != nullptr);
         assert(completion.selectedItem()->label == "MyPart");
 
+        // Definitions that use setmetatable must still load, otherwise workspace/types vanish.
+        intellilune::LuauLanguageService recubinLikeService;
+        recubinLikeService.setDefinition(
+            "@recubin/api",
+            "export type Instance = { Name: string }\n"
+            "export type BaseCube = Instance & { Anchored: boolean }\n"
+            "export type Cube = BaseCube & {}\n"
+            "export type Boxed = typeof(setmetatable({} :: { Value: number }, {} :: {}))\n"
+            "declare workspace: { Cube: Cube }\n");
+        recubinLikeService.setSceneTree(intellilune::SceneNode{
+            .name = "workspace",
+            .typeName = "Workspace",
+            .children = {
+                intellilune::SceneNode{.name = "Cube", .typeName = "Cube", .children = {}},
+            },
+        });
+
+        completion.request(recubinLikeService, "wor", 0, 3);
+        assert(completion.isOpen());
+        bool foundWorkspace = false;
+        for (const auto& item : completion.items()) {
+            if (item.label == "workspace") {
+                foundWorkspace = true;
+            }
+        }
+        assert(foundWorkspace);
+
+        completion.request(recubinLikeService, "workspace.Cube.", 0, 15);
+        assert(completion.isOpen());
+        bool foundCubeAnchored = false;
+        for (const auto& item : completion.items()) {
+            if (item.label == "Anchored") {
+                foundCubeAnchored = true;
+            }
+        }
+        assert(foundCubeAnchored);
+
+        completion.request(recubinLikeService, "local c: ", 0, 9);
+        assert(completion.isOpen());
+        bool foundCubeType = false;
+        for (const auto& item : completion.items()) {
+            if (item.label == "Cube") {
+                foundCubeType = true;
+            }
+        }
+        assert(foundCubeType);
+
+        {
+            intellilune::TextField field("local c:");
+            field.setLanguageService(&recubinLikeService);
+            assert(field.handleKey(ImGuiKey_Space, false, false));
+            assert(field.getSource() == "local c: ");
+            assert(field.isCompletionOpen());
+        }
+
         // Scene tree (Phase 3): minimal Recubin API + nested workspace.Cube.Cube2 + FindChild( completion
         intellilune::LuauLanguageService sceneService;
         sceneService.setDefinition(
             "@recubin/api-mini",
             "export type Instance = {\n"
             "    Name: string,\n"
+            "    Parent: any,\n"
             "    FindChild: <T>(Instance, string) -> T?,\n"
             "    WaitChild: <T>(Instance, string, number?) -> T?,\n"
             "}\n"
             "export type Cube = Instance & {\n"
             "    Anchored: boolean,\n"
             "}\n"
+            "export type Script = Instance & {\n"
+            "    Source: string,\n"
+            "}\n"
+            "export type ModuleScript = Script & {}\n"
             "export type Workspace = Instance & {\n"
             "    PhysicsEnabled: boolean,\n"
-            "}\n");
+            "}\n"
+            "declare script: Script\n"
+            "declare require: <T>(moduleScript: ModuleScript) -> T\n");
         sceneService.setSceneTree(intellilune::SceneNode{
             .name = "workspace",
             .typeName = "Workspace",
@@ -305,10 +381,23 @@ int main() {
                     .typeName = "Cube",
                     .children = {
                         intellilune::SceneNode{.name = "Cube2", .typeName = "Cube", .children = {}},
+                        intellilune::SceneNode{
+                            .name = "Logic",
+                            .typeName = "Script",
+                            .children = {
+                                intellilune::SceneNode{
+                                    .name = "Helper",
+                                    .typeName = "Cube",
+                                    .children = {},
+                                },
+                            },
+                        },
                     },
                 },
+                intellilune::SceneNode{.name = "Lib", .typeName = "ModuleScript", .children = {}},
             },
         });
+        sceneService.setCurrentScriptPath("Cube\\Logic");
 
         diagnostics.update(
             sceneService,
@@ -347,6 +436,75 @@ int main() {
         assert(completion.selectedItem()->label == "Cube2");
         assert(completion.selectedItem()->insertText == "Cube2");
 
+        completion.request(sceneService, "script.Parent.", 0, 14);
+        assert(completion.isOpen());
+        bool foundParentChild = false;
+        bool foundLogic = false;
+        for (const auto& item : completion.items()) {
+            if (item.label == "Cube2") {
+                foundParentChild = true;
+            }
+            if (item.label == "Logic") {
+                foundLogic = true;
+            }
+        }
+        assert(foundParentChild);
+        assert(foundLogic);
+
+        const std::string localSource = "local c: Cube = workspace.Cube\nc.";
+        completion.request(sceneService, localSource, 1, 2);
+        assert(completion.isOpen());
+        bool foundLocalChild = false;
+        for (const auto& item : completion.items()) {
+            if (item.label == "Cube2") {
+                foundLocalChild = true;
+            }
+        }
+        assert(foundLocalChild);
+
+        completion.request(
+            sceneService,
+            "local c: Cube = workspace.Cube\nc:FindChild(\"",
+            1,
+            13);
+        assert(completion.isOpen());
+        bool foundFindChildLocal = false;
+        for (const auto& item : completion.items()) {
+            if (item.label == "Cube2") {
+                foundFindChildLocal = true;
+            }
+        }
+        assert(foundFindChildLocal);
+
+        completion.request(sceneService, "script:FindChild(\"", 0, 18);
+        assert(completion.isOpen());
+        bool foundScriptChild = false;
+        for (const auto& item : completion.items()) {
+            if (item.label == "Helper") {
+                foundScriptChild = true;
+            }
+        }
+        assert(foundScriptChild);
+
+        completion.request(sceneService, "require(", 0, 8);
+        assert(completion.isOpen());
+        bool foundRequireModule = false;
+        for (const auto& item : completion.items()) {
+            if (item.label == "workspace.Lib") {
+                foundRequireModule = true;
+            }
+        }
+        assert(foundRequireModule);
+
+        const std::string hoverRes = sceneService.handleJsonRpc(
+            R"json({"jsonrpc":"2.0","id":6,"method":"textDocument/hover","params":{"textDocument":{"text":"print(workspace.Cube)"},"position":{"line":0,"character":16}}})json");
+        assert(hoverRes.find("Cube") != std::string::npos);
+
+        const std::string signatureRes = sceneService.handleJsonRpc(
+            R"json({"jsonrpc":"2.0","id":7,"method":"textDocument/signatureHelp","params":{"textDocument":{"text":"print("},"position":{"line":0,"character":6}}})json");
+        assert(signatureRes.find("signatures") != std::string::npos);
+        assert(signatureRes.find("\"result\":null") == std::string::npos);
+
         // Backspace dismisses auto-completion once the typed prefix is gone.
         {
             intellilune::TextField field("");
@@ -375,6 +533,7 @@ int main() {
     {
         intellilune::EditorConfig cfg;
         cfg.autoCloseBlocks = false;
+        cfg.autoCloseBrackets = false;
         cfg.indentSize = 2;
         cfg.useSpaces = true;
         cfg.fontScale = 1.25f;
@@ -383,6 +542,7 @@ int main() {
         const auto parsed = intellilune::EditorConfig::fromToml(toml);
         assert(parsed.has_value());
         assert(parsed->autoCloseBlocks == false);
+        assert(parsed->autoCloseBrackets == false);
         assert(parsed->indentSize == 2);
         assert(parsed->useSpaces == true);
         assert(parsed->fontScale == 1.25f);
@@ -416,6 +576,20 @@ int main() {
         assert(field.handleKey(ImGuiKey_GraveAccent, false, false)); // '`'
         assert(field.getSource() == "``");
         assert(field.cursorPos() == 1);
+
+        field.setSource("");
+        assert(field.handleKey(ImGuiKey_LeftBracket, true, false)); // '{'
+        assert(field.getSource() == "{}");
+        assert(field.cursorPos() == 1);
+        assert(field.handleKey(ImGuiKey_RightBracket, true, false)); // skip '}'
+        assert(field.getSource() == "{}");
+        assert(field.cursorPos() == 2);
+
+        field.setSource("print(1)");
+        assert(field.handleKey(ImGuiKey_Slash, false, true));
+        assert(field.getSource() == "-- print(1)");
+        assert(field.handleKey(ImGuiKey_Slash, false, true));
+        assert(field.getSource() == "print(1)");
     }
 
     // IntelliLune facade: multi-instance, file I/O, Ctrl+S, definition loading, before-close hook
