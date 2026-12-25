@@ -2,6 +2,8 @@
 
 C++23 製 3D ゲームエンジンエディタ。SDL GPU レンダリング・Box3D 物理・Luau スクリプト・ImGui エディタ UI を統合。
 
+ビルド、起動、Studio 配布のコマンドは [Build.md](Build.md) を参照。
+
 ---
 
 ## ディレクトリ構成

@@ -404,11 +404,14 @@ GCC の診断を MSVC でのコンパイルエラーと同一視しない。
 
 Windows / MSVC での正式な Release build は、明示的に依頼された場合、重要な統合作業、またはリリース前に実行する。
 
-実行する場合:
+実行する場合は [doc/Build.md](doc/Build.md) の xmake 手順に従う。通常の確認対象は次のとおり。
 
-cmd.exe /d /c py build.py build
+```text
+xmake f -m release
+xmake build Recubin RecubinEngine RecubinTest
+```
 
-Codex の実行環境や PATH の問題により build.py を開始できない場合、
+Codex の実行環境や PATH の問題により xmake を開始できない場合、
 その環境問題を修正するためにプロジェクト構成を変更してはならない。
 単に「ビルド未検証」として理由を報告する。
 
