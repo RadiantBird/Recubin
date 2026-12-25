@@ -135,9 +135,9 @@ Root:
             - ClassName: Camera
               Name: Camera
               Properties:
-                Position: [8.954381, -4.840037, 38.645397]
+                Position: [0, 0, 0]
                 Size: [1, 1, 1]
-                Rotation: [-0.039562717, 0.3569697, 0.004021291, 0.9332692]
+                Rotation: [0, 0, 0, 1]
                 RotationSpeed: 1
                 MouseRotationSpeed: 0.15
                 CameraDistance: 958
