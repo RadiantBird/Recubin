@@ -1588,3 +1588,24 @@
 - RecubinRuntime の Character 自動生成は対象外。SDK ゲートにより 1.0 必須経路からは外れる。
 - 仕様と Process / Embedding / System / Editor / Packager 文書を更新した。
 - 回帰: カタログ、physical-file、`--process-regression`、`--process-packager-regression`、`--rbxlx-convert-regression`、`--deterministic-rcbn-serialization-regression` をゲート状態に合わせた。
+
+## 2026-12-25 決定済み仕様・バグ修正
+
+- 契約文書の入力・描画・物理を SDL / SDL GPU / Box3D へ更新。`doc/Core/GLFWInputBackend.md` を `SDLInputBackend.md` へ置き換えた。
+- `User.FreeCamera` を Luau 公開から外した。内部 FreeCamera は残す。
+- Play 中も Ctrl+F で選択 Instance を Explorer へ表示する。テキスト入力中は抑止する。
+- Character の Root 追従をビューポート非フォーカスでも続ける。組み込み Character 移動はフォーカス時だけ残す。
+- MeshCube Decal は SampleLevel LOD 0 ではなく、シーン sampler の mip 線形サンプルへ合わせた。
+- 音声と天候は Camera があるとき `getCameraCFrame()` の位置を使う。Camera が無いときだけ従来どおり作業コピーへ落ちる。
+- 旧シーンの User Position / Rotation / CFrame を既定 Camera へ移行する。YAML の Camera 子がある場合は Camera 値を優先する。
+- spec.md に Free 加速、Alt トグル、旧姿勢移行、Play 中 Ctrl+F、Primary の「このカメラの視点へ移動」での Free 切替、描画デバッグ錐台が現在の表示カメラを除くことを書いた。視点へ移動と錐台のコードは変更していない。
+- 変更: `spec.md`、契約文書、`User.hpp/.cpp`、`EditorManager.hpp/.cpp`、`LuauEngine_Dispatch.cpp`、`RCBN.luah`、`basic.hlsl`、Studio/Engine/Runtime の音声・天候、`test_main.cpp`。
+- 検証: `git diff --check` 成功。User.cpp、RuntimeFrame.cpp、LuauEngine_Dispatch.cpp、EditorManager.cpp、test_main.cpp の `g++ -std=c++23 -fsyntax-only` 成功。RecubinRuntime.cpp / StudioApplication.cpp / game_main.cpp は SDL3 ヘッダが無くスキップ。この Linux 環境に Windows/MSVC、xmake、RecubinTest は無い。
+- 未検証: 公式 Release ビルド、`--active-camera-regression` / `--user-input-controls-regression` / `--scene-load-transaction-regression`、Studio 実画面。
+
+## 2026-12-25 PR 7 を master へ rebase
+
+- `origin/master` `8f33ad27`（PR 6 の Process / Roblox ゲート）へ rebase した。衝突は `progress.md` 末尾だけだった。
+- `progress.md` は master のゲート記録と、この PR の決定済み仕様修正記録を両方残した。
+- 自動マージした `spec.md`、`EditorManager.cpp`、`StudioApplication.cpp`、`game_main.cpp`、`test_main.cpp`、`EditorManager.md`、`SceneHierarchyPanel.md` は、PR 6 のゲートとこの PR のカメラ・入力・契約更新を両方残している。
+- merge はしていない。

@@ -2,7 +2,7 @@
 
 `include/Editor/ViewportPanel.hpp`
 
-3D シーンをパネル専用 FBO に描画して ImGui 内に表示し、選択、Terrain 編集、Weld、
+3D シーンをパネル専用の SDL GPU カラーテクスチャに描画して ImGui 内に表示し、選択、Terrain 編集、Weld、
 ImGuizmo 操作、自由ドラッグなどのビューポート操作を統括するパネル。
 
 ## 構成
@@ -33,7 +33,7 @@ private メソッドは次の責務に分かれる。
 
 | グループ | メソッド | 責務 |
 |---|---|---|
-| 表示 | `renderLayoutAndScene()` | FBO リサイズ、シーン描画、レターボックス（`System.UseFixedResolution` が false なら無し）、ゲーム GUI 合成 |
+| 表示 | `renderLayoutAndScene()` | 表示テクスチャのリサイズ、シーン描画、レターボックス（`System.UseFixedResolution` が false なら無し）、ゲーム GUI 合成 |
 | フォーカス／カメラ | `updateViewportFocus()`, `updateOwnCameraInput()` | ビューポートフォーカスと独立カメラ入力 |
 | クリックツール | `updateTerrainBrush()`, `updateWeldMode()`, `handleViewportClick()` | クリックの優先消費と Picker／Decal／通常選択 |
 | 選択表示／操作 | `updateBoxSelection()`, `updateGizmo()`, `drawHoverHighlight()` | 矩形選択、ギズモ、クリック候補の事前ハイライト |
@@ -60,7 +60,7 @@ private メソッドは次の責務に分かれる。
 ## 固定解像度
 
 `System.UseFixedResolution` が true（既定）なら、`BaseResolution` の縦横比を保つ黒帯付きの領域に
-描画する。false なら黒帯を付けず、パネルの実サイズをそのまま描画解像度（FBO）にする。このとき
+描画する。false なら黒帯を付けず、パネルの実サイズをそのまま描画解像度にする。このとき
 縦横比が `BaseResolution` と一致しないため、`Norm::Pixel` の画面GUIは縦横同率で拡大縮小する
 （`ViewportLayout::uniformGuiScale`／`GameGuiRenderContext::uniformPixelScale`）。
 
@@ -162,16 +162,11 @@ active Camera を対象にし、キーボードズームをフォーカス、ホ
 
 | メソッド | 説明 |
 |---|---|
-| `initFBO(w, h)` | FBO、カラーテクスチャ、深度バッファを生成 |
-| `resizeFBO(w, h)` | 必要な場合だけ FBO を指定解像度へ再生成 |
-| `destroyFBO()` | OpenGL リソースを解放 |
-| `beginRender()` | FBO をバインドしてクリア |
-| `endRenderAndDisplay()` | FBO のバインドを解除 |
 | `onRender()` | パネルの描画・入力処理を順次実行 |
 
 ## 主な依存関係
 
-- `EditorPanel`, ImGui, ImGuizmo, OpenGL
+- `EditorPanel`, ImGui, ImGuizmo, SDL GPU
 - `Renderer`, `User`, `Workspace`, `CommandHistory`
 - `ViewportFocusManager`
 - `ViewportGeometry`, `ViewportSceneQueries`

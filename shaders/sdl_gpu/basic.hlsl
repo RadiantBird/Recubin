@@ -378,7 +378,7 @@ float4 sampleMeshDecal(float4 projection, float4 tint, float layer, float2 meshU
     const float2 tile = float2(fmod(layer, 4.0), floor(layer / 4.0));
     const float2 pixel = clamp(uv * 256.0, 0.5, 255.5);
     const float2 atlasUv = (tile * 256.0 + float2(pixel.x, 256.0 - pixel.y)) / float2(1024.0, 512.0);
-    float4 sample = meshDecalTexture.SampleLevel(meshDecalSampler, atlasUv, 0.0);
+    float4 sample = meshDecalTexture.Sample(meshDecalSampler, atlasUv);
     sample.rgb *= tint.rgb;
     sample.a *= tint.a * mask;
     return sample;

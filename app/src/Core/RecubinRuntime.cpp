@@ -468,7 +468,8 @@ bool Engine::step(float deltaSeconds) {
             }
         }
     }
-    m_impl->audio->updateSounds(m_impl->user->cpos, m_impl->user->right);
+    const CFrame audioCamera = m_impl->user->getCameraCFrame();
+    m_impl->audio->updateSounds(audioCamera.Position, audioCamera.Rotation.getRight());
     return !m_impl->stopRequested;
 }
 

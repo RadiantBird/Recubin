@@ -1,6 +1,6 @@
 # Recubin Engine — クラスドキュメント
 
-C++23 製 3D ゲームエンジンエディタ。OpenGL レンダリング・PhysX 物理・Luau スクリプト・ImGui エディタ UI を統合。
+C++23 製 3D ゲームエンジンエディタ。SDL GPU レンダリング・Box3D 物理・Luau スクリプト・ImGui エディタ UI を統合。
 
 ---
 
@@ -22,7 +22,7 @@ C++23 製 3D ゲームエンジンエディタ。OpenGL レンダリング・Phy
 ```
 main.cpp
   ├─ Renderer          ← 3D + ImGui 描画（GUI 描画は Renderer_GUI.cpp に分割）
-  ├─ Physics           ← PhysX シミュレーション
+  ├─ Physics           ← Box3D シミュレーション
   ├─ LuauEngine        ← スクリプト実行（Dispatch/Math は別翻訳単位に分割）
   │    └─ PropertyRegistry ← クラス別プロパティ定義を一元管理し Dispatch に配線
   ├─ AudioService      ← 空間オーディオ
@@ -46,9 +46,9 @@ main.cpp
 
 | ライブラリ | 用途 |
 |---|---|
-| GLFW / GLEW | OpenGL コンテキスト・入力 |
+| SDL3 | ウィンドウ、入力、GPU 描画 |
 | ImGui + ImGuizmo | エディタ UI・ギズモ操作 |
-| PhysX | 剛体物理シミュレーション |
+| Box3D | 剛体物理シミュレーション |
 | Luau | スクリプティング VM |
 | miniaudio | オーディオ再生 |
 | YAML-cpp | シーンファイルの読み書き |

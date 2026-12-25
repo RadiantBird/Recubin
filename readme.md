@@ -1,7 +1,7 @@
 # Recubin -Powering imagination again-
 [![C++](https://img.shields.io/badge/C%2B%2B-23-blue?logo=cplusplus)](https://isocpp.org/)
 [![Luau](https://img.shields.io/badge/Luau-Language-007ACC?logo=luau)](https://luau-lang.org/)
-[![OpenGL](https://img.shields.io/badge/OpenGL-4.1-E65226?logo=opengl)](https://www.opengl.org/)
+[![SDL](https://img.shields.io/badge/SDL-3-0B7A75?logo=sdl)](https://www.libsdl.org/)
 
 ![logo](assets/image/Recubin.png)
 
@@ -163,7 +163,8 @@ v2.0では、さらに面白い要素、いろいろなインスタンス、
 
 ## 使用中の技術
 - C++
-- OpenGL(GL/GLFW)
+- SDL3
+- SDL GPU
 - Luau
 - stb_image
 - cgltf

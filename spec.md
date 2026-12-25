@@ -289,9 +289,9 @@ Process の登録、Studio の挿入とコンパイラ選択、Play / Packager �
 
 ## 単位系
 - **Roblox erik_stud(0.05 meterに等しい)**
-- エンジン内部・PhysXともにstud値をそのまま使用する（座標/サイズ/速度の変換はしない）
-- PhysXのPxTolerancesScaleをstud基準(length=20, speed=length*9.81)に設定し、
-  1m=20studの比率をPhysX側に伝えることで内部の許容誤差・閾値を適切にスケールする
+- エンジン内部の座標・サイズ・速度はstud値をそのまま使う。Box3Dへ渡すときは内部で
+  1m=20stud の比率によりメートルへ変換し、読み戻し時にstudへ戻す
+- 物理バックエンドは Box3D とする
 - 重力など、現実のSI単位の物理定数だけは個別にstud相当へ変換する
   (例: 9.81 m/s² -> 196.2 stud/s²、`include/Math/Units.hpp`参照)
 
@@ -528,7 +528,8 @@ Process の登録、Studio の挿入とコンパイラ選択、Play / Packager �
   移動・ジャンプ・接地判定・歩行アニメーションは`character`内のHumanoidに委譲する
 - Cameraを持つ
 - 視点の正本は active Camera とする。Character / Program では `User.Camera`、Free では保存対象外の内部
-  `User.FreeCamera` を使う。`Camera` は `Spatial` Instanceで、User直下に既定Cameraを1つ生成する。
+  `User.FreeCamera` を使う。内部 FreeCamera はシーン木の子にせず、Luau へも公開しない。
+  `Camera` は `Spatial` Instanceで、User直下に既定Cameraを1つ生成する。
   `User.Camera` が使用視点を参照し、Cameraは参照したWorkspaceをワールド座標で描画する。
   Play中かつ Character モードの `User.Camera.Workspace` はエンジンが維持する追従参照とし、
   Character の最寄りの祖先 Workspace へ合わせ続ける。Free / Program と Studio 編集中は明示参照のままにする。
@@ -541,8 +542,12 @@ Process の登録、Studio の挿入とコンパイラ選択、Play / Packager �
 - Free では内部 FreeCamera が従来の自由操作を行う。Free へ入る際は直前の `User.Camera` の姿勢と
   Workspace を引き継ぐ。右ドラッグ、Alt フリールック、矢印キーで回転し、WASD で前後左右、
   Q/E で上下へ移動する。I/O とホイールは視線方向の移動とする。Ctrl 押下中は WASD 移動を行わない。
+  Alt フリールックは Alt 押下の立ち上がりで ON/OFF を切り替えるトグルとする。
+  Free の WASD / Q/E 移動は押し始めから加速する。移動開始後 1.5 秒を超えると速度倍率が上がり、
+  上限は 3.0、移動を止めると 1.0 へ戻る。
   Free 中に `User.Camera` の姿勢を変えても表示は切り替わらず、内部 FreeCamera の姿勢変更が表示へ反映する。
-- Character ではカメラが Root に追従し、`User.Camera.Workspace` は Character の所属 Workspace へ追従する。
+- Character ではカメラが Root に追従し、ビューポート非フォーカスでも生存中は追従を続ける。
+  `User.Camera.Workspace` は Character の所属 Workspace へ追従する。
   一人称でないときは Root 位置 + `(0, 2, 0)` から視線後方へ
   `cameraDistance` だけ離し、CtrlLock 中はさらに `right * ctrlLockOffsetDistance` を左右へ加える。
   `cameraDistance <= firstPersonThreshold`（既定 1.5）で一人称になり、Root 位置 + `(0, 2.5, 0)` を使う。
@@ -553,14 +558,17 @@ Process の登録、Studio の挿入とコンパイラ選択、Play / Packager �
   編集開始時の Free のまま Play を始める。
 - Secondary Viewport は独立カメラを使う。F はフォーカス中 Viewport の表示カメラを、選択中 Spatial へ
   寄せる。距離は `max(Size の最大成分 * 3, 5)`。Ctrl 押下中の F は実行しない。Ctrl+F はすべての
-  Instance で Explorer 表示に使用する。Character の CtrlLock オフセット左右切替も F を使う。
+  Instance で Explorer 表示に使用し、Play 中も同じ操作とする。テキスト入力中は抑止する。
+  Character の CtrlLock オフセット左右切替も F を使う。
 - Camera または Workspace 参照が不正なら青背景の“No Signal”を表示して理由をログへ記録する。
   視点切り替えだけで物理、スクリプト、ネットワークの対象を変更しない。
   Play中の Character モードでは `User.Camera.Workspace` の Properties / Luau / Clear 書き込みを拒否し、警告する。
 - Camera専用の右クリックメニュー「このカメラの視点へ移動」は、姿勢とWorkspaceを対象ViewportのFreeCameraへコピーする。
-  User.Cameraは変更せず、以後のCamera変更にも追従しない。
-  描画デバッグでは、表示Workspaceを参照するCameraを短い錐台・前方向・上方向の線で表示する。
-- 旧シーンにCamera参照がない場合は旧Userカメラ設定を既定Cameraへ移行する。新形式のCamera値を優先する。
+  Primary では ControlMode を Free へ切り替える。User.Cameraは変更せず、以後のCamera変更にも追従しない。
+  描画デバッグの錐台表示は、表示中の Workspace を参照する Camera を対象にする。
+  そのビューを現在動かしているカメラは含めない。内部 FreeCamera もシーン木へ追加せず、その錐台も描かない。
+- 旧シーンにCamera参照がない場合は旧Userカメラ設定を既定Cameraへ移行する。移行対象は速度・距離に加え、
+  User に残った Position / Rotation / CFrame の姿勢も含む。新形式のCamera値を優先する。
 - 入力を管理する
 - `MovementInputEnabled`/`CameraInputEnabled`/`HotkeyInputEnabled`/`ToolInputEnabled`は既定trueの保存対象で、
   対応する組み込み操作のみをgateする。`User.Input`の生ポーリングとLuau Direct APIは常に利用可能。

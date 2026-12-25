@@ -19,7 +19,7 @@ C++23 製、Windows向け自作ゲームエンジン。物理・スクリプト�
 
 ## 2. ビジュアル・レンダリング
 
-- OpenGL による 3D レンダリングパイプライン（[Renderer](Core/Renderer.md)）
+- SDL GPU による 3D レンダリングパイプライン（[Renderer](Core/Renderer.md)）
 - 太陽・月・平行光源によるシーンライティング + シャドウパス（[Lighting](Instances/Lighting.md), [Sun](Instances/Sun.md)/[Moon](Instances/Moon.md)）
 - 点光源・スポットライト（[PointLight](Instances/PointLight.md), [SpotLight](Instances/SpotLight.md)）
 - ポストプロセスエフェクト（[PostEffect](Instances/PostEffect.md)）
@@ -28,13 +28,13 @@ C++23 製、Windows向け自作ゲームエンジン。物理・スクリプト�
 - GLB メッシュインポート（`cgltf`）、画像テクスチャ（`stb_image`）
 - スカイボックス、面ごとのデカール/テクスチャタイリング
 
-## 3. 物理エンジン（PhysX）
+## 3. 物理エンジン（Box3D）
 
 - 剛体シミュレーション・レイキャスト（[Physics](Core/Physics.md)）
 - 豊富なプリミティブ：Cube / Sphere / Cylinder / TriangularPrism / MeshCube
 - **LiquidCube** による浮力ボリューム（水・液体表現）
 - 物理制約ファミリー
-  - [Motor](Instances/Motor.md)：回転駆動（`PxRevoluteJoint`）
+  - [Motor](Instances/Motor.md)：回転駆動
   - [Weld](Instances/Weld.md)：剛体結合
   - [Rope](Instances/Rope.md)：バネ付き距離拘束
   - [Rod](Instances/Rod.md)：固定長距離拘束
@@ -118,8 +118,8 @@ ImGui + ImGuizmo ベースの統合エディター（[EditorManager](Editor/Edit
 | カテゴリ | 技術 |
 |---|---|
 | 言語 | C++23, Luau |
-| グラフィックス | OpenGL（GLFW / GLEW） |
-| 物理 | PhysX |
+| グラフィックス | SDL GPU |
+| 物理 | Box3D |
 | UI | ImGui, ImGuizmo |
 | オーディオ | miniaudio |
 | データ | YAML-cpp |

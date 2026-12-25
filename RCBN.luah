@@ -640,7 +640,6 @@ export type Tool = Model & {
 export type User = Instance & {
     Input: UserInput?, -- read only
     Camera: Camera?,
-    FreeCamera: Camera, -- read only
     Character: Model?,
     AddTool: (User, Tool, number?) -> number?,
     RemoveTool: (User, number | string) -> Tool?,

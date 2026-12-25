@@ -1040,7 +1040,7 @@ private:
             // ParticleEmitter より先に風と発生源位置を反映する。
             FrameProfiler::Scope weather("main.weather");
             Weather::updateAll(m_workspace.get(), m_workspace->getRenderWeathers(),
-                frame.deltaTime, m_user->cpos);
+                frame.deltaTime, m_user->getCameraCFrame().Position);
         }
         {
             FrameProfiler::Scope particles("main.particles");
@@ -1823,7 +1823,8 @@ private:
             RCBN_ERROR("SDL Studio rendering failed: " << error);
             m_sdlRenderFailed = true;
         }
-        m_audio->updateSounds(m_user->cpos, m_user->right);
+        const CFrame audioCamera = m_user->getCameraCFrame();
+        m_audio->updateSounds(audioCamera.Position, audioCamera.Rotation.getRight());
         FrameProfiler::get().endFrame();
     }
 

@@ -314,8 +314,10 @@ private:
     // trueの場合、ネットワークのリモートピア用の軽量identityであることを示す(s_instanceを書き換えない)
     bool isRemoteUser = false;
 
-    // キャラクターの移動・カメラ追従(Humanoidに入力を渡し、結果を読んでカメラ位置を更新する)
+    // キャラクターの移動入力(Humanoidへ渡し、カメラ位置は followCharacterCamera が更新する)
     void processCharacterMovement(Physics* physics, float deltaTime);
+    // Character モードの Root 追従。ビューポート非フォーカスでも生存中は続ける。
+    void followCharacterCamera();
 
     // currentTool/Handからleft/rightのarm-raised状態を算出する(processMovement各分岐とprocessCharacterMovementで共用)
     void getToolArmRaiseState(bool& leftArmRaised, bool& rightArmRaised) const;

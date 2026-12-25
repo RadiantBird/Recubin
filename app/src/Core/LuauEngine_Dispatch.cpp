@@ -591,14 +591,6 @@ void LuauEngine::InitDispatchTable_Misc() {
         lua_setmetatable(L, -2);
         return 1;
     };
-    DispatchTable["User"]["FreeCamera"] = [](lua_State* L, Instance* obj) -> int {
-        auto camera = static_cast<User*>(obj)->getFreeCamera();
-        auto* ud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-        new (ud) std::weak_ptr<Instance>(camera);
-        luaL_getmetatable(L, RCBN_INST_METATABLE);
-        lua_setmetatable(L, -2);
-        return 1;
-    };
     // User.Character (読み書き可能): clone後のキャラクター本体(PlayerCharacter)。spawn前/despawn後はnil。
     // Luauから代入すると Humanoid を自動解決し CharacterAdded を発火する。nil代入で ControlMode::Free に切り替わる
     DispatchTable["User"]["Character"] = [](lua_State* L, Instance* obj) -> int {
