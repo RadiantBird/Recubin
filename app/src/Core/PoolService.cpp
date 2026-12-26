@@ -69,6 +69,7 @@ bool PoolService::releaseObject(const std::shared_ptr<Instance>& instance) {
     }
 
     // 拒否条件をすべて確認してから親を外す。失敗した throw でシーンから消さない。
+    // 親外しは Luau の unparent hook を呼ぶことがある。成功後の所有は Pool 側だけにする。
     if (!instance->Parent.expired()) {
         instance->setParent(nullptr);
     }

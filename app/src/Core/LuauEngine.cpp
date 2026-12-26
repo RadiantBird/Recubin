@@ -521,14 +521,6 @@ void LuauEngine::InitMetatables() {
     lua_setfield(L, -2, "__newindex");
     lua_pushcfunction(L, instance_tostring, "instance_tostring");
     lua_setfield(L, -2, "__tostring");
-    lua_pushcfunction(L, [](lua_State* L) -> int {
-        auto* userdata = static_cast<LuaInstanceUserdata*>(
-            luaL_checkudata(L, 1, RCBN_INST_METATABLE));
-        releaseLuaInstanceRef(userdata->identity, userdata->generation);
-        userdata->~LuaInstanceUserdata();
-        return 0;
-    }, "__gc");
-    lua_setfield(L, -2, "__gc");
     lua_pop(L, 1);
 
     // Vector3 metatable
@@ -965,7 +957,7 @@ LuauEngine::~LuauEngine() {
     if (L) {
         cancelAllTasks();
         // 閉じた VM へ lua_unref しないよう、先に生存登録を外してから lua_close する。
-        // userdata の __gc が参照カウントを戻したあと、Pool と所有 Instance を破棄する。
+        // userdata destructor が参照カウントを戻したあと、Pool と所有 Instance を破棄する。
         RCBNScriptSignal::unregisterLuaState(L);
         lua_close(L);
         L = nullptr;
@@ -2782,6 +2774,16 @@ static void pushInstanceUserdata(lua_State* L, const std::shared_ptr<Instance>& 
     LuauEngine::pushInstance(L, inst);
 }
 
+static void destroyLuaInstanceUserdata(void* ptr) {
+    if (!ptr) {
+        RCBN_ERROR("LuauEngine: Instance userdata destructor received null");
+        return;
+    }
+    auto* userdata = static_cast<LuaInstanceUserdata*>(ptr);
+    releaseLuaInstanceRef(userdata->identity, userdata->generation);
+    userdata->~LuaInstanceUserdata();
+}
+
 void LuauEngine::pushInstance(lua_State* L, const std::shared_ptr<Instance>& inst) {
     if (!L) {
         RCBN_ERROR("LuauEngine::pushInstance: lua_State is null");
@@ -2793,9 +2795,14 @@ void LuauEngine::pushInstance(lua_State* L, const std::shared_ptr<Instance>& ins
         return;
     }
     auto* userdata = static_cast<LuaInstanceUserdata*>(
-        lua_newuserdata(L, sizeof(LuaInstanceUserdata)));
-    const std::uint64_t generation = addLuaInstanceRef(inst.get());
-    new (userdata) LuaInstanceUserdata{std::weak_ptr<Instance>(inst), inst.get(), generation};
+        lua_newuserdatadtor(L, sizeof(LuaInstanceUserdata), destroyLuaInstanceUserdata));
+    if (!userdata) {
+        RCBN_ERROR("LuauEngine::pushInstance: failed to allocate Instance userdata");
+        lua_pushnil(L);
+        return;
+    }
+    new (userdata) LuaInstanceUserdata{std::weak_ptr<Instance>(inst), inst.get(), 0};
+    userdata->generation = addLuaInstanceRef(inst.get());
     luaL_getmetatable(L, RCBN_INST_METATABLE);
     lua_setmetatable(L, -2);
 }
@@ -3322,7 +3329,11 @@ int LuauEngine::instance_throw_closure(lua_State* L) {
         RCBN_WARN("Instance.throw: Instance has already been destroyed");
         return 0;
     }
-    engine->m_poolService.releaseObject(instance);
+    if (engine->m_poolService.releaseObject(instance)) {
+        // setParent(nullptr) が unparent hook で s_ownedInstances へ戻すことがある。
+        // 返却成功後は Pool だけが所有し、Luau 参照が残っていても二重保持しない。
+        dropOwnedInstance(instance.get());
+    }
     return 0;
 }
 

@@ -63,7 +63,8 @@ using SetterFunc = function<int(lua_State*, Instance*)>;
 
 Luau の Instance userdata は `weak_ptr` のままにする。`Instance.new` / `Clone` や
 スクリプトが掴んだ参照は、`Parent = nil` のあとも userdata が生きている間は
-エンジンが強参照を保持する。`Destroy` と最後の userdata GC ではその保持を外す。
+エンジンが強参照を保持する。`Destroy` と `lua_newuserdatadtor` の destructor では
+その保持を外す。Luau は metatable の `__gc` を呼ばない。
 
 ## DispatchTable の構造
 

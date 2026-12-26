@@ -44,7 +44,7 @@ class Program;
 #endif
 
 // Luau の Instance userdata。先頭が weak_ptr なので既存の lock() キャストはそのまま使える。
-// identity は Instance 破棄後の __gc でも参照カウントを戻すために保持する。
+// identity は Instance 破棄後の userdata destructor でも参照カウントを戻すために保持する。
 struct LuaInstanceUserdata {
     std::weak_ptr<Instance> ref;
     Instance* identity = nullptr;
