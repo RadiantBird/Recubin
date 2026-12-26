@@ -18,6 +18,8 @@ public:
 
     Seat(Vector3 Pos, Vector3 Sz);
 
+    void init() override;
+
     bool isOccupied() const { return !m_occupant.expired(); }
     void setOccupant(std::shared_ptr<Humanoid> h) { m_occupant = h; }
     void clearOccupant() { m_occupant.reset(); }

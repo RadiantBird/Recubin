@@ -26,6 +26,10 @@ public:
     int  connect(lua_State* L, int luaRef, bool once, std::string sourceLabel = "Unknown signal listener");
     void disconnect(int id);
     void disconnectAll();
+    // LuauEngine の lua_State 寿命。閉じた VM へ lua_unref しないために使う。
+    static void registerLuaState(lua_State* L);
+    static void unregisterLuaState(lua_State* L);
+    static bool isLuaStateLive(lua_State* L);
     bool hasListeners() const { return !m_listeners.empty(); }
     void setListenerPresenceCallback(std::function<void(bool)> callback);
     void fire(lua_State* L, std::function<int(lua_State*)> pushArgs = nullptr);

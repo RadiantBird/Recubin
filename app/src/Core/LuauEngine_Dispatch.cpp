@@ -192,10 +192,7 @@ auto getter_method_bool() {
 //  Used for methods that are exposed as closures (FindChild, Play, Raycast …).
 inline auto getter_closure(lua_CFunction fn, const char* name) {
     return [fn, name](lua_State* L, Instance* obj) -> int {
-        auto* ud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-        new (ud) std::weak_ptr<Instance>(obj->shared_from_this());
-        luaL_getmetatable(L, LuauEngine::RCBN_INST_METATABLE);
-        lua_setmetatable(L, -2);
+        LuauEngine::pushInstance(L, obj->shared_from_this());
         lua_pushcclosure(L, fn, name, 1);
         return 1;
     };
@@ -366,10 +363,7 @@ void LuauEngine::InitDispatchTable_Base() {
     DispatchTable["Instance"]["Parent"] = [](lua_State* L, Instance* obj) {
         auto parent = obj->Parent.lock();
         if (!parent) { lua_pushnil(L); return 1; }
-        auto* ud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-        new (ud) std::weak_ptr<Instance>(parent);
-        luaL_getmetatable(L, RCBN_INST_METATABLE);
-        lua_setmetatable(L, -2);
+        LuauEngine::pushInstance(L, parent);
         return 1;
     };
     DispatchTable["Instance"]["FindChild"]   = getter_closure(instance_find_child_closure,   "FindChild");
@@ -576,19 +570,13 @@ void LuauEngine::InitDispatchTable_Misc() {
     DispatchTable["User"]["Input"] = [](lua_State* L, Instance* obj) -> int {
         auto* u = static_cast<User*>(obj);
         if (!u->Input) { lua_pushnil(L); return 1; }
-        auto* ud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-        new (ud) std::weak_ptr<Instance>(u->Input);
-        luaL_getmetatable(L, RCBN_INST_METATABLE);
-        lua_setmetatable(L, -2);
+        LuauEngine::pushInstance(L, u->Input);
         return 1;
     };
     DispatchTable["User"]["Camera"] = [](lua_State* L, Instance* obj) -> int {
         auto camera = static_cast<User*>(obj)->getCamera();
         if (!camera) { lua_pushnil(L); return 1; }
-        auto* ud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-        new (ud) std::weak_ptr<Instance>(camera);
-        luaL_getmetatable(L, RCBN_INST_METATABLE);
-        lua_setmetatable(L, -2);
+        LuauEngine::pushInstance(L, camera);
         return 1;
     };
     // User.Character (読み書き可能): clone後のキャラクター本体(PlayerCharacter)。spawn前/despawn後はnil。
@@ -596,10 +584,7 @@ void LuauEngine::InitDispatchTable_Misc() {
     DispatchTable["User"]["Character"] = [](lua_State* L, Instance* obj) -> int {
         auto* u = static_cast<User*>(obj);
         if (!u->character) { lua_pushnil(L); return 1; }
-        auto* ud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-        new (ud) std::weak_ptr<Instance>(u->character);
-        luaL_getmetatable(L, RCBN_INST_METATABLE);
-        lua_setmetatable(L, -2);
+        LuauEngine::pushInstance(L, u->character);
         return 1;
     };
     PropertyRegistry::applyToDispatch("Tool", DispatchTable, SetterTable);
@@ -996,10 +981,7 @@ void LuauEngine::InitSetterTable_Misc() {
         auto* camera = static_cast<Camera*>(obj);
         Workspace* workspace = camera->getReferencedWorkspace();
         if (!workspace) { lua_pushnil(L); return 1; }
-        auto* ud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-        new (ud) std::weak_ptr<Instance>(workspace->shared_from_this());
-        luaL_getmetatable(L, RCBN_INST_METATABLE);
-        lua_setmetatable(L, -2);
+        LuauEngine::pushInstance(L, workspace->shared_from_this());
         return 1;
     };
     SetterTable["Camera"]["Workspace"] = [](lua_State* L, Instance* obj) {

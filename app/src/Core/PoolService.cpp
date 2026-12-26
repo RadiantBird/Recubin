@@ -55,11 +55,6 @@ bool PoolService::releaseObject(const std::shared_ptr<Instance>& instance) {
         RCBN_WARN("PoolService: throw rejected for unsupported class '" << className << "'");
         return false;
     }
-    if (!instance->Parent.expired()) {
-        // Luauの使用例ではParentを設定した後にthrowする。返却時に
-        // Workspaceの描画・物理登録を通常経路で解除してから保管する。
-        instance->setParent(nullptr);
-    }
     if (!instance->children.empty()) {
         RCBN_WARN("PoolService: throw rejected for Instance with children '"
                   << instance->Name << "'");
@@ -73,9 +68,19 @@ bool PoolService::releaseObject(const std::shared_ptr<Instance>& instance) {
         return false;
     }
 
+    // 拒否条件をすべて確認してから親を外す。失敗した throw でシーンから消さない。
+    if (!instance->Parent.expired()) {
+        instance->setParent(nullptr);
+    }
+
     auto owned = std::move(active->second);
     m_active.erase(active);
     owned->init();
     m_pool[className].push_back(std::move(owned));
     return true;
+}
+
+void PoolService::clear() {
+    m_active.clear();
+    m_pool.clear();
 }

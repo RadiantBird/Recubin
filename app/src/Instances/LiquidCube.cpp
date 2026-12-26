@@ -25,6 +25,14 @@ LiquidCube::LiquidCube(Vector3 Pos, Vector3 Sz)
     Color = Color4(0.2f, 0.5f, 0.9f, 0.5f);   // 半透明の水色
 }
 
+void LiquidCube::init() {
+    BaseCube::init();
+    Density = 1.0f;
+    CanCollide = false;
+    CastShadow = false;
+    Color = Color4(0.2f, 0.5f, 0.9f, 0.5f);
+}
+
 void LiquidCube::setProperty(const std::string& name, const YAML::Node& value) {
     if (PropertyRegistry::loadProperty(this, "LiquidCube", name, value)) return;
     BaseCube::setProperty(name, value);

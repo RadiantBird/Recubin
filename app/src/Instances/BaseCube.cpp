@@ -210,6 +210,7 @@ static const bool s_baseCubeRegistered = []{
 
 BaseCube::BaseCube(Vector3 Pos, Vector3 Sz)
     : Spatial(Pos, Sz, "BaseCube"), Color(1, 1, 1, 1) {
+    m_defaultSize = Sz;
     Touched = std::make_shared<RCBNScriptSignal>();
     TouchEnded = std::make_shared<RCBNScriptSignal>();
     const auto listenerChanged = [this](bool) {
@@ -222,8 +223,10 @@ BaseCube::BaseCube(Vector3 Pos, Vector3 Sz)
 void BaseCube::init() {
     // Poolへ戻ったCubeは親とnative bodyから切り離されている。次の貸出し
     // では、Luauが前回設定した実行時プロパティを持ち越さない。
+    Instance::init();
     Name = getClassName();
     setCFrame(CFrame(Vector3(0.0f, 0.0f, 0.0f)));
+    setSize(m_defaultSize);
     Anchored = false;
     CanCollide = true;
     CanTouch = true;
@@ -243,6 +246,8 @@ void BaseCube::init() {
     m_materialRef.reset();
     m_materialRaw = nullptr;
     m_materialPath.clear();
+    if (Touched) Touched->disconnectAll();
+    if (TouchEnded) TouchEnded->disconnectAll();
 }
 
 void BaseCube::refreshTouchObservation() {

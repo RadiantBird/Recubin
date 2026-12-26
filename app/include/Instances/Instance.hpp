@@ -36,6 +36,10 @@ class Instance : public std::enable_shared_from_this<Instance> {
         virtual void refreshHierarchyCache() {}
         virtual void onChildrenChanged();
         virtual void setParent(std::shared_ptr<Instance> newParent);
+        // Parent が nil になった直後に呼ばれる。Luau 参照中の未親付け Instance を
+        // エンジン側で保持するために使う。未設定なら何もしない。
+        using UnparentedHook = void (*)(const std::shared_ptr<Instance>&);
+        static void setUnparentedHook(UnparentedHook hook);
 
         // Name を変更する唯一の正しい経路。親の children マップとの整合を保つ。
         // 兄弟と名前が衝突する場合は上書きせず、一意な名前へずらして警告する。

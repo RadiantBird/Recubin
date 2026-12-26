@@ -33,6 +33,17 @@ Seat::Seat(Vector3 Pos, Vector3 Sz)
     setNativeTouchObserved(true);
 }
 
+void Seat::init() {
+    if (auto occupant = m_occupant.lock()) {
+        occupant->standUp(nullptr);
+    }
+    clearOccupant();
+    Steer = 0.0f;
+    Throttle = 0.0f;
+    BaseCube::init();
+    setNativeTouchObserved(true);
+}
+
 void Seat::sit(std::shared_ptr<Humanoid> humanoid) {
     Instance* wsRaw = findFirstAncestorWorkspace();
     Physics* physics = wsRaw ? static_cast<Workspace*>(wsRaw)->getPhysicsEngine() : nullptr;

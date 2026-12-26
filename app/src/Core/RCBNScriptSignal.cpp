@@ -2,14 +2,47 @@
 #include <Core/LuauEngine.hpp>
 #include <Util/Logger.hpp>
 #include <iostream>
+#include <unordered_set>
+
+namespace {
+std::unordered_set<lua_State*> g_liveLuaStates;
+
+bool luaStateIsLive(lua_State* L) {
+    return L && g_liveLuaStates.find(L) != g_liveLuaStates.end();
+}
+
+void unrefListener(lua_State* L, int luaRef) {
+    if (!luaStateIsLive(L) || luaRef == LUA_NOREF) return;
+    lua_unref(L, luaRef);
+}
+}
+
+void RCBNScriptSignal::registerLuaState(lua_State* L) {
+    if (!L) {
+        RCBN_ERROR("RCBNScriptSignal::registerLuaState: lua_State is null");
+        return;
+    }
+    g_liveLuaStates.insert(L);
+}
+
+void RCBNScriptSignal::unregisterLuaState(lua_State* L) {
+    if (!L) {
+        RCBN_ERROR("RCBNScriptSignal::unregisterLuaState: lua_State is null");
+        return;
+    }
+    g_liveLuaStates.erase(L);
+}
+
+bool RCBNScriptSignal::isLuaStateLive(lua_State* L) {
+    return luaStateIsLive(L);
+}
 
 RCBNScriptSignal::~RCBNScriptSignal() {
-    if (!m_mainL) return;
     for (auto& l : m_listeners) {
-        if (l.luaRef != LUA_NOREF)
-            lua_unref(m_mainL, l.luaRef);
+        unrefListener(m_mainL, l.luaRef);
     }
     m_listeners.clear();
+    m_mainL = nullptr;
 }
 
 int RCBNScriptSignal::connect(lua_State* L, int luaRef, bool once, std::string sourceLabel) {
@@ -18,7 +51,16 @@ int RCBNScriptSignal::connect(lua_State* L, int luaRef, bool once, std::string s
     // (Systemと同程度に長い)だけ生存する必要があるため、常にVMのメインスレッドを指すよう
     // lua_mainthread()で解決してからキャッシュする(そうしないと、そのコルーチンが破棄された後の
     // disconnect/fireでdangling lua_State*を使ってlua_unref等がクラッシュする)
-    if (!m_mainL) m_mainL = lua_mainthread(L);
+    if (!L) {
+        RCBN_ERROR("RCBNScriptSignal::connect: lua_State is null");
+        return -1;
+    }
+    lua_State* mainL = lua_mainthread(L);
+    if (!luaStateIsLive(mainL)) {
+        RCBN_ERROR("RCBNScriptSignal::connect: lua_State is not live");
+        return -1;
+    }
+    if (!m_mainL) m_mainL = mainL;
     int id = m_nextId++;
     if (sourceLabel.empty()) sourceLabel = "Unknown signal listener";
     const bool wasEmpty = m_listeners.empty();
@@ -31,8 +73,7 @@ int RCBNScriptSignal::connect(lua_State* L, int luaRef, bool once, std::string s
 void RCBNScriptSignal::disconnect(int id) {
     for (auto it = m_listeners.begin(); it != m_listeners.end(); ++it) {
         if (it->id == id) {
-            if (m_mainL && it->luaRef != LUA_NOREF)
-                lua_unref(m_mainL, it->luaRef);
+            unrefListener(m_mainL, it->luaRef);
             m_listeners.erase(it);
             if (m_listeners.empty() && m_listenerPresenceCallback)
                 m_listenerPresenceCallback(false);
@@ -43,11 +84,8 @@ void RCBNScriptSignal::disconnect(int id) {
 
 void RCBNScriptSignal::disconnectAll() {
     const bool hadListeners = !m_listeners.empty();
-    if (m_mainL) {
-        for (auto& l : m_listeners) {
-            if (l.luaRef != LUA_NOREF)
-                lua_unref(m_mainL, l.luaRef);
-        }
+    for (auto& l : m_listeners) {
+        unrefListener(m_mainL, l.luaRef);
     }
     m_listeners.clear();
     if (hadListeners && m_listenerPresenceCallback)
@@ -60,6 +98,13 @@ void RCBNScriptSignal::setListenerPresenceCallback(
 }
 
 void RCBNScriptSignal::fire(lua_State* L, std::function<int(lua_State*)> pushArgs) {
+    if (!L) {
+        RCBN_ERROR("RCBNScriptSignal::fire: lua_State is null");
+        return;
+    }
+    if (!luaStateIsLive(lua_mainthread(L))) {
+        return;
+    }
     // コピーしてイテレート（コールバック内で disconnect されても安全）
     auto copy = m_listeners;
     for (auto& l : copy) {
@@ -110,7 +155,7 @@ void RCBNScriptSignal::fire(lua_State* L, std::function<int(lua_State*)> pushArg
 }
 
 void RCBNScriptSignal::fire(std::function<int(lua_State*)> pushArgs) {
-    if (m_mainL) {
+    if (luaStateIsLive(m_mainL)) {
         fire(m_mainL, pushArgs);
     }
 }

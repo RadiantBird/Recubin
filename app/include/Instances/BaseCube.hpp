@@ -59,6 +59,7 @@ private:
 
     std::shared_ptr<MaterialInstance> findMaterialByPath(
         const std::string& path, Instance* fallbackRoot);
+    Vector3 m_defaultSize;
 
 public:
     std::shared_ptr<RCBNScriptSignal> Touched;
