@@ -18,6 +18,8 @@ public:
                                           const Factory& factory);
     bool releaseObject(const std::shared_ptr<Instance>& instance);
     bool supports(const std::string& className) const;
+    // 借用中・保管中の Instance をすべて手放す。LuauEngine 破棄時に呼ぶ。
+    void clear();
 
 private:
     std::unordered_map<std::string, std::vector<std::shared_ptr<Instance>>> m_pool;

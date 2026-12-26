@@ -17,6 +17,7 @@ public:
 
     LiquidCube(Vector3 Pos, Vector3 Sz);
 
+    void init() override;
     void setProperty(const std::string& name, const YAML::Node& value) override;
     std::shared_ptr<Instance> clone() const override;
 };
