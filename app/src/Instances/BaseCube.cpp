@@ -635,6 +635,17 @@ void BaseCube::teleportTo(Vector3 localPos) {
 }
 
 BaseCube::~BaseCube() {
+    // Signal が BaseCube より長く生きても、Connect / Disconnect が dangling this を呼ばないようにする。
+    if (Touched) {
+        Touched->setListenerPresenceCallback({});
+    } else {
+        RCBN_WARN("BaseCube::~BaseCube: Touched is null on '" << Name << "'");
+    }
+    if (TouchEnded) {
+        TouchEnded->setListenerPresenceCallback({});
+    } else {
+        RCBN_WARN("BaseCube::~BaseCube: TouchEnded is null on '" << Name << "'");
+    }
     // 参照元の登録を外す(同じアドレスに新しいCubeが来ても取りこぼさず、期限切れを溜めない)。
     if (auto referencedMaterial = m_materialRef.lock()) referencedMaterial->unregisterUser(this);
     // RCBN_LOG("BaseCube Destructor: " << this->Name);

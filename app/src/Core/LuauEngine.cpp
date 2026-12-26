@@ -501,24 +501,12 @@ void LuauEngine::InitMetatables() {
     luaL_newmetatable(L, RCBN_SIGNAL_METATABLE);
     lua_pushcfunction(L, signal_index, "signal_index");
     lua_setfield(L, -2, "__index");
-    lua_pushcfunction(L, [](lua_State* Lx) -> int {
-        auto* ud = (std::shared_ptr<RCBNScriptSignal>*)lua_touserdata(Lx, 1);
-        ud->~shared_ptr();
-        return 0;
-    }, "__gc");
-    lua_setfield(L, -2, "__gc");
     lua_pop(L, 1);
 
     // Connection metatable
     luaL_newmetatable(L, RCBN_CONNECTION_METATABLE);
     lua_pushcfunction(L, connection_index, "connection_index");
     lua_setfield(L, -2, "__index");
-    lua_pushcfunction(L, [](lua_State* Lx) -> int {
-        auto* ud = (std::shared_ptr<RCBNScriptConnection>*)lua_touserdata(Lx, 1);
-        ud->~shared_ptr();
-        return 0;
-    }, "__gc");
-    lua_setfield(L, -2, "__gc");
     lua_pop(L, 1);
 
     // Vector2 metatable
@@ -2945,15 +2933,43 @@ int LuauEngine::userinput_ispressed_closure(lua_State* L) {
 // ===================================================
 //  Signal ヘルパー
 // ===================================================
+namespace {
+void destroySignalUserdata(void* userdata) {
+    if (!userdata) {
+        RCBN_WARN("LuauEngine::destroySignalUserdata: userdata is null");
+        return;
+    }
+    static_cast<std::shared_ptr<RCBNScriptSignal>*>(userdata)->~shared_ptr();
+}
+
+void destroyConnectionUserdata(void* userdata) {
+    if (!userdata) {
+        RCBN_WARN("LuauEngine::destroyConnectionUserdata: userdata is null");
+        return;
+    }
+    static_cast<std::shared_ptr<RCBNScriptConnection>*>(userdata)->~shared_ptr();
+}
+}
+
 void LuauEngine::pushSignal(lua_State* Lx, std::shared_ptr<RCBNScriptSignal> sig) {
-    auto* ud = (std::shared_ptr<RCBNScriptSignal>*)lua_newuserdata(Lx, sizeof(std::shared_ptr<RCBNScriptSignal>));
+    auto* ud = static_cast<std::shared_ptr<RCBNScriptSignal>*>(
+        lua_newuserdatadtor(Lx, sizeof(std::shared_ptr<RCBNScriptSignal>), destroySignalUserdata));
+    if (!ud) {
+        RCBN_WARN("LuauEngine::pushSignal: lua_newuserdatadtor returned null");
+        return;
+    }
     new (ud) std::shared_ptr<RCBNScriptSignal>(std::move(sig));
     luaL_getmetatable(Lx, RCBN_SIGNAL_METATABLE);
     lua_setmetatable(Lx, -2);
 }
 
 void LuauEngine::pushConnection(lua_State* Lx, std::shared_ptr<RCBNScriptConnection> conn) {
-    auto* ud = (std::shared_ptr<RCBNScriptConnection>*)lua_newuserdata(Lx, sizeof(std::shared_ptr<RCBNScriptConnection>));
+    auto* ud = static_cast<std::shared_ptr<RCBNScriptConnection>*>(
+        lua_newuserdatadtor(Lx, sizeof(std::shared_ptr<RCBNScriptConnection>), destroyConnectionUserdata));
+    if (!ud) {
+        RCBN_WARN("LuauEngine::pushConnection: lua_newuserdatadtor returned null");
+        return;
+    }
     new (ud) std::shared_ptr<RCBNScriptConnection>(std::move(conn));
     luaL_getmetatable(Lx, RCBN_CONNECTION_METATABLE);
     lua_setmetatable(Lx, -2);
