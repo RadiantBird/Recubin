@@ -1710,3 +1710,10 @@
 - 同一変換を any や一般テーブルへ適用すると型を捏造する。シーン情報などで同一Instanceと親の状態を追跡できる箇所に限定し、不明な箇所はLuauへ委ねる必要がある。TypeIdはFrontend間で共有しない。
 - ネストした G と複数行の owner の診断を、生成箇所は元Parent式全体、既存文字は文字位置に対応付ける試作を実行。未完成 Parent. と Parent.Co で補完候補を確認。ゼロ長診断と挿入直後のカーソル境界には別の優先規則が必要。生成識別子の診断は内部エラーとして扱う必要あり。build/il_dec27/mapping/test.cpp と out.txt。
 - 製品コードは今回未変更。Parent フロー解析、変換の適用判定、生成名の衝突防止、ゼロ長位置対応、条件式変換と全要求経路の統合は未実装。次は最小のフロー状態と位置対応の統合プロトタイプを作成し、実NewScript・別名・再代入・nil分岐・通常テーブル・補完途中を同時検証する。
+
+## 2026-12-28 Issue #12 WaitChild の task 待機
+
+- Windows / Direct3D 12 の既存 Engine で再現。task.spawn / task.delay は生成前に nil を返し、Signal は未対応 yield を報告した。既存の子と Script 本体の待機は成功した。
+- EngineTask に子待機状態を追加し、子の出現・タイムアウト・対象消滅で結果を渡して再開する。管理対象外のコルーチンでは未生成の子の待機を実行時エラーにする。Program 待機からの再開後も子待機を保持する。
+- 変更は LuauEngine.hpp/.cpp、test_main.cpp、doc/engine/Core/LuauEngine.md。Windows/MSVC xmake Release で RecubinTest / RecubinEngine をビルドし、--wait-child-regression と git diff --check が成功。
+- Studio 実画面と全回帰は未実施。必要に応じて実シーンで確認する。

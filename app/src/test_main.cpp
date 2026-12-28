@@ -22015,6 +22015,131 @@ static int runLuauChildLifetimeRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+static int runWaitChildRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[WaitChild] "
+                  << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto system = std::make_shared<System>();
+    auto workspace = std::make_shared<Workspace>();
+    workspace->Name = "WaitChildRegressionWorkspace";
+    system->addChild(workspace);
+
+    auto script = std::make_shared<Script>();
+    script->Name = "WaitChildRegressionScript";
+    script->Source =
+        "local existing = Instance.new('Folder') "
+        "existing.Name = 'WaitChildExisting' "
+        "existing.Parent = workspace "
+        "local immediate = workspace:WaitChild('WaitChildExisting', 1) "
+        "if immediate ~= nil then print('[WaitChild] immediate') end "
+        "task.delay(0.1, function() "
+        "  local child = Instance.new('Folder') "
+        "  child.Name = 'WaitChildTaskLate' "
+        "  child.Parent = workspace "
+        "end) "
+        "task.spawn(function() "
+        "  local child = workspace:WaitChild('WaitChildTaskLate', 1) "
+        "  if child ~= nil and child.Name == 'WaitChildTaskLate' then print('[WaitChild] task-late') end "
+        "  local second = workspace:WaitChild('WaitChildSecondLate', 1) "
+        "  if second ~= nil and second.Name == 'WaitChildSecondLate' then print('[WaitChild] repeated') end "
+        "end) "
+        "task.delay(0.2, function() "
+        "  local child = Instance.new('Folder') "
+        "  child.Name = 'WaitChildSecondLate' "
+        "  child.Parent = workspace "
+        "end) "
+        "task.delay(0, function() "
+        "  local child = workspace:WaitChild('WaitChildDelayLate', 1) "
+        "  if child ~= nil and child.Name == 'WaitChildDelayLate' then print('[WaitChild] delay-late') end "
+        "end) "
+        "task.delay(0.15, function() "
+        "  local child = Instance.new('Folder') "
+        "  child.Name = 'WaitChildDelayLate' "
+        "  child.Parent = workspace "
+        "end) "
+        "task.spawn(function() "
+        "  local missing = workspace:WaitChild('WaitChildNever', 0.1) "
+        "  if missing == nil then print('[WaitChild] timeout') end "
+        "end) "
+        "task.spawn(function() "
+        "  task.wait(0.05) "
+        "  print('[WaitChild] task-wait') "
+        "end) "
+        "local signalValue = Instance.new('StringValue') "
+        "signalValue.Parent = workspace "
+        "signalValue.Changed:Connect(function() "
+        "  workspace:WaitChild('WaitChildSignalNever', 1) "
+        "end) "
+        "signalValue.Value = 'trigger' "
+        "print('[WaitChild] outer-continued') "
+        "local child = workspace:WaitChild('WaitChildTaskLate', 1) "
+        "if child ~= nil and child.Name == 'WaitChildTaskLate' then print('[WaitChild] script-late') end";
+    workspace->addChild(script);
+
+    LuauEngine engine;
+    engine.setWorkspace(workspace);
+    engine.setSystem(system.get());
+
+    std::unordered_set<std::string> markers;
+    bool signalFailureReported = false;
+    const auto oldLogHook = g_luauLogHook;
+    g_luauLogHook = [&](const std::string& message) {
+        if (message.find("[WaitChild]") != std::string::npos) {
+            markers.insert(message);
+        }
+        if (message.find("Signal") != std::string::npos &&
+            message.find("WaitChild") != std::string::npos) {
+            signalFailureReported = true;
+        }
+    };
+
+    const bool started = engine.execute(*script);
+    expect(started, "WaitChild regression script starts");
+
+    auto hasMarker = [&](std::string_view marker) {
+        for (const auto& message : markers) {
+            if (message.find(marker) != std::string::npos) return true;
+        }
+        return false;
+    };
+
+    engine.update(0.05f);
+    expect(!hasMarker("[WaitChild] timeout"),
+           "a task remains suspended before its timeout");
+    expect(!hasMarker("[WaitChild] task-late"),
+           "a task remains suspended before its child appears");
+
+    for (int frame = 1; frame < 40; ++frame) {
+        engine.update(0.05f);
+    }
+    g_luauLogHook = oldLogHook;
+
+    expect(hasMarker("[WaitChild] immediate"),
+           "an existing child is returned immediately");
+    expect(hasMarker("[WaitChild] task-late"),
+           "task.spawn WaitChild resumes when a child appears");
+    expect(hasMarker("[WaitChild] delay-late"),
+           "task.delay WaitChild resumes when a child appears");
+    expect(hasMarker("[WaitChild] repeated"),
+           "a task can wait for a second child after resuming");
+    expect(hasMarker("[WaitChild] script-late"),
+           "Script WaitChild resumes when a child appears");
+    expect(hasMarker("[WaitChild] timeout"),
+           "task WaitChild resumes with nil after timeout");
+    expect(hasMarker("[WaitChild] task-wait"),
+           "task.wait continues after a WaitChild task is active");
+    expect(hasMarker("[WaitChild] outer-continued"),
+           "the outer script continues after the Signal callback");
+    expect(signalFailureReported,
+           "Signal WaitChild reports an unsupported yielding callback");
+
+    return failures == 0 ? 0 : 1;
+}
+
 int dedicatedReturn(int result);
 
 const std::vector<RegressionEntry>& regressionRegistry() {
@@ -22062,6 +22187,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--constraint-rebind-regression", runConstraintRebindRegression),
         REG("--terrain-instance-regression", runTerrainInstanceRegression),
         REG("--luau-child-lifetime-regression", runLuauChildLifetimeRegression),
+        REG("--wait-child-regression", runWaitChildRegression),
         REG("--fixed-step-force-regression", runFixedStepForceRegression),
         REG("--contact-reentry-regression", runContactReentryRegression),
         REG("--network-core-regression", runNetworkCoreRegression),
