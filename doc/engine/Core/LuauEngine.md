@@ -77,6 +77,7 @@ DispatchTable["Decal"]["TextureID"]   = getter lambda
 |---|---|
 | `instance.Name` | `Instance::Name` |
 | `instance:FindChild(name)` | `Instance::getChild()` |
+| `instance:GetParent()` | `Instance::Parent` |
 | `cube.Position` | `BaseCube::cframe.Position` |
 | `cube.Color` | `BaseCube::Color` |
 | `decal.TextureID` | `Decal::TextureID` |

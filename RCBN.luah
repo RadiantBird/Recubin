@@ -33,19 +33,25 @@ export type CursorTypeEnum = {
     GetEnumItems: (CursorTypeEnum) -> { EnumItem },
 }
 
-export type Instance = {
+-- Instance fields other than Parent. The open script is declared from this type so
+-- its Parent can be the concrete parent without intersecting Parent: any.
+export type InstanceBase = {
     Name: string,
-    -- Parent may still be nil at runtime. `any` deliberately permits assignment
-    -- to a concrete type while keeping the dynamically typed hierarchy usable.
-    Parent: any,
     -- The runtime preserves the concrete Instance type.  The generic forms let
     -- scripts narrow the result without forcing an unsafe `any` cast.
     FindChild: <T>(Instance, string) -> T?,
     WaitChild: <T>(Instance, string, number?) -> T?,
     GetChildren: <T>(Instance) -> { T },
+    GetParent: <T>(Instance) -> T?,
     IsA: (Instance, string) -> boolean,
     Destroy: (Instance) -> (),
     Clone: <T>(Instance) -> T?,
+}
+
+export type Instance = InstanceBase & {
+    -- Parent may still be nil at runtime. `any` deliberately permits assignment
+    -- to a concrete type while keeping the dynamically typed hierarchy usable.
+    Parent: any,
 }
 
 export type Spatial = Instance & {
@@ -387,7 +393,7 @@ export type Humanoid = Instance & {
     KeyframeReached: Signal,
 }
 
-export type Script = Instance & {
+export type ScriptBody = {
     Enabled: boolean,
     Path: string,
     ScriptExtension: "Luau" | "Luar", -- 実行時にLuarコンパイラを通すか
@@ -395,6 +401,8 @@ export type Script = Instance & {
     Aborted: boolean, -- read only
     Restart: (Script) -> (),
 }
+
+export type Script = Instance & ScriptBody
 
 export type LocalScript = Script & {}
 export type ModuleScript = Script & {}

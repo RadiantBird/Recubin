@@ -49,3 +49,21 @@ target("intellilune_smoke")
     add_deps("intellilune")
     add_files("tests/smoke_test.cpp")
     add_tests("default")
+
+option("recubin_root")
+    set_showmenu(true)
+    set_description("Recubin checkout for the Instance analysis integration test")
+    set_type("string")
+option_end()
+
+if get_config("recubin_root") then
+    add_requires("yaml-cpp")
+    target("intellilune_instance_analysis")
+        set_kind("binary")
+        set_default(false)
+        add_deps("intellilune")
+        add_packages("yaml-cpp")
+        add_files("tests/instance_analysis_test.cpp")
+        set_rundir(path.absolute(get_config("recubin_root")))
+        add_tests("default", {rundir = path.absolute(get_config("recubin_root"))})
+end

@@ -134,9 +134,11 @@ private:
         std::set<std::string> types;
         std::map<std::string, std::set<std::string>> tableMembers;
         std::map<std::string, std::set<std::string>> typeMembers;
+        std::map<std::string, std::map<std::string, std::string>> typeMemberTypes;
     };
 
     void ensureSymbolCache() const;
+    void refreshSceneDefinitions();
 
     std::map<std::string, std::string> definitions_;
     std::optional<SceneNode> sceneTree_;

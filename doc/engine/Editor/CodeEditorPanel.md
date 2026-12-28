@@ -4,7 +4,7 @@
 
 - `SceneHierarchyPanel::onOpenEditor` がダブルクリックを `EditorManager` へ通知する。
 - `EditorManager` は対象 `Instance` ごとに一つのパネルを所有し、`MainDockSpace` へドッキングする。
-- `Script` / `LocalScript` / `ModuleScript` の本文は IntelliLune で編集する。Luau Script では識別子入力、`.` / `:`、Ctrl+Space で補完を出す。Tab / Enter / 矢印 / Escape は IntelliLune の既存操作を使う。
+- `Script` / `LocalScript` / `ModuleScript` の本文は IntelliLune で編集する。Luau Script では識別子入力、`.` / `:`、Ctrl+Space で補完を出す。補完リストはエディタと同じ画面内で、キャレット行の少し下に出す。Tab / Enter / 矢印 / Escape は IntelliLune の既存操作を使う。
 - `TextFile` と `Process` は従来どおり `InputTextMultiline` と軽量 lexer を使う。本文と行番号は同じスクロール領域を使い、縦スクロールが同期する。横スクロールは本文だけが移動する。Process は `RCBN_ENABLE_PROCESS`（既定0）の実験的機能であり、1.0 の必須機能ではない。
 - 本文と行番号には起動時に FontAtlas へ一度だけ追加した `assets/fonts/JetBrainsMono-Medium.ttf` を使う。通常の UI フォントは変更しない。
 - TextFile 側の Script 以外のハイライトは Luau の軽量 lexer（キーワード、型、文字列、数値、コメント、演算子）で色分けする。`--[[...]]` と `[[...]]` は行をまたいで状態を保持する。
@@ -17,6 +17,6 @@
 
 補完と型検査の定義は `RCBN.luah` を読み、`@recubin/api` として IntelliLune へ渡す。ファイルはカレントディレクトリ、実行ファイルの隣、その親ディレクトリの順で探す。見つからない場合はエラーを出し、定義を空にする。workspace があるときはファイル内の `declare workspace: Workspace` を外し、シーンツリー定義 `@engine/scene` が現行の `workspace` を宣言する。workspace が無いときは `RCBN.luah` の `workspace` 宣言をそのまま使う。開いている Script の workspace 相対パスも IntelliLune へ渡し、`script` と `script.Parent` をシーン実体へ結び付ける。
 
-シーンツリー補完は `workspace.既存の子.`、`script.`、`script.Parent.`、および `local c = workspace.Cube` / `local c: Cube = workspace.Cube` / `FindChild`・`WaitChild` で束縛したローカルの `.` に、子名と型メンバーを出す。`FindChild("` / `WaitChild("` の文字列補完も、同じ解決で得た Instance の子名を出す。Luau 識別子にできない子名は定義からは外し、FindChild 補完用の子リストには残す。`require(` ではシーン内の `ModuleScript` へのパス式を出す。型名、関数、メンバーはハイライトする。識別子ホバー、診断、引数ヒントは入力中と補完表示中は出さない。手を約0.5秒止めたときだけ出し、入力を再開するとすぐ消える。ホバーと診断はマウスを同じ対象の上で止めたとき、引数ヒントは呼び出し内でキャレットが止まりマウスが識別子を調べていないときに出す。幅は内容に合わせ、長い内容だけ複数行にする。キャレット行は覆わない。ツールチップ上にいる間と選択中は残り、エラーと定義は選択してコピーできる。`{}` `()` `[]` は自動で閉じ、Ctrl+/ で行コメントを切り替える。
+シーンツリー補完は `workspace.既存の子.`、`script.`、`script.Parent.`、および `local c = workspace.Cube` / `local cube = script.Parent` / `local c: Cube = workspace.Cube` / `FindChild`・`WaitChild` で束縛したローカルの `.` に、子名と型メンバーを出す。開いている Script の `Parent` は `Parent: any` と交差せず、親 Instance の具体型になる。そのため注釈なしの `local cube = script.Parent` でも `cube.WorldPosition` は `Vector3`、`cube.Color` は `Color4` としてホバーできる。任意の Instance では `GetParent<T>()` が `FindChild` と同じ generic 読み取りで、注釈から親の型を推論する。`.Parent` の読み書きは従来どおり残る。`FindChild("` / `WaitChild("` の文字列補完も、同じ解決で得た Instance の子名を出す。Luau 識別子にできない子名は定義からは外し、FindChild 補完用の子リストには残す。`require(` ではシーン内の `ModuleScript` へのパス式を出す。型名、関数、メンバーはハイライトする。識別子ホバー、診断、引数ヒントは入力中と補完表示中は出さない。手を約0.5秒止めたときだけ出し、入力を再開するとすぐ消える。ホバーと診断はマウスを同じ対象の上で止めたとき、引数ヒントは呼び出し内でキャレットが止まりマウスが識別子を調べていないときに出す。幅は内容に合わせ、長い内容だけ複数行にする。キャレット行は覆わない。ツールチップ上にいる間と選択中は残り、エラーと定義は選択してコピーできる。`{}` `()` `[]` は自動で閉じ、Ctrl+/ で行コメントを切り替える。
 
 Luar Script は言語サービスと補完を切って編集する。TextFile と Process には IntelliLune 補完を出さない。

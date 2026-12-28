@@ -1585,27 +1585,62 @@ void TextField::renderCompletionPopup(const ImVec2& caretPos, float lineHeight) 
         return;
     }
 
+    const auto& items = completion_.items();
+    const std::size_t maxVisible = std::min<std::size_t>(items.size(), 12);
+    const std::size_t selected = completion_.selectedIndex();
+    const std::size_t startIdx = selected >= maxVisible ? (selected - maxVisible + 1) : 0;
+    const std::size_t endIdx = std::min(startIdx + maxVisible, items.size());
+
+    float maxTextWidth = 0.0f;
+    for (std::size_t i = startIdx; i < endIdx; ++i) {
+        const CompletionCandidate& item = items[i];
+        const std::string row = std::string("> ") + item.label + "  [" +
+            completionKindLabel(item.kind) + "]  " + item.detail;
+        maxTextWidth = std::max(maxTextWidth, ImGui::CalcTextSize(row.c_str()).x);
+    }
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float popupWidth = maxTextWidth + style.WindowPadding.x * 2.0f + 8.0f;
+    const float rowHeight = ImGui::GetTextLineHeightWithSpacing();
+    const float popupHeight =
+        static_cast<float>(std::max<std::size_t>(endIdx - startIdx, 1)) * rowHeight +
+        style.WindowPadding.y * 2.0f;
+
+    const ImGuiViewport* viewport = ImGui::GetWindowViewport();
+    const ImVec2 viewMin = viewport->WorkPos;
+    const ImVec2 viewMax = ImVec2(viewport->WorkPos.x + viewport->WorkSize.x, viewport->WorkPos.y + viewport->WorkSize.y);
+    ImVec2 pos(caretPos.x, caretPos.y + lineHeight + 12.0f);
+    if (pos.x + popupWidth > viewMax.x - 8.0f) {
+        pos.x = std::max(viewMin.x + 8.0f, viewMax.x - popupWidth - 8.0f);
+    }
+    if (pos.y + popupHeight > viewMax.y - 8.0f) {
+        pos.y = std::max(viewMin.y + 8.0f, viewMax.y - popupHeight - 8.0f);
+    }
+
     constexpr ImGuiWindowFlags kPopupFlags =
-        ImGuiWindowFlags_NoTitleBar |
-        ImGuiWindowFlags_NoResize |
+        ImGuiWindowFlags_NoDecoration |
         ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoFocusOnAppearing |
         ImGuiWindowFlags_NoNav |
-        ImGuiWindowFlags_AlwaysAutoResize;
+        ImGuiWindowFlags_NoDocking |
+        ImGuiWindowFlags_NoSavedSettings;
 
-    ImGui::SetNextWindowPos(ImVec2(caretPos.x, caretPos.y + lineHeight + 2.0f), ImGuiCond_Always);
+    ImGuiWindowClass windowClass;
+    windowClass.ParentViewportId = viewport->ID;
+    windowClass.ViewportFlagsOverrideSet =
+        ImGuiViewportFlags_NoDecoration |
+        ImGuiViewportFlags_NoTaskBarIcon |
+        ImGuiViewportFlags_NoFocusOnAppearing;
+    ImGui::SetNextWindowClass(&windowClass);
+    ImGui::SetNextWindowViewport(viewport->ID);
+    ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(std::max(popupWidth, 48.0f), std::max(popupHeight, rowHeight)), ImGuiCond_Always);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, theme_.completionBackground);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, theme_.completionBackground);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4.0f);
 
     if (ImGui::Begin("##CompletionPopup", nullptr, kPopupFlags)) {
-        const auto& items = completion_.items();
-        const std::size_t maxVisible = std::min<std::size_t>(items.size(), 12);
-        const std::size_t selected = completion_.selectedIndex();
-        const std::size_t startIdx =
-            selected >= maxVisible ? (selected - maxVisible + 1) : 0;
-        const std::size_t endIdx = std::min(startIdx + maxVisible, items.size());
-
         for (std::size_t i = startIdx; i < endIdx; ++i) {
             const bool isSelected = (i == selected);
             const CompletionCandidate& item = items[i];
@@ -1630,8 +1665,8 @@ void TextField::renderCompletionPopup(const ImVec2& caretPos, float lineHeight) 
     }
     ImGui::End();
 
-    ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
 }
 
 void TextField::setSource(std::string source) {
@@ -2440,8 +2475,19 @@ void TextField::render(const char* id, const ImVec2& size) {
             editorFlags |= ImGuiWindowFlags_NoScrollWithMouse;
         }
 
+        ImFont* font = font_ != nullptr ? font_ : ImGui::GetFont();
+        float baseSize = ImGui::GetStyle().FontSizeBase;
+        if (font_ != nullptr && font_->LegacySize > 0.0f) {
+            baseSize = font_->LegacySize;
+        }
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float dpiScale = std::max(style.FontScaleMain * style.FontScaleDpi, 0.01f);
+        const float pixelSize = std::max(1.0f, std::round(baseSize * fontScale_ * dpiScale));
+
         const ImVec2 editorSize(0.0f, 0.0f);
+        bool canvasDrawn = false;
         if (ImGui::BeginChild("##EditorCanvas", editorSize, ImGuiChildFlags_None, editorFlags)) {
+            canvasDrawn = true;
             if (isZoomWheelTriggered(io)) {
                 if (io.MouseWheel > 0.0f) {
                     zoomIn();
@@ -2450,14 +2496,6 @@ void TextField::render(const char* id, const ImVec2& size) {
                 }
             }
 
-            ImFont* font = font_ != nullptr ? font_ : ImGui::GetFont();
-            float baseSize = ImGui::GetStyle().FontSizeBase;
-            if (font_ != nullptr && font_->LegacySize > 0.0f) {
-                baseSize = font_->LegacySize;
-            }
-            const ImGuiStyle& style = ImGui::GetStyle();
-            const float dpiScale = std::max(style.FontScaleMain * style.FontScaleDpi, 0.01f);
-            const float pixelSize = std::max(1.0f, std::round(baseSize * fontScale_ * dpiScale));
             ImGui::PushFont(font, pixelSize / dpiScale);
 
             if (findDirty_) {
@@ -2828,11 +2866,17 @@ void TextField::render(const char* id, const ImVec2& size) {
             }
 
             ImGui::Dummy(ImVec2(maxLineWidth, totalHeight));
+            completionCaretPos_ = caretPos;
+            completionCaretLineHeight_ = lineHeight;
             renderInfoPopup();
-            renderCompletionPopup(caretPos, lineHeight);
             ImGui::PopFont();
         }
         ImGui::EndChild();
+        if (canvasDrawn) {
+            ImGui::PushFont(font, pixelSize / dpiScale);
+            renderCompletionPopup(completionCaretPos_, completionCaretLineHeight_);
+            ImGui::PopFont();
+        }
     }
     ImGui::EndChild();
 

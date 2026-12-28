@@ -1,6 +1,7 @@
 #include "intellilune/LanguageService.hpp"
 
 #include <luau/Ast.h>
+#include <luau/AstQuery.h>
 #include <luau/Autocomplete.h>
 #include <luau/BuiltinDefinitions.h>
 #include <luau/Error.h>
@@ -9,6 +10,7 @@
 #include <luau/Lexer.h>
 #include <luau/Module.h>
 #include <luau/Parser.h>
+#include <luau/ScopedSeenSet.h>
 #include <luau/ToString.h>
 #include <luau/Type.h>
 #include <luau/TypePack.h>
@@ -47,6 +49,7 @@ constexpr int kCompletionKindModule = 9;
 constexpr int kCompletionKindKeyword = 14;
 
 constexpr std::string_view kSceneDefName = "@engine/scene";
+constexpr std::string_view kScriptDefName = "@engine/script";
 constexpr std::string_view kMainModuleName = "main.luau";
 
 [[nodiscard]] bool isIdentifierChar(char c) noexcept {
@@ -210,26 +213,76 @@ private:
     std::string source_;
 };
 
+[[nodiscard]] std::string withoutGenericScriptDeclare(const std::string& source) {
+    std::string out;
+    out.reserve(source.size());
+    std::size_t begin = 0;
+    bool removed = false;
+    while (begin <= source.size()) {
+        const std::size_t end = source.find('\n', begin);
+        const std::size_t lineEnd = end == std::string::npos ? source.size() : end;
+        std::string_view line(source.data() + begin, lineEnd - begin);
+        if (!line.empty() && line.back() == '\r') {
+            line.remove_suffix(1);
+        }
+        std::size_t lead = 0;
+        while (lead < line.size() && (line[lead] == ' ' || line[lead] == '\t')) {
+            ++lead;
+        }
+        while (!line.empty() && (line.back() == ' ' || line.back() == '\t')) {
+            line.remove_suffix(1);
+        }
+        if (!removed && line.substr(lead) == "declare script: Script") {
+            removed = true;
+        } else {
+            out.append(source, begin, lineEnd - begin);
+            if (end != std::string::npos) {
+                out.push_back('\n');
+            }
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        begin = end + 1;
+    }
+    return out;
+}
+
+[[nodiscard]] std::string definitionTextForLoad(
+    const std::string& defName,
+    const std::string& defSource,
+    bool replaceGenericScript) {
+    if (!replaceGenericScript || defName == kScriptDefName || defName == kSceneDefName) {
+        return defSource;
+    }
+    return withoutGenericScriptDeclare(defSource);
+}
+
 void loadDefinitionFiles(
     Luau::Frontend& frontend,
     Luau::GlobalTypes& globals,
     bool typeCheckForAutocomplete,
     const std::map<std::string, std::string>& definitions) {
+    const bool replaceGenericScript = definitions.contains(std::string(kScriptDefName));
     auto loadDef = [&](const std::string& defName, const std::string& defSource) {
         frontend.loadDefinitionFile(
             globals,
             globals.globalScope,
-            defSource,
+            definitionTextForLoad(defName, defSource, replaceGenericScript),
             defName,
             false,
             typeCheckForAutocomplete);
     };
 
     for (const auto& [defName, defSource] : definitions) {
-        if (defName == kSceneDefName) {
+        if (defName == kSceneDefName || defName == kScriptDefName) {
             continue;
         }
         loadDef(defName, defSource);
+    }
+    if (const auto scriptIt = definitions.find(std::string(kScriptDefName));
+        scriptIt != definitions.end()) {
+        loadDef(scriptIt->first, scriptIt->second);
     }
     if (const auto sceneIt = definitions.find(std::string(kSceneDefName));
         sceneIt != definitions.end()) {
@@ -767,29 +820,67 @@ struct RequireQuery {
     return RequireQuery{.prefix = prefix};
 }
 
+void rememberMemberType(
+    std::map<std::string, std::string>* memberTypes,
+    const std::string& propName,
+    const Luau::Property& prop);
+
 void collectTypeMembers(
     Luau::TypeId typeId,
     std::set<std::string>& out,
-    std::set<Luau::TypeId>& visited) {
+    std::set<Luau::TypeId>& visited,
+    std::map<std::string, std::string>* memberTypes = nullptr) {
     const Luau::TypeId ty = Luau::follow(typeId);
     if (!visited.insert(ty).second) {
         return;
     }
     if (const auto* table = Luau::get<Luau::TableType>(ty)) {
-        for (const auto& [propName, _] : table->props) {
+        for (const auto& [propName, prop] : table->props) {
             out.insert(propName);
+            rememberMemberType(memberTypes, propName, prop);
         }
     } else if (const auto* externTy = Luau::get<Luau::ExternType>(ty)) {
-        for (const auto& [propName, _] : externTy->props) {
+        for (const auto& [propName, prop] : externTy->props) {
             out.insert(propName);
+            rememberMemberType(memberTypes, propName, prop);
         }
         if (externTy->parent.has_value()) {
-            collectTypeMembers(*externTy->parent, out, visited);
+            collectTypeMembers(*externTy->parent, out, visited, memberTypes);
         }
     } else if (const auto* intersection = Luau::get<Luau::IntersectionType>(ty)) {
         for (const Luau::TypeId part : intersection->parts) {
-            collectTypeMembers(part, out, visited);
+            collectTypeMembers(part, out, visited, memberTypes);
         }
+    }
+}
+
+[[nodiscard]] std::string typeToString(Luau::TypeId typeId);
+
+void rememberMemberType(
+    std::map<std::string, std::string>* memberTypes,
+    const std::string& propName,
+    const Luau::Property& prop) {
+    if (memberTypes == nullptr || propName.empty()) {
+        return;
+    }
+    std::optional<Luau::TypeId> typeId = prop.readTy;
+    if (!typeId.has_value()) {
+        typeId = prop.writeTy;
+    }
+    if (!typeId.has_value()) {
+        return;
+    }
+    std::string text = typeToString(*typeId);
+    if (text.empty()) {
+        return;
+    }
+    const auto existing = memberTypes->find(propName);
+    const bool incomingIsAny = text == "any";
+    const bool existingIsAny = existing != memberTypes->end() &&
+        (existing->second == "any" || existing->second.find("& any") != std::string::npos ||
+         existing->second.find("any &") != std::string::npos);
+    if (existing == memberTypes->end() || (existingIsAny && !incomingIsAny)) {
+        (*memberTypes)[propName] = std::move(text);
     }
 }
 
@@ -1302,11 +1393,12 @@ void collectLocalsBeforeCursor(
                 Luau::registerBuiltinGlobals(frontend, frontend.globals, false);
             }
 
+            const bool replaceGenericScript = definitions.contains(std::string(kScriptDefName));
             auto loadDef = [&](const std::string& defName, const std::string& defSource) {
                 const Luau::LoadDefinitionFileResult defResult = frontend.loadDefinitionFile(
                     frontend.globals,
                     frontend.globals.globalScope,
-                    defSource,
+                    definitionTextForLoad(defName, defSource, replaceGenericScript),
                     defName,
                     false);
                 if (!defResult.success) {
@@ -1321,10 +1413,14 @@ void collectLocalsBeforeCursor(
             };
 
             for (const auto& [defName, defSource] : definitions) {
-                if (defName == kSceneDefName) {
+                if (defName == kSceneDefName || defName == kScriptDefName) {
                     continue;
                 }
                 loadDef(defName, defSource);
+            }
+            if (const auto scriptIt = definitions.find(std::string(kScriptDefName));
+                scriptIt != definitions.end()) {
+                loadDef(scriptIt->first, scriptIt->second);
             }
             if (const auto sceneIt = definitions.find(std::string(kSceneDefName));
                 sceneIt != definitions.end()) {
@@ -1595,6 +1691,144 @@ const Luau::AstExprCall* findEnclosingCall(Luau::AstStat* stat, Luau::Position p
     return text;
 }
 
+[[nodiscard]] std::string sceneNodeHoverLabel(const SceneNode* root, const SceneNode* node) {
+    const std::string typeName = node->typeName.empty() ? "Instance" : node->typeName;
+    const std::string path = sceneNodePath(root, node);
+    if (path.empty()) {
+        return typeName;
+    }
+    return typeName + " @ " + path;
+}
+
+[[nodiscard]] std::string hoverSceneMember(
+    const Luau::AstExpr* expr,
+    const SceneResolveContext& ctx,
+    const std::map<std::string, std::map<std::string, std::string>>& memberTypes) {
+    if (expr == nullptr || ctx.root == nullptr) {
+        return {};
+    }
+    const auto* index = expr->as<Luau::AstExprIndexName>();
+    if (index == nullptr || index->index.value == nullptr) {
+        return {};
+    }
+    const SceneNode* base = resolveSceneExpr(index->expr, ctx);
+    if (base == nullptr) {
+        return {};
+    }
+    const std::string member(index->index.value);
+    const std::string typeName = base->typeName.empty() ? "Instance" : base->typeName;
+    if (member == "Parent") {
+        const SceneNode* parent = findParentNode(ctx.root, base);
+        if (parent == nullptr) {
+            return "Parent: no parent";
+        }
+        return sceneNodeHoverLabel(ctx.root, parent);
+    }
+    if (const SceneNode* child = findChildNode(*base, member)) {
+        return sceneNodeHoverLabel(ctx.root, child);
+    }
+    if (const auto typeIt = memberTypes.find(typeName); typeIt != memberTypes.end()) {
+        if (const auto memberIt = typeIt->second.find(member); memberIt != typeIt->second.end()) {
+            return memberIt->second;
+        }
+    }
+    return member + ": unknown member of " + typeName;
+}
+
+// An intersection may contribute the field through just one part. Every non-nil
+// union alternative must provide it, and all declarations must agree on writes.
+[[nodiscard]] bool resolveWriteType(
+    Luau::TypeId owner,
+    const Luau::Name& name,
+    std::set<Luau::TypeId>& path,
+    Luau::TypeId& result
+) {
+    owner = Luau::follow(owner);
+    if (path.contains(owner)) {
+        return false;
+    }
+    Luau::ScopedSeenSet guard(path, owner);
+    auto mergeCandidate = [&result](Luau::TypeId candidate) {
+        if (result && result != candidate) {
+            return false;
+        }
+        result = candidate;
+        return true;
+    };
+    const Luau::Property* property = nullptr;
+    if (const auto* table = Luau::get<Luau::TableType>(owner)) {
+        const auto it = table->props.find(name);
+        if (it != table->props.end()) {
+            property = &it->second;
+        }
+    }
+    else if (const auto* external = Luau::get<Luau::ExternType>(owner)) {
+        property = Luau::lookupExternTypeProp(external, name);
+    }
+    else if (const auto* intersection = Luau::get<Luau::IntersectionType>(owner)) {
+        for (Luau::TypeId part : intersection->parts) {
+            if (!resolveWriteType(part, name, path, result)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    else if (const auto* alternatives = Luau::get<Luau::UnionType>(owner)) {
+        for (Luau::TypeId option : alternatives->options) {
+            if (Luau::isNil(Luau::follow(option))) {
+                continue;
+            }
+            Luau::TypeId candidate = nullptr;
+            if (!resolveWriteType(option, name, path, candidate) || !candidate) {
+                return false;
+            }
+            if (!mergeCandidate(candidate)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    else {
+        return false;
+    }
+
+    if (!property) {
+        return true;
+    }
+    if (!property->writeTy) {
+        return false;
+    }
+    return mergeCandidate(Luau::follow(*property->writeTy));
+}
+
+[[nodiscard]] Luau::TypeId assignmentMemberType(
+    const Luau::Module& module,
+    const Luau::SourceModule& source,
+    const Luau::AstExpr& expr,
+    Luau::Position position
+) {
+    const auto* index = expr.as<Luau::AstExprIndexName>();
+    if (!index || !locationContains(index->indexLocation, position)) {
+        return nullptr;
+    }
+    const auto* owner = module.astTypes.find(index->expr);
+    if (!owner) {
+        return nullptr;
+    }
+    for (auto* node : Luau::findAstAncestryOfPosition(source, position)) {
+        const auto* assign = node->as<Luau::AstStatAssign>();
+        if (!assign || std::find(assign->vars.begin(), assign->vars.end(), index) == assign->vars.end()) {
+            continue;
+        }
+        std::set<Luau::TypeId> path;
+        Luau::TypeId result = nullptr;
+        if (resolveWriteType(*owner, index->index.value, path, result)) {
+            return result;
+        }
+    }
+    return nullptr;
+}
+
 [[nodiscard]] json makeHoverResponse(
     const json& id,
     std::string_view source,
@@ -1603,7 +1837,8 @@ const Luau::AstExprCall* findEnclosingCall(Luau::AstStat* stat, Luau::Position p
     const SceneNode* sceneRoot,
     const std::optional<std::string>& currentScriptPath,
     bool enableBuiltins,
-    const std::map<std::string, std::string>& definitions) {
+    const std::map<std::string, std::string>& definitions,
+    const std::map<std::string, std::map<std::string, std::string>>& memberTypes) {
     json result = nullptr;
     if (!source.empty()) {
         const std::size_t cursorOffset = lineColToOffset(source, line, character);
@@ -1616,13 +1851,10 @@ const Luau::AstExprCall* findEnclosingCall(Luau::AstStat* stat, Luau::Position p
         std::string contents;
         if (parsed.parseResult.root != nullptr) {
             if (const Luau::AstExpr* expr = findSmallestExprInBlock(parsed.parseResult.root, position)) {
-                if (const SceneNode* node = resolveSceneExpr(expr, sceneCtx)) {
-                    const std::string typeName = node->typeName.empty() ? "Instance" : node->typeName;
-                    contents = typeName;
-                    const std::string path = sceneNodePath(sceneRoot, node);
-                    if (!path.empty()) {
-                        contents += " @ ";
-                        contents += path;
+                contents = hoverSceneMember(expr, sceneCtx, memberTypes);
+                if (contents.empty()) {
+                    if (const SceneNode* node = resolveSceneExpr(expr, sceneCtx)) {
+                        contents = sceneNodeHoverLabel(sceneRoot, node);
                     }
                 }
             }
@@ -1639,6 +1871,9 @@ const Luau::AstExprCall* findEnclosingCall(Luau::AstStat* stat, Luau::Position p
                         const_cast<Luau::AstStatBlock*>(root), position)) {
                     if (const Luau::TypeId* ty = checked.module->astTypes.find(expr)) {
                         contents = typeToString(*ty);
+                    }
+                    else if (sourceModule) {
+                        contents = typeToString(assignmentMemberType(*checked.module, *sourceModule, *expr, position));
                     }
                 }
             }
@@ -1707,6 +1942,42 @@ const Luau::AstExprCall* findEnclosingCall(Luau::AstStat* stat, Luau::Position p
     };
 }
 
+void writeSceneNodeType(std::string& out, const SceneNode& node, std::size_t indentLevel);
+
+[[nodiscard]] std::string buildCurrentScriptDefinition(
+    const SceneNode& root,
+    const std::optional<std::string>& currentScriptPath) {
+    if (!currentScriptPath.has_value()) {
+        return {};
+    }
+    const SceneNode* script = findSceneNodeByPath(&root, *currentScriptPath);
+    if (script == nullptr) {
+        return {};
+    }
+    const SceneNode* parent = findParentNode(&root, script);
+    // InstanceBase and ScriptBody omit Parent: any, so this Parent is only the
+    // concrete parent type.
+    std::string out = "declare script: InstanceBase & ScriptBody & {\n";
+    for (const SceneNode& child : script->children) {
+        if (!isLuauIdentifier(child.name)) {
+            continue;
+        }
+        out += "    ";
+        out += child.name;
+        out += ": ";
+        writeSceneNodeType(out, child, 2);
+        out += ",\n";
+    }
+    out += "    Parent: ";
+    if (parent == nullptr) {
+        out += "nil";
+    } else {
+        writeSceneNodeType(out, *parent, 2);
+    }
+    out += ",\n}\n";
+    return out;
+}
+
 void writeSceneNodeType(std::string& out, const SceneNode& node, std::size_t indentLevel) {
     const std::string baseType = node.typeName.empty() ? "Instance" : node.typeName;
     out += baseType;
@@ -1743,6 +2014,7 @@ void LuauLanguageService::ensureSymbolCache() const {
     symbolCache_.types.clear();
     symbolCache_.tableMembers.clear();
     symbolCache_.typeMembers.clear();
+    symbolCache_.typeMemberTypes.clear();
 
     InMemoryFileResolver fileResolver{std::string()};
     Luau::NullConfigResolver configResolver;
@@ -1769,7 +2041,11 @@ void LuauLanguageService::ensureSymbolCache() const {
              frontend.globalsForAutocomplete.globalScope->exportedTypeBindings) {
             symbolCache_.types.insert(typeName);
             std::set<Luau::TypeId> visited;
-            collectTypeMembers(typeFun.type, symbolCache_.typeMembers[typeName], visited);
+            collectTypeMembers(
+                typeFun.type,
+                symbolCache_.typeMembers[typeName],
+                visited,
+                &symbolCache_.typeMemberTypes[typeName]);
         }
     }
 
@@ -1806,11 +2082,17 @@ std::string LuauLanguageService::handleJsonRpc(std::string_view requestJson) con
         }
         if (params.contains("position") && params["position"].is_object()) {
             const json& pos = params["position"];
-            if (pos.contains("line") && pos["line"].is_number_unsigned()) {
-                line = pos["line"].get<std::size_t>();
+            if (pos.contains("line") && pos["line"].is_number_integer()) {
+                const long long value = pos["line"].get<long long>();
+                if (value >= 0) {
+                    line = static_cast<std::size_t>(value);
+                }
             }
-            if (pos.contains("character") && pos["character"].is_number_unsigned()) {
-                character = pos["character"].get<std::size_t>();
+            if (pos.contains("character") && pos["character"].is_number_integer()) {
+                const long long value = pos["character"].get<long long>();
+                if (value >= 0) {
+                    character = static_cast<std::size_t>(value);
+                }
             }
         }
     }
@@ -1843,6 +2125,7 @@ std::string LuauLanguageService::handleJsonRpc(std::string_view requestJson) con
             .dump();
     }
     if (method == "textDocument/hover") {
+        ensureSymbolCache();
         const SceneNode* sceneRoot = sceneTree_.has_value() ? &(*sceneTree_) : nullptr;
         return makeHoverResponse(
                    id,
@@ -1852,7 +2135,8 @@ std::string LuauLanguageService::handleJsonRpc(std::string_view requestJson) con
                    sceneRoot,
                    currentScriptPath_,
                    builtinGlobalsEnabled_,
-                   definitions_)
+                   definitions_,
+                   symbolCache_.typeMemberTypes)
             .dump();
     }
     if (method == "textDocument/signatureHelp") {
@@ -1897,25 +2181,52 @@ std::string LuauLanguageService::buildSceneDefinition(const SceneNode& root) {
     return out;
 }
 
+void LuauLanguageService::refreshSceneDefinitions() {
+    if (!sceneTree_.has_value()) {
+        removeDefinition(kSceneDefName);
+        removeDefinition(kScriptDefName);
+        return;
+    }
+    setDefinition(std::string(kSceneDefName), buildSceneDefinition(*sceneTree_));
+    const std::string scriptDef = buildCurrentScriptDefinition(*sceneTree_, currentScriptPath_);
+    if (scriptDef.empty()) {
+        removeDefinition(kScriptDefName);
+    } else {
+        setDefinition(std::string(kScriptDefName), scriptDef);
+    }
+}
+
 void LuauLanguageService::setSceneTree(SceneNode root) {
-    std::string def = buildSceneDefinition(root);
     sceneTree_ = std::move(root);
-    setDefinition("@engine/scene", std::move(def));
+    refreshSceneDefinitions();
 }
 
 void LuauLanguageService::clearSceneTree() noexcept {
     if (sceneTree_.has_value()) {
         sceneTree_.reset();
-        removeDefinition("@engine/scene");
+        removeDefinition(kSceneDefName);
+        removeDefinition(kScriptDefName);
     }
 }
 
 void LuauLanguageService::setCurrentScriptPath(std::string path) {
+    if (currentScriptPath_.has_value() && *currentScriptPath_ == path) {
+        return;
+    }
     currentScriptPath_ = std::move(path);
+    if (sceneTree_.has_value()) {
+        refreshSceneDefinitions();
+    }
 }
 
 void LuauLanguageService::clearCurrentScriptPath() noexcept {
+    if (!currentScriptPath_.has_value()) {
+        return;
+    }
     currentScriptPath_.reset();
+    if (sceneTree_.has_value()) {
+        removeDefinition(kScriptDefName);
+    }
 }
 
 } // namespace intellilune

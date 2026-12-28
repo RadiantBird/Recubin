@@ -230,6 +230,8 @@ private:
     double infoPopupReleaseAt_ = -1.0;
     double infoPopupEditAt_ = -1.0;
     double infoPopupMouseIdleAt_ = -1.0;
+    ImVec2 completionCaretPos_{0.0f, 0.0f};
+    float completionCaretLineHeight_ = 16.0f;
     float infoPopupLineHeight_ = 16.0f;
     float infoPopupCaretLineY_ = 0.0f;
     std::size_t infoPopupCaret_ = static_cast<std::size_t>(-1);
