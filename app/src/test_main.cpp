@@ -371,6 +371,11 @@ public:
     std::unordered_set<MouseButton> pressedMouseButtons;
     double scrollDelta = 0.0;
     double cursorX = 0.0, cursorY = 0.0;
+    double relativeX = 0.0, relativeY = 0.0;
+    bool relativeMouseInput = false;
+    int cursorWarpCount = 0;
+    std::vector<std::pair<double, double>> cursorWarps;
+    std::vector<bool> cursorWarpCaptured;
     bool mouseCaptured = false;
     std::vector<std::uint8_t> customCursorRgba;
     int customCursorWidth = 0, customCursorHeight = 0;
@@ -383,7 +388,13 @@ public:
         return pressedMouseButtons.contains(button);
     }
     void getCursorPos(double& x, double& y) const override { x = cursorX; y = cursorY; }
-    void setCursorPos(double x, double y) override { cursorX = x; cursorY = y; }
+    void setCursorPos(double x, double y) override {
+        cursorX = x;
+        cursorY = y;
+        ++cursorWarpCount;
+        cursorWarps.emplace_back(x, y);
+        cursorWarpCaptured.push_back(mouseCaptured);
+    }
     void setMouseCaptured(bool captured) override { mouseCaptured = captured; }
     bool setCustomCursor(const CursorImageData& image) override {
         customCursorRgba = image.rgba;
@@ -400,6 +411,14 @@ public:
         scrollDelta = 0.0;
         return result;
     }
+    bool consumeRelativeMouseDelta(double& x, double& y) override {
+        x = relativeX;
+        y = relativeY;
+        relativeX = 0.0;
+        relativeY = 0.0;
+        return relativeMouseInput;
+    }
+    bool usesRelativeMouseInput() const override { return relativeMouseInput; }
 };
 
 const char* findSceneArgument(int argc, char* argv[], int startIndex) {
@@ -16450,6 +16469,95 @@ int runActiveCameraRegression() {
     user->setControlMode(User::ControlMode::Free);
     auto freeCamera = user->getFreeCamera();
     expect(user->getActiveCamera() == freeCamera, "Free renders the input Camera");
+    auto measureMouseDrag = [&](float speed) {
+        auto dragBackend = std::make_unique<FrameRateTestInputBackend>();
+        auto* dragInput = dragBackend.get();
+        auto dragUser = std::make_shared<User>(std::move(dragBackend));
+        dragUser->getCamera()->setCFrame(initial);
+        dragUser->setControlMode(User::ControlMode::Free);
+        dragUser->getCamera()->mouseRotationSpeed = speed;
+        dragInput->pressedMouseButtons.insert(MouseButton::Right);
+        dragUser->processInput(nullptr, 1.0f / 60, true, true, false, false);
+        dragInput->cursorX += 40.0;
+        dragInput->cursorY += 20.0;
+        dragUser->processInput(nullptr, 1.0f / 60, true, true, false, false);
+        return (dragUser->getFreeCamera()->getRotation().getForward() -
+                initial.Rotation.getForward()).length();
+    };
+    const float lowSensitivityDrag = measureMouseDrag(0.10f);
+    const float highSensitivityDrag = measureMouseDrag(0.50f);
+    expect(highSensitivityDrag > lowSensitivityDrag * 1.5f,
+           "the same mouse drag rotates farther at higher Camera sensitivity");
+    auto relativeBackend = std::make_unique<FrameRateTestInputBackend>();
+    auto* relativeInput = relativeBackend.get();
+    relativeInput->relativeMouseInput = true;
+    auto relativeUser = std::make_shared<User>(std::move(relativeBackend));
+    relativeUser->getCamera()->setCFrame(initial);
+    relativeUser->getCamera()->mouseRotationSpeed = 0.50f;
+    relativeUser->setControlMode(User::ControlMode::Free);
+    relativeInput->cursorX = 17.0;
+    relativeInput->cursorY = 23.0;
+    relativeInput->pressedMouseButtons.insert(MouseButton::Right);
+    relativeUser->processInput(nullptr, 1.0f / 60, true, true, false, false);
+    relativeInput->relativeX = 40.0;
+    relativeInput->relativeY = 20.0;
+    relativeUser->processInput(nullptr, 1.0f / 60, true, true, false, false);
+    relativeInput->relativeX = -15.0;
+    relativeInput->relativeY = 8.0;
+    relativeUser->processInput(nullptr, 1.0f / 60, true, true, false, false);
+    expect(relativeInput->cursorWarpCount == 0,
+           "relative mouse drag does not warp the cursor");
+    expect((relativeUser->getFreeCamera()->getRotation().getForward() -
+            initial.Rotation.getForward()).length() > 0.1f,
+           "relative mouse drag preserves multiple continuous motions");
+    relativeInput->cursorX = 99.0;
+    relativeInput->cursorY = 101.0;
+    relativeInput->pressedMouseButtons.clear();
+    relativeUser->processInput(nullptr, 1.0f / 60, true, true, false, false);
+    expect(relativeInput->cursorWarpCount == 1 && relativeInput->cursorWarps.size() == 1 &&
+               relativeInput->cursorWarps.back() == std::make_pair(17.0, 23.0) &&
+               relativeInput->cursorWarpCaptured.back(),
+           "relative mouse drag restores the pre-capture anchor once before release");
+    auto focusBackend = std::make_unique<FrameRateTestInputBackend>();
+    auto* focusInput = focusBackend.get();
+    focusInput->relativeMouseInput = true;
+    auto focusUser = std::make_shared<User>(std::move(focusBackend));
+    focusUser->setControlMode(User::ControlMode::Free);
+    focusInput->pressedMouseButtons.insert(MouseButton::Right);
+    focusUser->processInput(nullptr, 1.0f / 60, true, true, false, false);
+    focusUser->processInput(nullptr, 1.0f / 60, false, false, false, false);
+    expect(focusInput->cursorWarpCount == 0 && !focusInput->mouseCaptured,
+           "focus loss releases relative capture without warping to another window");
+    auto externalBackend = std::make_unique<FrameRateTestInputBackend>();
+    auto* externalInput = externalBackend.get();
+    externalInput->relativeMouseInput = true;
+    auto externalUser = std::make_shared<User>(std::move(externalBackend));
+    externalUser->beginExternalCameraDrag();
+    externalInput->relativeX = 12.0;
+    externalInput->relativeY = -6.0;
+    double externalDx = 0.0;
+    double externalDy = 0.0;
+    externalUser->sampleExternalCameraDrag(externalDx, externalDy);
+    externalInput->relativeX = 5.0;
+    externalInput->relativeY = 3.0;
+    double secondExternalDx = 0.0;
+    double secondExternalDy = 0.0;
+    externalUser->sampleExternalCameraDrag(secondExternalDx, secondExternalDy);
+    expect(externalInput->cursorWarpCount == 0 && externalDx == 12.0 &&
+               externalDy == -6.0 && secondExternalDx == 5.0 && secondExternalDy == 3.0,
+           "relative external drag consumes multiple deltas without warping");
+    externalUser->endExternalCameraDrag();
+    expect(externalInput->cursorWarpCount == 1,
+           "relative external drag restores the anchor when capture ends");
+    user->getCamera()->mouseRotationSpeed = 0.75f;
+    user->processInput(nullptr, 1.0f / 60, true, true, false, false);
+    expect(std::abs(user->mouseRotationSpeed - 0.75f) < 0.0001f,
+           "Free input follows User.Camera mouse rotation speed");
+    freeCamera->mouseRotationSpeed = 0.05f;
+    user->setControlMode(User::ControlMode::Character);
+    expect(std::abs(user->getCamera()->mouseRotationSpeed - 0.75f) < 0.0001f,
+           "Free to Character keeps User.Camera mouse rotation speed");
+    user->setControlMode(User::ControlMode::Free);
     input->pressedKeys.insert(KeyCode::Right);
     user->processInput(nullptr, 1.0f / 60, true, true, false, false);
     expect((freeCamera->getRotation().getForward() - initial.Rotation.getForward()).lengthSquared() > 0,
