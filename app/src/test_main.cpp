@@ -5,6 +5,7 @@
 #include <Instances/PostEffect.hpp>
 #include <Instances/LiquidCube.hpp>
 #include <Instances/Script.hpp>
+#include <Instances/PathfindingService.hpp>
 #include <Instances/LocalScript.hpp>
 #include <Instances/ModuleScript.hpp>
 #include <Instances/BaseCube.hpp>
@@ -22140,6 +22141,98 @@ static int runWaitChildRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+static int runFindPathTaskRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[FindPathTask] "
+                  << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    std::unordered_set<std::string> markers;
+    const auto oldLogHook = g_luauLogHook;
+    g_luauLogHook = [&](const std::string& message) {
+        if (message.find("[FindPathTask]") != std::string::npos) markers.insert(message);
+    };
+    auto hasMarker = [&](std::string_view marker) {
+        for (const auto& message : markers) {
+            if (message.find(marker) != std::string::npos) return true;
+        }
+        return false;
+    };
+
+    // cancelBuild=trueでは生成完了前に要求を取り消し、空テーブルで再開することを確認する。
+    auto runScene = [&](const std::string& source, bool cancelBuild,
+                        std::initializer_list<std::string_view> expectedMarkers) {
+        auto system = std::make_shared<System>();
+        auto workspace = std::make_shared<Workspace>();
+        workspace->Name = "FindPathTaskRegressionWorkspace";
+        system->addChild(workspace);
+        auto service = std::make_shared<PathfindingService>();
+        system->addChild(service);
+
+        auto floor = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(40, 1, 40));
+        floor->Name = "Floor";
+        floor->Anchored = true;
+        workspace->addChild(floor);
+
+        auto script = std::make_shared<Script>();
+        script->Name = "FindPathTaskRegressionScript";
+        script->Source = source;
+        workspace->addChild(script);
+
+        LuauEngine engine;
+        engine.setWorkspace(workspace);
+        engine.setSystem(system.get());
+        engine.setGlobalInstance("System", system);
+        const bool started = engine.execute(*script);
+        expect(started, "FindPath regression script starts");
+        if (!started) return;
+        if (cancelBuild) service->CancelPending();
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        auto finished = [&] {
+            return std::all_of(expectedMarkers.begin(), expectedMarkers.end(), hasMarker);
+        };
+        while (!finished() && std::chrono::steady_clock::now() < deadline) {
+            engine.update(0.01f);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    };
+
+    const std::string prefix =
+        "local service = System:FindChild('PathfindingService') "
+        "local function find() "
+        "  return service:FindPath(workspace, Vector3.new(-10, 1, 0), Vector3.new(10, 1, 0)) "
+        "end "
+        "local function report(name, path) "
+        "  local kind = type(path) "
+        "  if kind == 'table' then kind = #path > 0 and 'path' or 'empty' end "
+        "  print('[FindPathTask] ' .. name .. '=' .. kind) "
+        "end ";
+    runScene(prefix +
+        "task.spawn(function() "
+        "  report('spawn', find()) "
+        "  print('[FindPathTask] wait=' .. type(task.wait(0.05))) "
+        "end) "
+        "report('script', find())",
+        false, {"spawn=", "wait=", "script="});
+    // 生成済みキャッシュを使わず待機させるため、task.delayは別のサービスで確認する。
+    runScene(prefix + "task.delay(0, function() report('delay', find()) end)",
+             false, {"delay="});
+    expect(hasMarker("spawn=path"), "task.spawn FindPath returns waypoints");
+    expect(hasMarker("delay=path"), "task.delay FindPath returns waypoints");
+    expect(hasMarker("script=path"), "Script FindPath returns waypoints");
+    expect(hasMarker("wait=number"), "task.wait still returns elapsed seconds after FindPath");
+
+    runScene(prefix + "task.spawn(function() report('cancelled', find()) end)",
+             true, {"cancelled="});
+    expect(hasMarker("cancelled=empty"), "a cancelled task FindPath returns an empty table");
+
+    g_luauLogHook = oldLogHook;
+    return failures == 0 ? 0 : 1;
+}
+
 int dedicatedReturn(int result);
 
 const std::vector<RegressionEntry>& regressionRegistry() {
@@ -22188,6 +22281,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--terrain-instance-regression", runTerrainInstanceRegression),
         REG("--luau-child-lifetime-regression", runLuauChildLifetimeRegression),
         REG("--wait-child-regression", runWaitChildRegression),
+        REG("--find-path-task-regression", runFindPathTaskRegression),
         REG("--fixed-step-force-regression", runFixedStepForceRegression),
         REG("--contact-reentry-regression", runContactReentryRegression),
         REG("--network-core-regression", runNetworkCoreRegression),
