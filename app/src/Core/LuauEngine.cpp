@@ -255,17 +255,78 @@ std::string formatTableValue(lua_State* L, int valueIndex, int originalTostringI
 }
 } // namespace
 
-// Instance.new で生成したインスタンスの所有権を保持するストレージ。
-// Lua に渡す userdata は weak_ptr なので、親付け前(=ツリー未接続)の期間だけここで強参照を保持し、
-// 即時 GC を防ぐ。親付け後はツリー(親の children)が所有するため、sweepOwnedInstances が手放す。
+// Luau の userdata は weak_ptr を持つため、参照中の Instance をここで保持する。
+// 最後の userdata が回収されたとき、または明示的に破棄・Pool へ返却されたときに手放す。
 static std::vector<std::shared_ptr<Instance>> s_ownedInstances;
+struct LuaInstanceRefState {
+    int count = 0;
+    std::uint64_t generation = 0;
+};
+static std::unordered_map<Instance*, LuaInstanceRefState> s_luaInstanceRefs;
+static std::uint64_t s_nextLuaInstanceGeneration = 1;
 
-void LuauEngine::sweepOwnedInstances() {
+static void retainOwnedInstance(const std::shared_ptr<Instance>& instance) {
+    if (!instance) return;
+    for (const auto& owned : s_ownedInstances) {
+        if (owned.get() == instance.get()) return;
+    }
+    s_ownedInstances.push_back(instance);
+}
+
+static void dropOwnedInstance(Instance* identity) {
+    if (!identity) return;
     auto& v = s_ownedInstances;
-    v.erase(std::remove_if(v.begin(), v.end(), [](const std::shared_ptr<Instance>& sp) {
-        // 破棄済み or 親付け済み(ツリーが所有)なら強参照を手放す。未親付けは保持し続ける。
-        return !sp || !sp->Parent.expired();
+    v.erase(std::remove_if(v.begin(), v.end(), [identity](const std::shared_ptr<Instance>& sp) {
+        return !sp || sp.get() == identity;
     }), v.end());
+}
+
+static std::uint64_t addLuaInstanceRef(Instance* identity) {
+    if (!identity) {
+        RCBN_ERROR("LuauEngine: cannot retain a null Instance userdata");
+        return 0;
+    }
+    auto& state = s_luaInstanceRefs[identity];
+    if (state.count == 0) {
+        state.generation = s_nextLuaInstanceGeneration++;
+    }
+    ++state.count;
+    return state.generation;
+}
+
+static void invalidateLuaInstanceRefs(Instance* identity) {
+    if (!identity) return;
+    s_luaInstanceRefs.erase(identity);
+}
+
+static void releaseLuaInstanceRef(Instance* identity, std::uint64_t generation) {
+    if (!identity) {
+        RCBN_ERROR("LuauEngine: Instance userdata is missing its identity");
+        return;
+    }
+    auto it = s_luaInstanceRefs.find(identity);
+    if (it == s_luaInstanceRefs.end() || it->second.generation != generation) {
+        return;
+    }
+    --it->second.count;
+    if (it->second.count > 0) return;
+    s_luaInstanceRefs.erase(it);
+
+    std::shared_ptr<Instance> owned;
+    for (const auto& candidate : s_ownedInstances) {
+        if (candidate && candidate.get() == identity) {
+            owned = candidate;
+            break;
+        }
+    }
+    if (owned) {
+        dropOwnedInstance(identity);
+    }
+}
+
+void LuauEngine::releaseOwnedInstances() {
+    s_ownedInstances.clear();
+    s_luaInstanceRefs.clear();
 }
 
 std::shared_ptr<Workspace> LuauEngine::resolveScriptWorkspace(Script& script) {
@@ -282,10 +343,7 @@ static void setWorkspaceGlobal(lua_State* state, const std::shared_ptr<Workspace
         return;
     }
 
-    auto* ud = (std::weak_ptr<Instance>*)lua_newuserdata(state, sizeof(std::weak_ptr<Instance>));
-    new (ud) std::weak_ptr<Instance>(ws);
-    luaL_getmetatable(state, LuauEngine::RCBN_INST_METATABLE);
-    lua_setmetatable(state, -2);
+    LuauEngine::pushInstance(state, std::static_pointer_cast<Instance>(ws));
     lua_setglobal(state, "workspace");
 }
 
@@ -437,12 +495,6 @@ void LuauEngine::InitMetatables() {
     lua_setfield(L, -2, "__newindex");
     lua_pushcfunction(L, instance_tostring, "instance_tostring");
     lua_setfield(L, -2, "__tostring");
-    lua_pushcfunction(L, [](lua_State* L) -> int {
-        auto* userdata = (std::weak_ptr<Instance>*)luaL_checkudata(L, 1, RCBN_INST_METATABLE);
-        userdata->~weak_ptr();
-        return 0;
-    }, "__gc");
-    lua_setfield(L, -2, "__gc");
     lua_pop(L, 1);
 
     // Vector3 metatable
@@ -703,10 +755,7 @@ void LuauEngine::RegisterGlobalFunctions(lua_State* L) {
 
     auto ws = workspace.lock();
     if (ws) {
-        auto* ud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-        new (ud) std::weak_ptr<Instance>(ws);
-        luaL_getmetatable(L, RCBN_INST_METATABLE);
-        lua_setmetatable(L, -2);
+        LuauEngine::pushInstance(L, std::static_pointer_cast<Instance>(ws));
         lua_setglobal(L, "workspace");
     }
 }
@@ -820,10 +869,7 @@ int LuauEngine::instance_index(lua_State* L) {
     // 例: workspace.PlayerCharacter.Humanoid
     const auto& kids = obj->getChildren();
     if (auto it = kids.find(std::string(key)); it != kids.end() && it->second) {
-        auto* ud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-        new (ud) std::weak_ptr<Instance>(it->second);
-        luaL_getmetatable(L, RCBN_INST_METATABLE);
-        lua_setmetatable(L, -2);
+        LuauEngine::pushInstance(L, it->second);
         return 1;
     }
 
@@ -832,6 +878,7 @@ int LuauEngine::instance_index(lua_State* L) {
 
 LuauEngine::LuauEngine() {
     L = luaL_newstate();
+    RCBNScriptSignal::registerLuaState(L);
     // luaL_openlibs(L); // !! <Security issue> !!
     luaopen_base(L);
     luaopen_coroutine(L);
@@ -881,16 +928,18 @@ LuauEngine::LuauEngine() {
 LuauEngine::~LuauEngine() {
     if (L) {
         cancelAllTasks();
+        // 閉じた VM へ lua_unref しないよう、先に生存登録を外してから lua_close する。
+        // userdata destructor が参照カウントを戻したあと、Pool と所有 Instance を破棄する。
+        RCBNScriptSignal::unregisterLuaState(L);
         lua_close(L);
+        L = nullptr;
     }
+    m_poolService.clear();
+    releaseOwnedInstances();
 }
 
 void LuauEngine::setBindings(const std::shared_ptr<Instance>& instance) {
-    auto* userdata = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-    new (userdata) std::weak_ptr<Instance>(instance);
-
-    luaL_getmetatable(L, RCBN_INST_METATABLE);
-    lua_setmetatable(L, -2);
+    pushInstance(L, instance);
 }
 
 void LuauEngine::setGlobalInstance(const std::string& name, const std::shared_ptr<Instance>& instance) {
@@ -987,10 +1036,7 @@ int LuauEngine::instance_find_child_closure(lua_State* L) {
     Instance* child = obj->getChild(childName);
     
     if (child) {
-        auto* userdata = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-        new (userdata) std::weak_ptr<Instance>(child->shared_from_this());
-        luaL_getmetatable(L, RCBN_INST_METATABLE);
-        lua_setmetatable(L, -2);
+        LuauEngine::pushInstance(L, child->shared_from_this());
         return 1;
     } else {
         lua_pushnil(L);
@@ -1138,10 +1184,7 @@ bool LuauEngine::execute(Script& script) {
             // globals as the read-through base and give this Script its own
             // writable global table before loading its chunk.
             luaL_sandboxthread(script.Coroutine);
-            auto* sud = (std::weak_ptr<Instance>*)lua_newuserdata(script.Coroutine, sizeof(std::weak_ptr<Instance>));
-            new (sud) std::weak_ptr<Instance>(script.shared_from_this());
-            luaL_getmetatable(script.Coroutine, RCBN_INST_METATABLE);
-            lua_setmetatable(script.Coroutine, -2);
+            LuauEngine::pushInstance(script.Coroutine, script.shared_from_this());
             lua_setglobal(script.Coroutine, "script");
         }
 
@@ -1326,10 +1369,7 @@ int LuauEngine::workspace_raycast_closure(lua_State* L) {
     lua_setfield(L, -2, "Position");
 
     if (hit.instance) {
-        auto* userdata = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-        new (userdata) std::weak_ptr<Instance>(hit.instance->shared_from_this());
-        luaL_getmetatable(L, RCBN_INST_METATABLE);
-        lua_setmetatable(L, -2);
+        LuauEngine::pushInstance(L, hit.instance->shared_from_this());
         lua_setfield(L, -2, "Instance");
     } else {
         lua_pushnil(L);
@@ -2424,10 +2464,7 @@ void LuauEngine::executeWorkspaceScripts(Workspace& ws) {
 
     // このWorkspaceのスクリプトが実行される前に workspace グローバルを切り替える
     auto wsSp = std::static_pointer_cast<Workspace>(ws.shared_from_this());
-    auto* ud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-    new (ud) std::weak_ptr<Instance>(wsSp);
-    luaL_getmetatable(L, RCBN_INST_METATABLE);
-    lua_setmetatable(L, -2);
+    LuauEngine::pushInstance(L, std::static_pointer_cast<Instance>(wsSp));
     lua_setglobal(L, "workspace");
 
     for (auto& inst : ws.scripts) {
@@ -2473,10 +2510,7 @@ int LuauEngine::instance_get_children_closure(lua_State* L) {
     if (!obj) return 1;
     int idx = 1;
     for (auto& [name, child] : obj->children) {
-        auto* cud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-        new (cud) std::weak_ptr<Instance>(child);
-        luaL_getmetatable(L, RCBN_INST_METATABLE);
-        lua_setmetatable(L, -2);
+        LuauEngine::pushInstance(L, child);
         lua_rawseti(L, -2, idx++);
     }
     return 1;
@@ -2493,10 +2527,7 @@ int LuauEngine::instance_wait_child_closure(lua_State* L) {
     // 既に存在すれば yield せず即返す
     Instance* child = obj->getChild(name ? name : "");
     if (child) {
-        auto* cud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-        new (cud) std::weak_ptr<Instance>(child->shared_from_this());
-        luaL_getmetatable(L, RCBN_INST_METATABLE);
-        lua_setmetatable(L, -2);
+        LuauEngine::pushInstance(L, child->shared_from_this());
         return 1;
     }
 
@@ -2540,10 +2571,7 @@ void LuauEngine::resumeWaitChild(Script& script, Instance* childOrNull) {
 
     // yield の戻り値として、見つかった子（無ければ nil）を1つ積んでから再開する
     if (childOrNull) {
-        auto* cud = (std::weak_ptr<Instance>*)lua_newuserdata(co, sizeof(std::weak_ptr<Instance>));
-        new (cud) std::weak_ptr<Instance>(childOrNull->shared_from_this());
-        luaL_getmetatable(co, RCBN_INST_METATABLE);
-        lua_setmetatable(co, -2);
+        LuauEngine::pushInstance(co, childOrNull->shared_from_this());
     } else {
         lua_pushnil(co);
     }
@@ -2601,9 +2629,9 @@ int LuauEngine::instance_destroy_closure(lua_State* L) {
     if (parent) {
         obj->setParent(nullptr);
     }
-    // s_ownedInstances が保持していた強参照も手放す（未親付けのまま Destroy されたケースの解放）
-    auto& v = s_ownedInstances;
-    v.erase(std::remove(v.begin(), v.end(), obj), v.end());
+    // Destroy は Luau 参照が残っていても所有を手放す。
+    dropOwnedInstance(obj.get());
+    invalidateLuaInstanceRefs(obj.get());
     return 0;
 }
 
@@ -2742,14 +2770,41 @@ static int resolveUserSlotArg(lua_State* L, User* user, int argIdx) {
 
 // Tool（Instance）を weak_ptr userdata として L に積む
 static void pushInstanceUserdata(lua_State* L, const std::shared_ptr<Instance>& inst) {
-    auto* ud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-    new (ud) std::weak_ptr<Instance>(inst);
-    luaL_getmetatable(L, LuauEngine::RCBN_INST_METATABLE);
-    lua_setmetatable(L, -2);
+    LuauEngine::pushInstance(L, inst);
+}
+
+static void destroyLuaInstanceUserdata(void* ptr) {
+    if (!ptr) {
+        RCBN_ERROR("LuauEngine: Instance userdata destructor received null");
+        return;
+    }
+    auto* userdata = static_cast<LuaInstanceUserdata*>(ptr);
+    releaseLuaInstanceRef(userdata->identity, userdata->generation);
+    userdata->~LuaInstanceUserdata();
 }
 
 void LuauEngine::pushInstance(lua_State* L, const std::shared_ptr<Instance>& inst) {
-    pushInstanceUserdata(L, inst);
+    if (!L) {
+        RCBN_ERROR("LuauEngine::pushInstance: lua_State is null");
+        return;
+    }
+    if (!inst) {
+        RCBN_ERROR("LuauEngine::pushInstance: Instance is null");
+        lua_pushnil(L);
+        return;
+    }
+    auto* userdata = static_cast<LuaInstanceUserdata*>(
+        lua_newuserdatadtor(L, sizeof(LuaInstanceUserdata), destroyLuaInstanceUserdata));
+    if (!userdata) {
+        RCBN_ERROR("LuauEngine::pushInstance: failed to allocate Instance userdata");
+        lua_pushnil(L);
+        return;
+    }
+    new (userdata) LuaInstanceUserdata{std::weak_ptr<Instance>(inst), inst.get(), 0};
+    userdata->generation = addLuaInstanceRef(inst.get());
+    retainOwnedInstance(inst);
+    luaL_getmetatable(L, RCBN_INST_METATABLE);
+    lua_setmetatable(L, -2);
 }
 
 int LuauEngine::user_add_tool_closure(lua_State* L) {
@@ -2794,8 +2849,6 @@ int LuauEngine::user_remove_tool_closure(lua_State* L) {
     auto tool = user->removeToolFromSlot(slot);
     if (!tool) { lua_pushnil(L); return 1; }
 
-    // ツリーからデタッチ済み。Luau が参照を保持できるよう所有権を retain してから返す
-    s_ownedInstances.push_back(std::static_pointer_cast<Instance>(tool));
     pushInstanceUserdata(L, std::static_pointer_cast<Instance>(tool));
     return 1;
 }
@@ -3220,15 +3273,8 @@ int LuauEngine::instance_new_closure(lua_State* L) {
 
     if (!inst) { lua_pushnil(L); return 1; }
 
-    {
-        ApiProfiler::Scope ownedProfile("Instance.new/ownedInstances");
-        s_ownedInstances.push_back(inst);
-    }
     ApiProfiler::Scope userdataProfile("Instance.new/userdata");
-    auto* ud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-    new (ud) std::weak_ptr<Instance>(inst);
-    luaL_getmetatable(L, RCBN_INST_METATABLE);
-    lua_setmetatable(L, -2);
+    LuauEngine::pushInstance(L, inst);
     return 1;
 }
 
@@ -3259,11 +3305,7 @@ int LuauEngine::instance_pick_closure(lua_State* L) {
         return 1;
     }
 
-    auto* userdata = static_cast<std::weak_ptr<Instance>*>(
-        lua_newuserdata(L, sizeof(std::weak_ptr<Instance>)));
-    new (userdata) std::weak_ptr<Instance>(instance);
-    luaL_getmetatable(L, RCBN_INST_METATABLE);
-    lua_setmetatable(L, -2);
+    LuauEngine::pushInstance(L, instance);
     return 1;
 }
 
@@ -3281,7 +3323,10 @@ int LuauEngine::instance_throw_closure(lua_State* L) {
         RCBN_WARN("Instance.throw: Instance has already been destroyed");
         return 0;
     }
-    engine->m_poolService.releaseObject(instance);
+    if (engine->m_poolService.releaseObject(instance)) {
+        // 返却成功後は Pool だけが所有し、Luau 参照が残っていても二重保持しない。
+        dropOwnedInstance(instance.get());
+    }
     return 0;
 }
 
@@ -3304,11 +3349,7 @@ int LuauEngine::instance_clone_closure(lua_State* L) {
     auto copy = obj_shared->cloneTree();
     if (!copy) { lua_pushnil(L); return 1; }
 
-    s_ownedInstances.push_back(copy);
-    auto* ud = (std::weak_ptr<Instance>*)lua_newuserdata(L, sizeof(std::weak_ptr<Instance>));
-    new (ud) std::weak_ptr<Instance>(copy);
-    luaL_getmetatable(L, RCBN_INST_METATABLE);
-    lua_setmetatable(L, -2);
+    LuauEngine::pushInstance(L, copy);
 
     auto* engine = static_cast<LuauEngine*>(lua_callbacks(L)->userdata);
     if (engine && engine->m_system) {
@@ -3590,7 +3631,6 @@ void LuauEngine::update(float deltaTime) {
     pollPathfindingRequests();
     pollProgramRequests();
     if (PathfindingService::IsBuildActive()) return;
-    sweepOwnedInstances(); // 毎フレーム、ツリーが所有済み/破棄済みの強参照を手放す
     if (m_haltRequested) return; // 安全対策による強制停止済み
 
     // task.delay/task.spawnのタスクを進める(m_system分岐は早期returnするため先に行う)

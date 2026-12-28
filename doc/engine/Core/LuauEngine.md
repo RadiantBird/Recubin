@@ -60,6 +60,12 @@ using SetterFunc = function<int(lua_State*, Instance*)>;
 | `setWorkspace(ws)` | Workspace を設定 |
 | `update(deltaTime)` | 待機中コルーチンを再開 |
 
+Luau の Instance userdata は `weak_ptr` のままにする。userdata を作るとき、エンジンは
+その Instance 自身を強参照で保持し、`Parent = nil` の親が子を解放しても、子の userdata
+が生きている間は子を使えるようにする。最後の userdata destructor で保持を外す。
+`Destroy` は明示的な破棄としてこの保持を無効にする。Luau は metatable の `__gc` を呼ばないため、
+`lua_newuserdatadtor` の destructor が参照数を戻す。
+
 ## DispatchTable の構造
 
 ```

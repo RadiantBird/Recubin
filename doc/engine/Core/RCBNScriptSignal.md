@@ -32,6 +32,7 @@ Luau スクリプトへ公開するイベント（シグナル）の実装。`In
 | `connect(L, luaRef, once)` | リスナーを追加し ID を返す。初回呼び出し時に `m_mainL` を記録する |
 | `disconnect(id)` | 指定 ID のリスナーを削除し、対応する Lua 参照を `lua_unref` する |
 | `disconnectAll()` | 全リスナーを解除（`Instance::Destroy()` 時などに使用） |
+| `registerLuaState` / `unregisterLuaState` | 生きている `lua_State` を登録する。閉じた VM では `lua_unref` しない |
 | `fire(L, pushArgs)` | 登録済みリスナーを（コピーを取ってから）順に `lua_pcall` で呼び出す。`once` なら呼出し後に自動 disconnect。エラーはコンソールにログ出力するのみで伝播させない |
 | `fire(pushArgs)` | `m_mainL` を使う簡易オーバーロード |
 | `RCBNScriptConnection::disconnect()` | `weak_ptr::lock()` に成功すれば `signal->disconnect(id)` を呼ぶ |

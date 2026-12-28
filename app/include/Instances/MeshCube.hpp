@@ -57,6 +57,7 @@ public:
 
     std::string MeshFile; // GLBファイルパス(空文字なら未ロード)
 
+    void init() override;
     virtual void setProperty(const std::string& name, const YAML::Node& value) override;
     std::shared_ptr<Instance> clone() const override;
 

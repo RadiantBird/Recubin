@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <chrono>
+#include <cstdint>
 #include <vector>
 
 #include "include/luau/lua.h"
@@ -41,6 +42,14 @@ class Program;
 #pragma comment(lib, "Luau.Ast.lib")
 #pragma comment(lib, "Luau.Common.lib")
 #endif
+
+// Luau の Instance userdata。先頭が weak_ptr なので既存の lock() キャストはそのまま使える。
+// identity は Instance 破棄後の userdata destructor でも参照カウントを戻すために保持する。
+struct LuaInstanceUserdata {
+    std::weak_ptr<Instance> ref;
+    Instance* identity = nullptr;
+    std::uint64_t generation = 0;
+};
 
 class LuauEngine {
 private:
@@ -445,9 +454,6 @@ public:
     void resetSystemScripts();
     void update(float deltaTime);
 
-    // Instance.new/Clone が保持する強参照のうち、ツリー所有済み/破棄済みのものを解放する。
-    static void sweepOwnedInstances();
-
     void fireHeartbeat(float dt);
     void fireNetworkRoleChanged(NetworkRole oldRole, NetworkRole newRole);
     void fireChatMessage(ChatService* service, PeerId senderId, const std::string& text);
@@ -465,8 +471,11 @@ public:
     static void pushConnection(lua_State* L, std::shared_ptr<RCBNScriptConnection> conn);
     static void pushVector2(lua_State* L, Vector2 v);
     // Instance参照をLuauのRCBN_INST_METATABLE userdata(weak_ptr<Instance>)として積む。
-    // LuauEngine.cpp外(例: User::spawnCharacter)からシグナル引数を組み立てる際に使う
+    // userdata の生成ごとに Luau 参照カウントを増やし、Parent=nil でもスクリプトが
+    // 掴んでいる間は Instance を生かす。LuauEngine.cpp外(例: User::spawnCharacter)から
+    // シグナル引数を組み立てる際にも使う。
     static void pushInstance(lua_State* L, const std::shared_ptr<Instance>& inst);
+    static void releaseOwnedInstances();
 
     void onGuiButtonActivated(GuiButton* btn);
 };

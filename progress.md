@@ -1659,6 +1659,13 @@
 - 検証: Windows/MSVC xmake Release で Recubin / RecubinEngine / RecubinTest をビルド。`git diff --check` 成功。GCC 構文検査は ImGui / MSVC 依存のため省略。
 - 未検証: Studio 実画面での入力中非表示、停止後表示、再開時消去、内容幅、コピー。全回帰は未実行。
 
+## 2026-12-28 PR 8 の子 Instance 寿命修正
+
+- PR #8 のブランチ `cursor/fix-luau-pool-lifetime-a613`（head 04de50a）で作業。親 Model を unparent して親 userdata を GC すると、子 userdata が残っていても子と孫が消える問題を修正した。
+- Luau の userdata 作成時に参照先 Instance 自身を強保持し、最後の userdata の回収、Destroy、Pool 返却時に保持を外す。親解除フックと毎フレーム sweep を削除した。
+- `--luau-child-lifetime-regression` を追加。親・子・孫、複数 userdata、最後の参照の解放、Destroy、Pool 返却と再利用を確認。`--tool-signal-isolation-regression`、`--scene-load-transaction-regression` も成功。
+- Windows/MSVC Release の RecubinTest を xmake でビルド。`git diff --check` 成功。GCC は PATH に無いため未実施。Studio 実画面と全回帰は未実施。
+- 未完了: 変更の commit / push / PR 更新は未実施。`repro-pr9/` は既存の未追跡ディレクトリとして保持。PR #8 は以前から実問題の確認までマージ保留という方針がある。
 ## 2026-12-27 IntelliLune 補完をエディタ内へ戻す
 
 - 補完リストが親ビューポートからはみ出すと、装飾ありの別 Windows ウィンドウになっていた。同じビューポート内に収め、キャレット行の 12px 下へ出す。

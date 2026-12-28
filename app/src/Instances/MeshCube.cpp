@@ -26,6 +26,11 @@ MeshCube::MeshCube(Vector3 Pos, Vector3 Sz)
 
 MeshCube::~MeshCube() = default;
 
+void MeshCube::init() {
+    BaseCube::init();
+    loadFromGLB("");
+}
+
 void MeshCube::activateFallback(const std::string& requestedPath) {
     MeshFile = requestedPath;
     m_fallbackActive = true;

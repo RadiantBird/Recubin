@@ -21905,6 +21905,116 @@ int runCollisionGroupRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+static int runLuauChildLifetimeRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[LuauChildLifetime] "
+                  << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto workspace = std::make_shared<Workspace>();
+    auto model = std::make_shared<Model>();
+    auto cube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
+    auto folder = std::make_shared<Folder>();
+    model->Name = "LifetimeModel";
+    cube->Name = "LifetimeCube";
+    folder->Name = "LifetimeFolder";
+    std::weak_ptr<Model> modelWeak = model;
+    std::weak_ptr<Cube> cubeWeak = cube;
+    std::weak_ptr<Folder> folderWeak = folder;
+    cube->addChild(folder);
+    model->addChild(cube);
+    workspace->addChild(model);
+
+    auto script = std::make_shared<Script>();
+    script->Name = "LuauChildLifetimeProbe";
+    script->Source =
+        "local model = workspace.LifetimeModel\n"
+        "local cube = model.LifetimeCube\n"
+        "local cubeAlias = model.LifetimeCube\n"
+        "local folder = cube.LifetimeFolder\n"
+        "model.Parent = nil\n"
+        "model = nil\n"
+        "task.wait()\n"
+        "assert(cube.Name == 'LifetimeCube')\n"
+        "assert(cubeAlias.Name == 'LifetimeCube')\n"
+        "assert(folder.Name == 'LifetimeFolder')\n"
+        "cube = nil\n"
+        "task.wait()\n"
+        "assert(cubeAlias.Name == 'LifetimeCube')\n"
+        "cubeAlias = nil\n"
+        "folder = nil\n"
+        "task.wait()\n";
+    workspace->addChild(script);
+
+    LuauEngine engine;
+    engine.setWorkspace(workspace);
+    const bool started = engine.execute(*script);
+    expect(started && script->Coroutine != nullptr && script->Sleeping,
+           "script reaches the wait after keeping only the child reference");
+    if (!started || !script->Coroutine) return 1;
+
+    model.reset();
+    cube.reset();
+    folder.reset();
+    lua_gc(script->Coroutine, LUA_GCCOLLECT, 0);
+    expect(modelWeak.expired(), "the unreferenced parent is released after collection");
+    expect(!cubeWeak.expired(),
+           "the child remains alive after the parent is unparented and collected");
+    expect(!folderWeak.expired(),
+           "the grandchild remains alive after the parent is collected");
+
+    const bool resumed = engine.execute(*script);
+    expect(resumed && script->Sleeping && script->Coroutine,
+           "the waiting script reads child and grandchild properties successfully");
+    if (!resumed || !script->Coroutine) return 1;
+    lua_gc(script->Coroutine, LUA_GCCOLLECT, 0);
+    expect(!cubeWeak.expired(), "a second userdata keeps the child alive after the first is collected");
+    const bool resumedAgain = engine.execute(*script);
+    expect(resumedAgain && script->Sleeping && script->Coroutine, "the second userdata remains usable");
+    if (!resumedAgain || !script->Coroutine) return 1;
+    lua_gc(script->Coroutine, LUA_GCCOLLECT, 0);
+    expect(cubeWeak.expired(), "the child is released after its last Lua reference is cleared");
+    expect(folderWeak.expired(), "the grandchild is released after its last Lua reference is cleared");
+
+    auto destroyTarget = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
+    destroyTarget->Name = "LifetimeDestroyTarget";
+    std::weak_ptr<Cube> destroyWeak = destroyTarget;
+    workspace->addChild(destroyTarget);
+    auto destroyScript = std::make_shared<Script>();
+    destroyScript->Name = "LuauDestroyLifetimeProbe";
+    destroyScript->Source =
+        "local target = workspace.LifetimeDestroyTarget\n"
+        "target:Destroy()\n"
+        "task.wait()\n";
+    workspace->addChild(destroyScript);
+    const bool destroyStarted = engine.execute(*destroyScript);
+    expect(destroyStarted && destroyScript->Sleeping && destroyScript->Coroutine,
+           "Destroy lifetime probe reaches its wait");
+    destroyTarget.reset();
+    if (destroyScript->Coroutine) {
+        lua_gc(destroyScript->Coroutine, LUA_GCCOLLECT, 0);
+    }
+    expect(destroyWeak.expired(), "Destroy releases the retained Instance even with userdata alive");
+
+    auto poolScript = std::make_shared<Script>();
+    poolScript->Name = "LuauPoolLifetimeProbe";
+    poolScript->Source =
+        "local first = Instance.pick('Cube')\n"
+        "assert(first ~= nil)\n"
+        "Instance.throw(first)\n"
+        "local second = Instance.pick('Cube')\n"
+        "assert(second ~= nil)\n"
+        "second.Name = 'LifetimePoolReuse'\n"
+        "assert(first.Name == 'LifetimePoolReuse')\n"
+        "Instance.throw(second)\n";
+    workspace->addChild(poolScript);
+    expect(engine.execute(*poolScript),
+           "Pool return and immediate reuse remain valid with an old userdata");
+    return failures == 0 ? 0 : 1;
+}
+
 int dedicatedReturn(int result);
 
 const std::vector<RegressionEntry>& regressionRegistry() {
@@ -21951,6 +22061,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--physics-lifecycle-regression", runPhysicsLifecycleRegression),
         REG("--constraint-rebind-regression", runConstraintRebindRegression),
         REG("--terrain-instance-regression", runTerrainInstanceRegression),
+        REG("--luau-child-lifetime-regression", runLuauChildLifetimeRegression),
         REG("--fixed-step-force-regression", runFixedStepForceRegression),
         REG("--contact-reentry-regression", runContactReentryRegression),
         REG("--network-core-regression", runNetworkCoreRegression),
