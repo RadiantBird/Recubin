@@ -74,6 +74,13 @@ private:
         bool  sleeping       = false; // task.wait()による睡眠中か
         float sleepRemaining = 0.0f;
         bool  waitingForPath = false; // PathfindingService::FindPathによる待機
+        bool  waitingForChild = false; // Instance:WaitChildによる待機
+        std::weak_ptr<Instance> waitChildTarget;
+        std::string waitChildName;
+        float waitChildTimeout = -1.0f;
+        float waitChildElapsed = 0.0f;
+        std::shared_ptr<Instance> waitChildResult;
+        bool waitChildResultReady = false;
         bool  finished       = false; // 掃除待ち(完了/エラー/放置yield)
         std::string sourceLabel;
 

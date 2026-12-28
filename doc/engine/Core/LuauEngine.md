@@ -92,6 +92,11 @@ DispatchTable["Decal"]["TextureID"]   = getter lambda
 | `wait(seconds)` | コルーチンを yield |
 | `task.wait(seconds)` / `task.spawn(function)` | `wait` とエンジン管理コルーチン |
 
+`Instance:WaitChild(name, timeout?)` は直下の子が存在すれば即座に返す。未生成の場合、
+Script または `task.spawn` / `task.delay` のコルーチンを停止し、子の出現時にその子を返して再開する。
+秒単位のタイムアウトを指定した場合は、時間切れで `nil` を返す。待機対象が失われた場合も `nil` を返す。
+Signal コールバックなど、エンジンが待機を管理できないコルーチンでは、未生成の子を待とうとすると実行時エラーになる。
+
 ## wait() の仕組み
 
 ```

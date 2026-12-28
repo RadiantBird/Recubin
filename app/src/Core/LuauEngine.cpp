@@ -1969,7 +1969,9 @@ void LuauEngine::resumeProgramWaiter(PendingProgramCoroutine& pending,
     currentScript = savedScript;
 
     if (status == LUA_YIELD) {
-        if (!task->sleeping && !task->waitingForPath) task->finished = true;
+        if (!task->sleeping && !task->waitingForPath && !task->waitingForChild) {
+            task->finished = true;
+        }
         return;
     }
     task->finished = true;
@@ -2205,7 +2207,18 @@ void LuauEngine::resumeEngineTask(EngineTask& task, int nargs) {
     currentTask   = &task;
     task.started  = true;
 
-    if (task.started && lua_status(task.co) == LUA_YIELD) {
+    const bool hasWaitChildResult = task.waitChildResultReady;
+    if (hasWaitChildResult) {
+        if (task.waitChildResult) {
+            LuauEngine::pushInstance(task.co, task.waitChildResult);
+        } else {
+            lua_pushnil(task.co);
+        }
+        task.waitChildResult.reset();
+        task.waitChildResultReady = false;
+        task.lastResumeTime = std::chrono::steady_clock::now();
+        nargs = 1;
+    } else if (task.started && lua_status(task.co) == LUA_YIELD) {
         auto now = std::chrono::steady_clock::now();
         float delta = 0.0f;
 
@@ -2234,7 +2247,9 @@ void LuauEngine::resumeEngineTask(EngineTask& task, int nargs) {
     if (result == LUA_YIELD) {
         // wait()由来ならupdateEngineTasksが再開する。それ以外のyield(素の
         // coroutine.yield等)は再開手段が無いため完了扱いで破棄する
-        if (!task.sleeping && !task.waitingForPath) task.finished = true;
+        if (!task.sleeping && !task.waitingForPath && !task.waitingForChild) {
+            task.finished = true;
+        }
         return;
     }
 
@@ -2261,6 +2276,30 @@ void LuauEngine::updateEngineTasks(float deltaTime) {
             t->sleepRemaining -= deltaTime;
             if (t->sleepRemaining <= 0.0f) {
                 t->sleeping = false;
+                resumeEngineTask(*t, 0);
+            }
+        } else if (t->waitingForChild) {
+            t->waitChildElapsed += deltaTime;
+            auto target = t->waitChildTarget.lock();
+            if (!target) {
+                t->waitingForChild = false;
+                t->waitChildResult.reset();
+                t->waitChildResultReady = true;
+                resumeEngineTask(*t, 0);
+                continue;
+            }
+
+            Instance* child = target->getChild(t->waitChildName);
+            if (child) {
+                t->waitingForChild = false;
+                t->waitChildResult = child->shared_from_this();
+                t->waitChildResultReady = true;
+                resumeEngineTask(*t, 0);
+            } else if (t->waitChildTimeout >= 0.0f &&
+                       t->waitChildElapsed >= t->waitChildTimeout) {
+                t->waitingForChild = false;
+                t->waitChildResult.reset();
+                t->waitChildResultReady = true;
                 resumeEngineTask(*t, 0);
             }
         }
@@ -2531,20 +2570,37 @@ int LuauEngine::instance_wait_child_closure(lua_State* L) {
         return 1;
     }
 
-    // スクリプト文脈が無い（コルーチン外）なら待機できないので nil を返す
-    if (currentScript == nullptr) { lua_pushnil(L); return 1; }
+    // WaitChild は Script または EngineTask の管理コルーチンだけが yield できる。
+    // Signal callback など、エンジンが再開主体を保持しないコルーチンは明示的に失敗させる。
+    const bool ownedByScript = currentScript != nullptr && currentScript->Coroutine == L;
+    const bool ownedByTask = currentTask != nullptr && currentTask->co == L;
+    if (!ownedByScript && !ownedByTask) {
+        luaL_error(L,
+                   "WaitChild cannot yield in an unmanaged coroutine (Signal callbacks cannot wait for children)");
+        return 0;
+    }
 
     float timeout = -1.0f;
     if (lua_gettop(L) >= 3 && lua_isnumber(L, 3)) timeout = (float)lua_tonumber(L, 3);
 
-    currentScript->WaitingForChild = true;
-    currentScript->WaitTarget      = obj;
-    currentScript->WaitChildName   = name ? name : "";
-    currentScript->WaitTimeout     = timeout;
-    currentScript->WaitElapsed     = 0.0f;
+    if (ownedByScript) {
+        currentScript->WaitingForChild = true;
+        currentScript->WaitTarget      = obj;
+        currentScript->WaitChildName   = name ? name : "";
+        currentScript->WaitTimeout     = timeout;
+        currentScript->WaitElapsed     = 0.0f;
+    } else {
+        currentTask->waitingForChild = true;
+        currentTask->waitChildTarget = obj;
+        currentTask->waitChildName = name ? name : "";
+        currentTask->waitChildTimeout = timeout;
+        currentTask->waitChildElapsed = 0.0f;
+        currentTask->waitChildResult.reset();
+        currentTask->waitChildResultReady = false;
+    }
 
     // 子が出現するまで（または timeout まで）コルーチンを停止。
-    // 再開は update() → resumeWaitChild() が値を1つ渡して行う。
+    // Script は pollWaitChild、EngineTask は updateEngineTasks が値を渡して再開する。
     return lua_yield(L, 0);
 }
 
