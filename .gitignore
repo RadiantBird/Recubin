@@ -7,7 +7,6 @@ sound/
 temp_build/
 /artifacts/
 
-imgui.ini
 _snapshot.yaml
 terrain/
 assets/bin
