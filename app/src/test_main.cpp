@@ -21905,6 +21905,79 @@ int runCollisionGroupRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+static int runLuauSignalLifetimeRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[LuauSignalLifetime] "
+                  << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto workspace = std::make_shared<Workspace>();
+    auto script = std::make_shared<Script>();
+    script->Source = "task.wait()\n";
+    workspace->addChild(script);
+    LuauEngine engine;
+    engine.setWorkspace(workspace);
+    const bool started = engine.execute(*script);
+    expect(started && script->Coroutine && script->Sleeping, "probe coroutine is suspended");
+    if (!started || !script->Coroutine) return 1;
+
+    lua_State* L = lua_mainthread(script->Coroutine);
+    const int originalTop = lua_gettop(L);
+    for (const char* method : {"Connect", "Once", "Until"}) {
+        auto signal = std::make_shared<RCBNScriptSignal>();
+        std::weak_ptr<RCBNScriptSignal> weak = signal;
+        LuauEngine::pushSignal(L, signal);
+        lua_getfield(L, -1, method);
+        lua_remove(L, -2);
+        signal.reset();
+        lua_gc(L, LUA_GCCOLLECT, 0);
+        expect(!weak.expired(), "saved signal method retains its signal");
+        if (std::string_view(method) != "Until" && !weak.expired()) {
+            lua_pushvalue(L, -1);
+            lua_pushnil(L);
+            lua_pushcfunction(L, [](lua_State*) -> int { return 0; }, "signalProbe");
+            const int status = lua_pcall(L, 2, 1, 0);
+            expect(status == 0, "saved signal method can connect after collection");
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        lua_gc(L, LUA_GCCOLLECT, 0);
+        expect(weak.expired(), "signal is released after the saved method is collected");
+    }
+
+    auto connection = std::make_shared<RCBNScriptConnection>(
+        std::weak_ptr<RCBNScriptSignal>{}, -1);
+    std::weak_ptr<RCBNScriptConnection> connectionWeak = connection;
+    LuauEngine::pushConnection(L, connection);
+    lua_getfield(L, -1, "Disconnect");
+    lua_remove(L, -2);
+    connection.reset();
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    expect(!connectionWeak.expired(), "saved Disconnect retains its connection");
+    const int status = lua_pcall(L, 0, 0, 0);
+    expect(status == 0, "saved Disconnect can be called after collection");
+    lua_settop(L, originalTop);
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    expect(connectionWeak.expired(), "connection is released after the method is collected");
+
+    auto cube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
+    auto touched = cube->Touched;
+    auto touchEnded = cube->TouchEnded;
+    cube.reset();
+    for (const auto& signal : {touched, touchEnded}) {
+        lua_pushcfunction(L, [](lua_State*) -> int { return 0; }, "touchProbe");
+        const int ref = lua_ref(L, -1);
+        lua_pop(L, 1);
+        const int id = signal->connect(L, ref, false);
+        expect(id >= 0, "touch signal can connect after the cube is destroyed");
+        signal->disconnect(id);
+        expect(!signal->hasListeners(), "touch signal can disconnect after cube destruction");
+    }
+    return failures == 0 ? 0 : 1;
+}
+
 static int runLuauChildLifetimeRegression() {
     int failures = 0;
     auto expect = [&](bool condition, const char* message) {
@@ -22187,6 +22260,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--constraint-rebind-regression", runConstraintRebindRegression),
         REG("--terrain-instance-regression", runTerrainInstanceRegression),
         REG("--luau-child-lifetime-regression", runLuauChildLifetimeRegression),
+        REG("--luau-signal-lifetime-regression", runLuauSignalLifetimeRegression),
         REG("--wait-child-regression", runWaitChildRegression),
         REG("--fixed-step-force-regression", runFixedStepForceRegression),
         REG("--contact-reentry-regression", runContactReentryRegression),
