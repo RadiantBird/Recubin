@@ -1725,3 +1725,29 @@
 - `--luau-signal-lifetime-regression` を追加。メソッド保持と GC、Cube 破棄後の Touch signal 接続・解除を確認。
 - Windows/MSVC xmake Release の RecubinTest ビルド成功。新規テスト、`--tool-signal-isolation-regression`、`--luau-child-lifetime-regression` 成功。`git diff --check` 成功。
 - GCC 構文検査は MSVC / Windows 依存のため省略。Studio 実画面と全回帰は未実施。commit / push は未実施。
+## 2026-12-28 Issue #27 Studio のマウス回転
+
+- Studio Free 中の回転感度は `User.Camera.MouseRotationSpeed` を参照し、Free から Character へ戻るとき古い内部 FreeCamera の感度で上書きしない。
+- SDL3 の Windows 実験では相対モードのカーソルワープ後に motion イベントが発生せず、次の実移動が除外対象になる条件を確認。主・副ビューポートの相対入力ではドラッグ中のワープを行わない。絶対入力は従来どおり。
+- 変更: `app/src/Core/User.cpp`、`app/src/test_main.cpp`、`spec.md`、`doc/engine/Core/User.md`、`doc/engine/Core/SDLInputBackend.md`。
+- 検証: Windows/MSVC の xmake で RecubinTest をビルドし `--active-camera-regression` が成功。`git diff --check` 成功。GCC は PATH にない。
+- 未検証: Studio 実画面で主・副ビューポートの右ドラッグ、Alt、感度変更、フォーカス喪失とカーソル復元。SDL 実験はワープイベントの有無の確認であり、実マウスの入力順を採取していない。全回帰は未実行。
+
+## 2026-12-28 Issue #27 ドラッグ中のロック回帰調査
+
+- ユーザー報告: 回転中にカーソルが動いてビューポート外へ出る。原因未確定、修正未完了。
+- SDL3 Windows プローブでは相対モード中の `SDL_WarpMouseInWindow` は SDL 論理座標のみを変え、Win32 の OS カーソル位置を変えなかった。MouseRect の設定成功も OS の clip 矩形変化を確認できなかった。ワープ復元・MouseRect・MouseGrab の候補は実効を確認できず取り消した。
+- 次は Studio 実画面のドラッグ中に SDL relative mode、ウィンドウのフォーカス、OS カーソル表示・位置、ImGui 入力位置を同時に観測し、ロックが失われる箇所を特定する。相対 delta を捨てる旧挙動は戻さない。
+- `RecubinTest` ビルドと `--active-camera-regression`、`git diff --check` は成功したが、OS のロックは確認できない。`assets/scenes/test_scene.yaml` に作業中に現れた感度変更は保持。
+
+## 2026-12-29 Studio 実画面のロック診断（作業中）
+
+- 診断版 Studio を起動し、ユーザーの右ドラッグ再現時に、開始時はフォーカスあり・捕捉要求あり、終了時は SDL relative mode 有効・カーソル非表示であった。回転中の状態変化は未確定。
+- `app/src/Core/SDLInputBackend.cpp` と `app/src/Editor/EditorManager.cpp` に一時診断ログが残る。原因特定後はこのログを削除する。既存の感度修正と `assets/scenes/test_scene.yaml` のユーザー変更は保持する。
+- 追加診断のビルドは開いた Studio が `Recubin.exe` を使用中のため LNK1104 で停止。ユーザーへ Studio を閉じるよう依頼中。閉じた後 `xmake build Recubin`、再起動、右ドラッグ再現でログ採取し、原因を修正・検証する。
+
+## 2026-12-29 GLFW 時代のマウス捕捉との照合
+
+- `c48538d^` の GLFW 版はカーソル無効モードと raw mouse motion、擬似カーソルを使っていた。SDL 版は捕捉前の位置を記録し、相対入力中はワープせず、通常の解除直前に開始位置へ一度復元する。フォーカス喪失時は復元しない。
+- 一時診断は削除済み。実 Studio のログでは relative mode と非表示化は確認できたが、ドラッグ中の OS 座標推移は未確認。今回の修正後の Studio 実画面も未確認。
+- `RecubinTest` を Windows/MSVC xmake でビルドし `--active-camera-regression` が成功。開始位置、復元順序、連続入力、フォーカス喪失を検証。`git diff --check` 成功。全回帰は未実行。既存の `assets/scenes/test_scene.yaml` 変更を保持。

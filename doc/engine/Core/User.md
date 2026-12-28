@@ -30,6 +30,10 @@ Programスクリプトは`User.Camera.CFrame`を読み書きする。
 
 視点の正本は active Camera である。Character/Programでは`User.Camera`、
 Freeでは保存対象外の内部`User.FreeCamera`を使用する。内部FreeCameraはLuauへ公開しない。
+Free中のマウス回転入力は`User.Camera.MouseRotationSpeed`を正本とし、編集時の変更を操作へ反映する。
+FreeからCharacterへ戻るとき、内部FreeCameraの古い感度で`User.Camera`を上書きしない。
+回転入力は捕捉開始前にアンカー座標を取得し、捕捉中は相対 delta を連続して消費する。
+捕捉終了時は相対入力モードを解除する直前にアンカーへ一度だけ復元し、フォーカス喪失時は別ウィンドウへワープしない。
 `processInput`はフレーム開始時に
 active Camera から姿勢とズーム設定を読み、入力後に Program 以外だけ同じ Camera へ書き戻す。
 入力、Primary Viewport、ピッキング、ギズモ、`GetMouseRay`は同じ active Camera を使用する。

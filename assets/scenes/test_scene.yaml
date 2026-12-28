@@ -139,7 +139,7 @@ Root:
                 Size: [1, 1, 1]
                 Rotation: [0, 0, 0, 1]
                 RotationSpeed: 1
-                MouseRotationSpeed: 0.15
+                MouseRotationSpeed: 0.5
                 CameraDistance: 958
                 ZoomSpeed: 0.1
                 MouseZoomSpeed: 1

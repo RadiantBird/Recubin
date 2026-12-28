@@ -46,6 +46,10 @@ SDLInputBackend(window)
   → consumeScrollDelta() / consumeRelativeMouseDelta() で蓄積値を取り出す
 ```
 
+相対マウスモードでは User がカーソルワープを行わず、蓄積した `xrel/yrel` をそのまま消費する。
+非相対モードでは User が捕捉中にアンカーへカーソルを戻し、SDL の `setCursorPos()` が立てた
+ワープ由来イベントの除外フラグで自己入力を1件だけ無視する。
+
 ## 依存関係
 
 - SDL3

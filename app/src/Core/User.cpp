@@ -164,7 +164,6 @@ void User::setControlMode(ControlMode mode) {
         // 視点が飛ばないようにする。追従距離は現在の Free 視点と Root から取り直す。
         Camera->setCFrame(FreeCamera->getCFrame());
         Camera->rotationSpeed = FreeCamera->rotationSpeed;
-        Camera->mouseRotationSpeed = FreeCamera->mouseRotationSpeed;
         Camera->zoomSpeed = FreeCamera->zoomSpeed;
         Camera->mouseZoomSpeed = FreeCamera->mouseZoomSpeed;
         Camera->firstPersonThreshold = FreeCamera->firstPersonThreshold;
@@ -461,10 +460,13 @@ CFrame User::getCameraCFrame() const {
     return CFrame(cpos, cam.Orientation);
 }
 
-void User::updateMouseCapture() {
+void User::updateMouseCapture(bool restoreCursor) {
     if (!m_input) return;
     const bool wantsCapture = isRightMouseRotating || m_externalDragActive || m_mouseLockEnabled;
     if (wantsCapture == m_mouseCaptureApplied) return;
+    if (!wantsCapture && m_mouseCaptureApplied && restoreCursor) {
+        m_input->setCursorPos(lastMouseX, lastMouseY);
+    }
     m_input->setMouseCaptured(wantsCapture);
     m_mouseCaptureApplied = wantsCapture;
 }
@@ -683,7 +685,7 @@ bool User::processCameraRotation(bool viewportFocused, float deltaTime, bool bui
         m_altLookActive = false;
         m_altKeyWasDown = physicalAltDown;
         isRightMouseRotating = false;
-        updateMouseCapture();
+        updateMouseCapture(false);
         return false;
     }
     if (getControlMode() == ControlMode::Program) {
@@ -693,7 +695,7 @@ bool User::processCameraRotation(bool viewportFocused, float deltaTime, bool bui
         m_altKeyWasDown = physicalAltDown;
         if (isRightMouseRotating) {
             isRightMouseRotating = false;
-            updateMouseCapture();
+            updateMouseCapture(false);
         }
         return false;
     }
@@ -705,7 +707,7 @@ bool User::processCameraRotation(bool viewportFocused, float deltaTime, bool bui
         m_altKeyWasDown = physicalAltDown;
         if (isRightMouseRotating && !m_mouseLockEnabled) {
             isRightMouseRotating = false;
-            updateMouseCapture();
+            updateMouseCapture(false);
         }
     }
 
@@ -727,22 +729,20 @@ bool User::processCameraRotation(bool viewportFocused, float deltaTime, bool bui
     if (looking) {
         if (!isRightMouseRotating) {
             // 開始: カーソルをロック(非表示)し、アンカー位置を取得する
-            isRightMouseRotating = true;
-            updateMouseCapture();
             if (m_mouseLockEnabled && m_gameViewportCursorCenterValid) {
                 lastMouseX = m_gameViewportCursorCenterX;
                 lastMouseY = m_gameViewportCursorCenterY;
-                if (!m_input->usesRelativeMouseInput()) {
-                    m_input->setCursorPos(lastMouseX, lastMouseY);
-                }
             } else {
                 m_input->getCursorPos(lastMouseX, lastMouseY);
             }
-            m_input->setCursorPos(lastMouseX, lastMouseY);
+            isRightMouseRotating = true;
+            updateMouseCapture();
+            if (!m_input->usesRelativeMouseInput()) {
+                m_input->setCursorPos(lastMouseX, lastMouseY);
+            }
         } else {
-            // ロック中(DISABLED+raw)なので画面端クランプ・加速が無く滑らかな差分が得られる。
-            // アンカーからの差分で回転したのち、仮想カーソルをアンカーへ戻す。
-            // これにより ImGui へは固定位置を見せ、他エディター要素の誤反応を防ぐ。
+            // 相対入力ではアンカー復元を行わず、蓄積された xrel/yrel を連続して消費する。
+            // 絶対入力ではアンカーからの差分で回転したのち、カーソルをアンカーへ戻す。
             double deltaX = 0.0, deltaY = 0.0;
             if (m_input->usesRelativeMouseInput()) {
                 m_input->consumeRelativeMouseDelta(deltaX, deltaY);
@@ -761,8 +761,10 @@ bool User::processCameraRotation(bool viewportFocused, float deltaTime, bool bui
                     Quaternion::fromAxisAngle(Vector3(1, 0, 0), static_cast<float>(-deltaY * mouseRotationSpeed));
                 rotated = true;
             }
-            // GLFW 時代と同じく、回転中は OS カーソルをドラッグ開始位置へ戻して固定する。
-            m_input->setCursorPos(lastMouseX, lastMouseY);
+            // 絶対入力時だけ、回転中の OS カーソルをドラッグ開始位置へ戻して固定する。
+            if (!m_input->usesRelativeMouseInput()) {
+                m_input->setCursorPos(lastMouseX, lastMouseY);
+            }
         }
     } else {
         // ドラッグ終了(ボタン解除 or フォーカス喪失): カーソルロックを解放する
@@ -786,9 +788,12 @@ bool User::processCameraRotation(bool viewportFocused, float deltaTime, bool bui
 
 void User::beginExternalCameraDrag() {
     if (m_externalDragActive) return;
+    m_input->getCursorPos(lastMouseX, lastMouseY);
     m_externalDragActive = true;
     updateMouseCapture();
-    m_input->getCursorPos(lastMouseX, lastMouseY);
+    if (!m_input->usesRelativeMouseInput()) {
+        m_input->setCursorPos(lastMouseX, lastMouseY);
+    }
 }
 void User::sampleExternalCameraDrag(double& dx, double& dy) {
     dx = 0.0; dy = 0.0;
@@ -801,7 +806,9 @@ void User::sampleExternalCameraDrag(double& dx, double& dy) {
         dx = curX - lastMouseX;
         dy = curY - lastMouseY;
     }
-    m_input->setCursorPos(lastMouseX, lastMouseY);
+    if (!m_input->usesRelativeMouseInput()) {
+        m_input->setCursorPos(lastMouseX, lastMouseY);
+    }
 }
 void User::endExternalCameraDrag() {
     if (!m_externalDragActive) return;
@@ -1087,6 +1094,9 @@ void User::processInput(Physics* physics, float deltaTime, bool viewportFocused,
         firstPersonThreshold = activeCamera->firstPersonThreshold;
         minCameraDistance = activeCamera->minCameraDistance;
         ctrlLockOffsetDistance = activeCamera->ctrlLockOffsetDistance;
+        if (processingMode == ControlMode::Free && Camera) {
+            mouseRotationSpeed = Camera->mouseRotationSpeed;
+        }
         updateVectors();
     }
     if (!m_input) return;
@@ -1119,7 +1129,10 @@ void User::processInput(Physics* physics, float deltaTime, bool viewportFocused,
     if (Input) Input->poll();
 
     // MouseLockはフォーカスを失った瞬間に解除する。Escapeでは解除しない。
-    if (!viewportFocused && m_mouseLockEnabled) setMouseLockEnabled(false);
+    if (!viewportFocused && m_mouseLockEnabled) {
+        m_mouseLockEnabled = false;
+        updateMouseCapture(false);
+    }
 
     const bool f8Pressed = m_input->isKeyDown(KeyCode::F8);
     if (f8Pressed && !m_lastF8KeyPressed && isGameplayInput && viewportFocused &&

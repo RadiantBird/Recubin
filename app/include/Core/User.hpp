@@ -366,7 +366,7 @@ private:
     std::array<CursorImageSlot, CURSOR_IMAGE_SLOT_COUNT> m_cursorImages{};
     CursorImageProcessor m_cursorImageProcessor;
 
-    void updateMouseCapture();
+    void updateMouseCapture(bool restoreCursor = true);
     void applyQueuedJump(Physics* physics);
 
     Instance* m_lastSearchRoot = nullptr; // spawnCharacter の検索起点を保持（respawn 用）

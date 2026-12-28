@@ -542,6 +542,8 @@ Process の登録、Studio の挿入とコンパイラ選択、Play / Packager �
 - Free では内部 FreeCamera が従来の自由操作を行う。Free へ入る際は直前の `User.Camera` の姿勢と
   Workspace を引き継ぐ。右ドラッグ、Alt フリールック、矢印キーで回転し、WASD で前後左右、
   Q/E で上下へ移動する。I/O とホイールは視線方向の移動とする。Ctrl 押下中は WASD 移動を行わない。
+  Free 中のマウス回転入力は `User.Camera.MouseRotationSpeed` を正本とし、編集時の変更を操作へ反映する。
+  Free から Character へ戻るとき、内部 FreeCamera の古い感度で `User.Camera` を上書きしない。
   Alt フリールックは Alt 押下の立ち上がりで ON/OFF を切り替えるトグルとする。
   Free の WASD / Q/E 移動は押し始めから加速する。移動開始後 1.5 秒を超えると速度倍率が上がり、
   上限は 3.0、移動を止めると 1.0 へ戻る。
