@@ -413,6 +413,12 @@ rule("recubin.studio_runtime_assets")
             raise("Studio Luau definition file is missing: " .. luah_source)
         end
         batchcmds:cp(luah_source, path.join(target_dir, "RCBN.luah"))
+
+        local layout_source = path.join(project_dir, "imgui.ini")
+        if not os.isfile(layout_source) then
+            raise("Studio layout file is missing: " .. layout_source)
+        end
+        batchcmds:cp(layout_source, path.join(target_dir, "imgui.ini"))
     end)
 rule_end()
 

@@ -156,6 +156,7 @@ function main(config, output_root)
     local shaders_source = path.join(root, "shaders")
     local fonts_source = path.join(root, "assets", "fonts")
     local logo_source = path.join(root, "assets", "image", "rcbnstudio.png")
+    local layout_source = path.join(root, "imgui.ini")
     if not os.isdir(shaders_source) or #os.files(path.join(shaders_source, "**")) == 0 then
         raise("shader directory is missing or empty: " .. shaders_source)
     end
@@ -163,6 +164,7 @@ function main(config, output_root)
         raise("font directory is missing or empty: " .. fonts_source)
     end
     require_file(logo_source, "Studio logo")
+    require_file(layout_source, "Studio layout file")
 
     -- Validate every required input before deleting or refreshing the destination.
     prepare_package(package_dir)
@@ -187,7 +189,7 @@ function main(config, output_root)
         mkdir(path.join(package_dir, "assets", directory))
     end
     copy_file(logo_source, path.join(package_dir, "assets", "image", "rcbnstudio.png"))
-    copy_optional(path.join(root, "imgui.ini"), path.join(package_dir, "imgui.ini"))
+    copy_file(layout_source, path.join(package_dir, "imgui.ini"))
     copy_optional(path.join(root, "LICENCE"), path.join(package_dir, "LICENSE"))
     copy_optional(path.join(root, "LICENCE_3RD_PARTY"), path.join(package_dir, "LICENCE_3RD_PARTY"))
 
