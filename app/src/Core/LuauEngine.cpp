@@ -2206,7 +2206,8 @@ void LuauEngine::resumeEngineTask(EngineTask& task, int nargs) {
         task.waitChildResultReady = false;
         task.lastResumeTime = std::chrono::steady_clock::now();
         nargs = 1;
-    } else if (task.started && lua_status(task.co) == LUA_YIELD) {
+    } else if (nargs == 0 && task.started && lua_status(task.co) == LUA_YIELD) {
+        // 戻り値が積まれていない再開(task.wait)だけ経過秒を渡す。FindPathの結果は上書きしない
         auto now = std::chrono::steady_clock::now();
         float delta = 0.0f;
 
