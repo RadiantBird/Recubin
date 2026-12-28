@@ -66,6 +66,10 @@ Luau の Instance userdata は `weak_ptr` のままにする。userdata を作�
 `Destroy` は明示的な破棄としてこの保持を無効にする。Luau は metatable の `__gc` を呼ばないため、
 `lua_newuserdatadtor` の destructor が参照数を戻す。
 
+Signal / Connection の userdata も `lua_newuserdatadtor` で `shared_ptr` を解放する。
+`Connect`、`Once`、`Until`、`Disconnect` のメソッドクロージャは元の userdata を保持する。
+メソッドだけを保存した場合も、クロージャの寿命中は対象を参照できる。
+
 ## DispatchTable の構造
 
 ```

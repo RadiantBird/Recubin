@@ -1717,3 +1717,11 @@
 - EngineTask に子待機状態を追加し、子の出現・タイムアウト・対象消滅で結果を渡して再開する。管理対象外のコルーチンでは未生成の子の待機を実行時エラーにする。Program 待機からの再開後も子待機を保持する。
 - 変更は LuauEngine.hpp/.cpp、test_main.cpp、doc/engine/Core/LuauEngine.md。Windows/MSVC xmake Release で RecubinTest / RecubinEngine をビルドし、--wait-child-regression と git diff --check が成功。
 - Studio 実画面と全回帰は未実施。必要に応じて実シーンで確認する。
+
+## 2026-12-28 PR #9 Signal 寿命修正の dev 統合
+
+- `942129f` の Signal / Connection userdata 解放と BaseCube の Touch コールバック解除を `dev` に適用。
+- GC 修正後は保存したメソッドの lightuserdata が解放済みオブジェクトを指し得るため、メソッドクロージャが元の userdata を保持するよう修正。
+- `--luau-signal-lifetime-regression` を追加。メソッド保持と GC、Cube 破棄後の Touch signal 接続・解除を確認。
+- Windows/MSVC xmake Release の RecubinTest ビルド成功。新規テスト、`--tool-signal-isolation-regression`、`--luau-child-lifetime-regression` 成功。`git diff --check` 成功。
+- GCC 構文検査は MSVC / Windows 依存のため省略。Studio 実画面と全回帰は未実施。commit / push は未実施。
