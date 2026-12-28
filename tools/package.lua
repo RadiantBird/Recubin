@@ -157,6 +157,7 @@ function main(config, output_root)
     local fonts_source = path.join(root, "assets", "fonts")
     local logo_source = path.join(root, "assets", "image", "rcbnstudio.png")
     local luah_source = path.join(root, "RCBN.luah")
+    local layout_source = path.join(root, "imgui.ini")
     if not os.isdir(shaders_source) or #os.files(path.join(shaders_source, "**")) == 0 then
         raise("shader directory is missing or empty: " .. shaders_source)
     end
@@ -165,6 +166,7 @@ function main(config, output_root)
     end
     require_file(logo_source, "Studio logo")
     require_file(luah_source, "Studio Luau definition file")
+    require_file(layout_source, "Studio layout file")
 
     -- Validate every required input before deleting or refreshing the destination.
     prepare_package(package_dir)
@@ -191,6 +193,7 @@ function main(config, output_root)
     copy_file(logo_source, path.join(package_dir, "assets", "image", "rcbnstudio.png"))
     copy_file(luah_source, path.join(package_dir, "RCBN.luah"))
     copy_optional(path.join(root, "imgui.ini"), path.join(package_dir, "imgui.ini"))
+    copy_file(layout_source, path.join(package_dir, "imgui.ini"))
     copy_optional(path.join(root, "LICENCE"), path.join(package_dir, "LICENSE"))
     copy_optional(path.join(root, "LICENCE_3RD_PARTY"), path.join(package_dir, "LICENCE_3RD_PARTY"))
 
