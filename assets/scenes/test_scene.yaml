@@ -1447,8 +1447,8 @@ Root:
         - ClassName: Cube
           Name: SpecialCube
           Properties:
-            Position: [31.769114, -8.033138, 50.92942]
-            Size: [4, 1, 2]
+            Position: [31.769186, -8.008805, 50.929512]
+            Size: [4, 0.9513331, 2]
             Rotation: [0.0018676826, 0.0010529744, -0.0014983753, 0.99999654]
             Color: [1, 1, 0, 1]
             CastShadow: true
@@ -1476,7 +1476,7 @@ Root:
                 ContentPath: ""
                 ScriptExtension: Luau
               Embedded: true
-              EmbeddedSource: "-- NewScript\nlocal cube = script.Parent\n\nwhile wait(0.2) do\n    cube.Color = Color4.new(\n        math.random(0.0, 1.0),\n        math.random(0.0, 1.0),\n        math.random(0.0, 1.0),\n        1.0\n    )\nend"
+              EmbeddedSource: "-- NewScript\nlocal cube = script.Parent\n\nlocal cwp: Vector3 = cube.WorldPosition\nlocal i = 0\nwhile wait(0.2) do\n    cube.WorldPosition = Vector3.new(cwp.x, cwp.y + i, cwp.z)\n    i += 1\n    cube.Color = Color4.new(\n        math.random(0.0, 1.0),\n        math.random(0.0, 1.0),\n        math.random(0.0, 1.0),\n        1.0\n    )\nend"
         - ClassName: Cylinder
           Name: Cylinder
           Properties:

@@ -198,6 +198,7 @@ private:
     static int instance_newindex(lua_State* L);
     static int instance_tostring(lua_State* L);
     static int instance_find_child_closure(lua_State* L);
+    static int instance_get_parent_closure(lua_State* L);
     static int instance_get_children_closure(lua_State* L);
     static int instance_wait_child_closure(lua_State* L);
     static int instance_is_a_closure(lua_State* L);

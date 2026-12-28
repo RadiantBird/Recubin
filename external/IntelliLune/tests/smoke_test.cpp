@@ -354,18 +354,26 @@ int main() {
         intellilune::LuauLanguageService sceneService;
         sceneService.setDefinition(
             "@recubin/api-mini",
-            "export type Instance = {\n"
+            "export type InstanceBase = {\n"
             "    Name: string,\n"
-            "    Parent: any,\n"
             "    FindChild: <T>(Instance, string) -> T?,\n"
             "    WaitChild: <T>(Instance, string, number?) -> T?,\n"
+            "    GetParent: <T>(Instance) -> T?,\n"
             "}\n"
+            "export type Instance = InstanceBase & {\n"
+            "    Parent: any,\n"
+            "}\n"
+            "export type Vector3 = { x: number, y: number, z: number }\n"
+            "export type Color4 = { r: number, g: number, b: number, a: number }\n"
             "export type Cube = Instance & {\n"
             "    Anchored: boolean,\n"
+            "    WorldPosition: Vector3,\n"
+            "    Color: Color4,\n"
             "}\n"
-            "export type Script = Instance & {\n"
+            "export type ScriptBody = {\n"
             "    Source: string,\n"
             "}\n"
+            "export type Script = Instance & ScriptBody\n"
             "export type ModuleScript = Script & {}\n"
             "export type Workspace = Instance & {\n"
             "    PhysicsEnabled: boolean,\n"
@@ -450,6 +458,51 @@ int main() {
         }
         assert(foundParentChild);
         assert(foundLogic);
+
+        const std::string parentLocal = "local cube = script.Parent\ncube.";
+        completion.request(sceneService, parentLocal, 1, 5);
+        assert(completion.isOpen());
+        bool foundWorldPosition = false;
+        bool foundColor = false;
+        bool foundParentCubeChild = false;
+        for (const auto& item : completion.items()) {
+            if (item.label == "WorldPosition") {
+                foundWorldPosition = true;
+            }
+            if (item.label == "Color") {
+                foundColor = true;
+            }
+            if (item.label == "Cube2") {
+                foundParentCubeChild = true;
+            }
+        }
+        assert(foundWorldPosition);
+        assert(foundColor);
+        assert(foundParentCubeChild);
+
+        const std::string hoverMember = sceneService.handleJsonRpc(
+            R"json({"jsonrpc":"2.0","id":8,"method":"textDocument/hover","params":{"textDocument":{"text":"local cube = script.Parent\nlocal cwp: Vector3 = cube.WorldPosition\nlocal color = cube.Color\n"},"position":{"line":1,"character":26}}})json");
+        assert(hoverMember.find("Vector3") != std::string::npos);
+        assert(hoverMember.find("& any") == std::string::npos);
+        const std::string hoverColor = sceneService.handleJsonRpc(
+            R"json({"jsonrpc":"2.0","id":9,"method":"textDocument/hover","params":{"textDocument":{"text":"local cube = script.Parent\nlocal cwp: Vector3 = cube.WorldPosition\nlocal color = cube.Color\n"},"position":{"line":2,"character":19}}})json");
+        assert(hoverColor.find("Color4") != std::string::npos);
+
+        intellilune::LuauLanguageService genericParent;
+        genericParent.setDefinition(
+            "@recubin/api-mini",
+            "export type InstanceBase = {\n"
+            "    GetParent: <T>(Instance) -> T?,\n"
+            "}\n"
+            "export type Instance = InstanceBase & { Parent: any }\n"
+            "export type Vector3 = { x: number, y: number, z: number }\n"
+            "export type Cube = Instance & { WorldPosition: Vector3 }\n"
+            "export type ScriptBody = { Source: string }\n"
+            "export type Script = Instance & ScriptBody\n"
+            "declare script: Script\n");
+        const std::string genericHover = genericParent.handleJsonRpc(
+            R"json({"jsonrpc":"2.0","id":10,"method":"textDocument/hover","params":{"textDocument":{"text":"local cube: Cube = script:GetParent()\nlocal cwp = cube.WorldPosition\n"},"position":{"line":1,"character":18}}})json");
+        assert(genericHover.find("Vector3") != std::string::npos);
 
         const std::string localSource = "local c: Cube = workspace.Cube\nc.";
         completion.request(sceneService, localSource, 1, 2);

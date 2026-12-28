@@ -1666,3 +1666,47 @@
 - `--luau-child-lifetime-regression` を追加。親・子・孫、複数 userdata、最後の参照の解放、Destroy、Pool 返却と再利用を確認。`--tool-signal-isolation-regression`、`--scene-load-transaction-regression` も成功。
 - Windows/MSVC Release の RecubinTest を xmake でビルド。`git diff --check` 成功。GCC は PATH に無いため未実施。Studio 実画面と全回帰は未実施。
 - 未完了: 変更の commit / push / PR 更新は未実施。`repro-pr9/` は既存の未追跡ディレクトリとして保持。PR #8 は以前から実問題の確認までマージ保留という方針がある。
+## 2026-12-27 IntelliLune 補完をエディタ内へ戻す
+
+- 補完リストが親ビューポートからはみ出すと、装飾ありの別 Windows ウィンドウになっていた。同じビューポート内に収め、キャレット行の 12px 下へ出す。
+- 変更: `TextField.cpp`、`doc/engine/Editor/CodeEditorPanel.md`。
+- 検証: Windows/MSVC xmake Release で Recubin をビルド。`git diff --check` 成功。GCC 構文検査は ImGui / MSVC 依存のため省略。
+- 未検証: Studio 実画面で補完が別ウィンドウにならないこと。全回帰は未実行。
+
+## 2026-12-27 script.Parent 束縛の Cube メンバー補完
+
+- `local cube = script.Parent` のあと `cube.` では、`Parent: any` のため Luau 補完が空になり、`WorldPosition` と `Color` が出なかった。開いている Script の親型を `@engine/script` に書き、汎用の `declare script: Script` を定義読み込み時だけ外す。
+- 補完リストは Tooltip 扱いにせず、スクロールする本文の外で、同じビューポート内のキャレット行の下へ出す。
+- 変更: `LanguageService.hpp/.cpp`、`TextField.hpp/.cpp`、`smoke_test.cpp`、`doc/engine/Editor/CodeEditorPanel.md`。
+- 検証: `local cube = script.Parent` の `cube.` で `WorldPosition`、`Color`、親の子 `Cube2` が出ることを確認。`cube.WorldPosition` のホバーは `Vector3` を含む。Windows/MSVC xmake Release で Recubin / RecubinEngine / RecubinTest をビルド。`git diff --check` 成功。GCC 構文検査は Luau / ImGui / MSVC 依存のため省略。
+- 未検証: Studio 実画面での `cube.` 補完表示。IntelliLune smoke 全体は、この環境でクリップボード貼り付けが安定せず、新しい補完確認の手前で止まった。全回帰は未実行。
+
+## 2026-12-27 IntelliLune の Missing PopFont
+
+- 補完リストを本文 Canvas の外へ出したとき、`##EditorCanvas` 内の `PushFont()` に対する `PopFont()` が `EndChild()` の後になっていた。Dear ImGui はウィンドウ終了時にフォントスタックを検査するため、`Missing PopFont()` が出ていた。
+- Canvas を閉じる前に `PopFont()` し、補完リストを描くときだけ同じコードフォントを積み直す。
+- 変更: `external/IntelliLune/src/TextField.cpp`。
+- 検証: Windows/MSVC xmake Release で Recubin / RecubinEngine / RecubinTest をビルド。`git diff --check` 成功。GCC 構文検査は ImGui / MSVC 依存のため省略。
+- 未検証: Studio 実画面でアサートが出ないこと、補完リストの表示。全回帰は未実行。
+
+## 2026-12-27 IntelliLune 親型追跡の技術検証と代入左辺のホバー
+
+- master 5604ad3 の既存未コミット変更を保持。external/IntelliLune は Projects/IntelliLune への junction。Luau 本体と RCBN.luah は今回変更していない。
+- Phase 1 の採用条件は未達。build/il_dec27/hooks.cmd で旧ソルバーの通常・補完両方を実測。Parent: Instance? に prepareModuleScope で Cube? を付けると、直接・別名・分岐の代入後も古い型が残る。内部関数で読み取りを包むと同一フィールドの nil 絞り込みが失われる。fields.cmd の位置別フィールド実験では新旧の型を区別できたが、所有者が Instance? のとき mode 7 で nil 診断が消えた。対照 mode 8 では診断あり。TypeInfer.cpp の resolveLValue が stripFromNilAndReport より先に返る。いずれも製品に不採用。
+- 独立して実施した Phase 3 の一部。LanguageService.cpp で検査済み AST の代入左辺の astTypes が空なら所有者の writeTy を解決する。union の型不一致、メンバー欠落は表示を保留。シーンの既存文字列キャッシュ経路は残る。
+- tests/instance_analysis_test.cpp と単体 xmake.lua の recubin_root 指定時のテスト対象を追加。build/il_dec27/regression/final.cmd で MSVC /DNDEBUG 成功。実 NewScript と簡略シーン、シーンなしの通常テーブルと Cube 注釈の左辺、補完、誤代入を検証。シーンなしの既存 .luau 49件は前後とも17ファイル32診断で JSONL 一致。git diff --check 成功。xmake、Studio 実画面、全回帰は未実施。
+- 次は型を絞る前の所有者の検査を保持できる方式の検証。nil 所有者、分岐、待機、補完途中、ソース位置を確認し、合格まで型定義切替と依存フェーズを保留する。既存スクリプトは変更しない。
+
+## 2026-12-27 IntelliLune Parent の条件式と所有者の再検証
+
+- 通常検査・補完用検査で、生成フィールドを元の Parent と同時に条件へ入れると真側の nil 絞り込み、nil 比較、否定早期 return は成立。build/il_dec27/conditions/test.cpp と out.txt。
+- if owner then の内側では旧ソルバーのスコープ解決が所有者の絞り込みを先に見つけ、親スコープに登録した生成フィールドの型を使わない。型情報が欠落または Instance? に退化する。
+- 仮変数で Parent 型を保持し元コードの所有者 nil 診断を統合する案は、元コード側の広い型によって誤診断が出る。ガード関数を読み取りごとに使う案も親の nil 絞り込みを失い誤警告が出る。build/il_dec27/solution/test.cpp。
+- 製品コードと既存変更は今回変更なし。技術検証は未達。次は変換後の所有者 TypeId を検査済み AST から位置別に取得して nil の診断を保持する方式の成立性を、短絡評価・副作用・既存診断との重複を含め検証する。後続フェーズは保留。git diff --check 成功。
+
+## 2026-12-27 Parent ガードと位置対応の追加検証
+
+- Luau本体を変更せず MagicFunction::handleOldSolver で G(owner.Parent, P) を解析用入力に生成。元の owner.Parent を通常検査に通し、P の TypeId と TruthyPredicate を返すことで、owner nil、非Instance、if、not、while、別名からの付け替え後の親型を通常・補完用で検証した。nil 比較は P の比較を追加する変換で両分岐を検証。build/il_dec27/owner/test.cpp と out.txt。
+- 同一変換を any や一般テーブルへ適用すると型を捏造する。シーン情報などで同一Instanceと親の状態を追跡できる箇所に限定し、不明な箇所はLuauへ委ねる必要がある。TypeIdはFrontend間で共有しない。
+- ネストした G と複数行の owner の診断を、生成箇所は元Parent式全体、既存文字は文字位置に対応付ける試作を実行。未完成 Parent. と Parent.Co で補完候補を確認。ゼロ長診断と挿入直後のカーソル境界には別の優先規則が必要。生成識別子の診断は内部エラーとして扱う必要あり。build/il_dec27/mapping/test.cpp と out.txt。
+- 製品コードは今回未変更。Parent フロー解析、変換の適用判定、生成名の衝突防止、ゼロ長位置対応、条件式変換と全要求経路の統合は未実装。次は最小のフロー状態と位置対応の統合プロトタイプを作成し、実NewScript・別名・再代入・nil分岐・通常テーブル・補完途中を同時検証する。

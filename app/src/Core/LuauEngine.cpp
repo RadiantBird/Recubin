@@ -996,6 +996,34 @@ int LuauEngine::instance_tostring(lua_State* L) {
     return 1;
 }
 
+int LuauEngine::instance_get_parent_closure(lua_State* L) {
+    ApiProfiler::Scope apiProfile("GetParent");
+    auto* userdata = static_cast<std::weak_ptr<Instance>*>(
+        lua_touserdata(L, lua_upvalueindex(1)));
+    if (userdata == nullptr) {
+        RCBN_ERROR("LuauEngine: GetParent closure is missing its instance upvalue");
+        lua_pushnil(L);
+        return 1;
+    }
+    const std::shared_ptr<Instance> instance = userdata->lock();
+    if (!instance) {
+        RCBN_ERROR("LuauEngine: GetParent instance has expired");
+        lua_pushnil(L);
+        return 1;
+    }
+    const std::shared_ptr<Instance> parent = instance->Parent.lock();
+    if (!parent) {
+        lua_pushnil(L);
+        return 1;
+    }
+    auto* parentUserdata = static_cast<std::weak_ptr<Instance>*>(
+        lua_newuserdata(L, sizeof(std::weak_ptr<Instance>)));
+    new (parentUserdata) std::weak_ptr<Instance>(parent);
+    luaL_getmetatable(L, RCBN_INST_METATABLE);
+    lua_setmetatable(L, -2);
+    return 1;
+}
+
 int LuauEngine::instance_find_child_closure(lua_State* L) {
     ApiProfiler::Scope apiProfile("FindChild");
     // upvalue[1]はクロージャに渡されたself

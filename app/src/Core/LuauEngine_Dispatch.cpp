@@ -367,6 +367,7 @@ void LuauEngine::InitDispatchTable_Base() {
         return 1;
     };
     DispatchTable["Instance"]["FindChild"]   = getter_closure(instance_find_child_closure,   "FindChild");
+    DispatchTable["Instance"]["GetParent"]  = getter_closure(instance_get_parent_closure,  "GetParent");
     DispatchTable["Instance"]["GetChildren"] = getter_closure(instance_get_children_closure, "GetChildren");
     DispatchTable["Instance"]["WaitChild"]   = getter_closure(instance_wait_child_closure,   "WaitChild");
     DispatchTable["Instance"]["IsA"]         = getter_closure(instance_is_a_closure,         "IsA");

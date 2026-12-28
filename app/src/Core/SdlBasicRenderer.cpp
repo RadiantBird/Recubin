@@ -760,6 +760,9 @@ void SdlBasicRenderer::releaseResources() {
     if (m_selectionMaskFragmentShader) {
         SDL_ReleaseGPUShader(m_device, m_selectionMaskFragmentShader);
     }
+    if (m_highlightFillFragmentShader) {
+        SDL_ReleaseGPUShader(m_device, m_highlightFillFragmentShader);
+    }
     if (m_selectionOutlineVertexShader) {
         SDL_ReleaseGPUShader(m_device, m_selectionOutlineVertexShader);
     }
