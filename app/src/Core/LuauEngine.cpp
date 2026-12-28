@@ -255,10 +255,8 @@ std::string formatTableValue(lua_State* L, int valueIndex, int originalTostringI
 }
 } // namespace
 
-// Instance.new で生成したインスタンスの所有権を保持するストレージ。
-// Lua に渡す userdata は weak_ptr なので、未親付けかつ Luau が参照している間は
-// ここで強参照を保持する。親付け後はツリーが所有する。Luau 参照が無くなった
-// 未親付け Instance は手放して破棄する。
+// Luau の userdata は weak_ptr を持つため、参照中の Instance をここで保持する。
+// 最後の userdata が回収されたとき、または明示的に破棄・Pool へ返却されたときに手放す。
 static std::vector<std::shared_ptr<Instance>> s_ownedInstances;
 struct LuaInstanceRefState {
     int count = 0;
@@ -266,13 +264,6 @@ struct LuaInstanceRefState {
 };
 static std::unordered_map<Instance*, LuaInstanceRefState> s_luaInstanceRefs;
 static std::uint64_t s_nextLuaInstanceGeneration = 1;
-
-static int luaInstanceRefCount(Instance* identity) {
-    if (!identity) return 0;
-    auto it = s_luaInstanceRefs.find(identity);
-    if (it == s_luaInstanceRefs.end()) return 0;
-    return it->second.count;
-}
 
 static void retainOwnedInstance(const std::shared_ptr<Instance>& instance) {
     if (!instance) return;
@@ -328,26 +319,9 @@ static void releaseLuaInstanceRef(Instance* identity, std::uint64_t generation) 
             break;
         }
     }
-    if (owned && owned->Parent.expired()) {
+    if (owned) {
         dropOwnedInstance(identity);
     }
-}
-
-void LuauEngine::sweepOwnedInstances() {
-    auto& v = s_ownedInstances;
-    v.erase(std::remove_if(v.begin(), v.end(), [](const std::shared_ptr<Instance>& sp) {
-        // 破棄済み、親付け済み(ツリーが所有)、または Luau 参照が無い未親付けは手放す。
-        return !sp || !sp->Parent.expired() || luaInstanceRefCount(sp.get()) == 0;
-    }), v.end());
-}
-
-void LuauEngine::onInstanceUnparented(const std::shared_ptr<Instance>& instance) {
-    if (!instance) {
-        RCBN_ERROR("LuauEngine::onInstanceUnparented: Instance is null");
-        return;
-    }
-    if (luaInstanceRefCount(instance.get()) <= 0) return;
-    retainOwnedInstance(instance);
 }
 
 void LuauEngine::releaseOwnedInstances() {
@@ -905,7 +879,6 @@ int LuauEngine::instance_index(lua_State* L) {
 LuauEngine::LuauEngine() {
     L = luaL_newstate();
     RCBNScriptSignal::registerLuaState(L);
-    Instance::setUnparentedHook(&LuauEngine::onInstanceUnparented);
     // luaL_openlibs(L); // !! <Security issue> !!
     luaopen_base(L);
     luaopen_coroutine(L);
@@ -953,7 +926,6 @@ LuauEngine::LuauEngine() {
 }
 
 LuauEngine::~LuauEngine() {
-    Instance::setUnparentedHook(nullptr);
     if (L) {
         cancelAllTasks();
         // 閉じた VM へ lua_unref しないよう、先に生存登録を外してから lua_close する。
@@ -2629,8 +2601,7 @@ int LuauEngine::instance_destroy_closure(lua_State* L) {
     if (parent) {
         obj->setParent(nullptr);
     }
-    // Destroy は Luau 参照が残っていても所有を手放す。Parent=nil フックが
-    // 再保持していても、ここで明示的に解放する。
+    // Destroy は Luau 参照が残っていても所有を手放す。
     dropOwnedInstance(obj.get());
     invalidateLuaInstanceRefs(obj.get());
     return 0;
@@ -2803,6 +2774,7 @@ void LuauEngine::pushInstance(lua_State* L, const std::shared_ptr<Instance>& ins
     }
     new (userdata) LuaInstanceUserdata{std::weak_ptr<Instance>(inst), inst.get(), 0};
     userdata->generation = addLuaInstanceRef(inst.get());
+    retainOwnedInstance(inst);
     luaL_getmetatable(L, RCBN_INST_METATABLE);
     lua_setmetatable(L, -2);
 }
@@ -2849,8 +2821,6 @@ int LuauEngine::user_remove_tool_closure(lua_State* L) {
     auto tool = user->removeToolFromSlot(slot);
     if (!tool) { lua_pushnil(L); return 1; }
 
-    // ツリーからデタッチ済み。Luau が参照を保持できるよう所有権を retain してから返す
-    retainOwnedInstance(std::static_pointer_cast<Instance>(tool));
     pushInstanceUserdata(L, std::static_pointer_cast<Instance>(tool));
     return 1;
 }
@@ -3275,10 +3245,6 @@ int LuauEngine::instance_new_closure(lua_State* L) {
 
     if (!inst) { lua_pushnil(L); return 1; }
 
-    {
-        ApiProfiler::Scope ownedProfile("Instance.new/ownedInstances");
-        s_ownedInstances.push_back(inst);
-    }
     ApiProfiler::Scope userdataProfile("Instance.new/userdata");
     LuauEngine::pushInstance(L, inst);
     return 1;
@@ -3330,7 +3296,6 @@ int LuauEngine::instance_throw_closure(lua_State* L) {
         return 0;
     }
     if (engine->m_poolService.releaseObject(instance)) {
-        // setParent(nullptr) が unparent hook で s_ownedInstances へ戻すことがある。
         // 返却成功後は Pool だけが所有し、Luau 参照が残っていても二重保持しない。
         dropOwnedInstance(instance.get());
     }
@@ -3356,7 +3321,6 @@ int LuauEngine::instance_clone_closure(lua_State* L) {
     auto copy = obj_shared->cloneTree();
     if (!copy) { lua_pushnil(L); return 1; }
 
-    s_ownedInstances.push_back(copy);
     LuauEngine::pushInstance(L, copy);
 
     auto* engine = static_cast<LuauEngine*>(lua_callbacks(L)->userdata);
@@ -3639,7 +3603,6 @@ void LuauEngine::update(float deltaTime) {
     pollPathfindingRequests();
     pollProgramRequests();
     if (PathfindingService::IsBuildActive()) return;
-    sweepOwnedInstances(); // 毎フレーム、ツリーが所有済み/破棄済みの強参照を手放す
     if (m_haltRequested) return; // 安全対策による強制停止済み
 
     // task.delay/task.spawnのタスクを進める(m_system分岐は早期returnするため先に行う)

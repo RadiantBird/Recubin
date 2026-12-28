@@ -453,9 +453,6 @@ public:
     void resetSystemScripts();
     void update(float deltaTime);
 
-    // Instance.new/Clone が保持する強参照のうち、ツリー所有済み/破棄済みのものを解放する。
-    static void sweepOwnedInstances();
-
     void fireHeartbeat(float dt);
     void fireNetworkRoleChanged(NetworkRole oldRole, NetworkRole newRole);
     void fireChatMessage(ChatService* service, PeerId senderId, const std::string& text);
@@ -477,7 +474,6 @@ public:
     // 掴んでいる間は Instance を生かす。LuauEngine.cpp外(例: User::spawnCharacter)から
     // シグナル引数を組み立てる際にも使う。
     static void pushInstance(lua_State* L, const std::shared_ptr<Instance>& inst);
-    static void onInstanceUnparented(const std::shared_ptr<Instance>& instance);
     static void releaseOwnedInstances();
 
     void onGuiButtonActivated(GuiButton* btn);

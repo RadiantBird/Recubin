@@ -59,12 +59,12 @@ using SetterFunc = function<int(lua_State*, Instance*)>;
 | `executeWorkspaceScripts()` | Workspace 内の有効な Script をすべて実行 |
 | `setWorkspace(ws)` | Workspace を設定 |
 | `update(deltaTime)` | 待機中コルーチンを再開 |
-| `sweepOwnedInstances()` | Luau 参照が残る未親付け Instance を保持し、参照の無いものは手放す |
 
-Luau の Instance userdata は `weak_ptr` のままにする。`Instance.new` / `Clone` や
-スクリプトが掴んだ参照は、`Parent = nil` のあとも userdata が生きている間は
-エンジンが強参照を保持する。`Destroy` と `lua_newuserdatadtor` の destructor では
-その保持を外す。Luau は metatable の `__gc` を呼ばない。
+Luau の Instance userdata は `weak_ptr` のままにする。userdata を作るとき、エンジンは
+その Instance 自身を強参照で保持し、`Parent = nil` の親が子を解放しても、子の userdata
+が生きている間は子を使えるようにする。最後の userdata destructor で保持を外す。
+`Destroy` は明示的な破棄としてこの保持を無効にする。Luau は metatable の `__gc` を呼ばないため、
+`lua_newuserdatadtor` の destructor が参照数を戻す。
 
 ## DispatchTable の構造
 

@@ -10,8 +10,6 @@
 #include <memory>
 
 namespace {
-Instance::UnparentedHook g_unparentedHook = nullptr;
-
 struct SpatialPose {
     Spatial* spatial;
     CFrame world;
@@ -187,14 +185,6 @@ void Instance::setParent(std::shared_ptr<Instance> newParent) {
         ApiProfiler::Scope profile("setParent/restoreSpatial");
         restoreSpatialTree(savedSpatialPoses);
     }
-
-    if (!newParent && g_unparentedHook) {
-        if (auto self = weak_from_this().lock()) g_unparentedHook(self);
-    }
-}
-
-void Instance::setUnparentedHook(UnparentedHook hook) {
-    g_unparentedHook = hook;
 }
 
 Instance* Instance::findFirstAncestorWorkspace() {
