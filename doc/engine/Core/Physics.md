@@ -49,6 +49,21 @@ Weld assembly の body 原点と member のワールド CFrame は別概念で�
 
 Box3D worldは内蔵スケジューラを使用する。worker数は論理プロセッサ数の半分を目安に、呼び出し元threadを含む2〜4へ制限する（単一論理プロセッサでは1）。Box3Dの推奨どおり効率コアやSMTを無制限に使用せず、小規模sceneのtask scheduling overheadを抑える。
 
+## Joint 生成失敗
+
+Rope、Spring、PrismaticConstraint、Rod、BallSocket、Motor、Motor6D の
+Box3D joint 生成が失敗した場合、制約の型とパス、両端点のパスと body ID を報告する。
+同じ端点・body・Attachment・設定での生成は失敗状態が続く間は再試行しない。
+設定が連続して変化する場合も、失敗が続くと再試行間隔を最大1秒まで延ばす。
+成功時には間隔をリセットする。
+入力変更、無効化と再有効化、Workspace の離脱と再登録で再試行できる。
+body の生成待ちは joint 生成失敗として記録しない。Weld で同じ body に属する
+端点には従来どおり論理 handle を割り当てる。
+
+失敗記録は制約を弱参照し、制約の破棄、解除、または物理 world のクリア時に除去する。
+回帰テスト `--joint-creation-failure-regression` は world 単位で生成失敗を注入し、
+反復更新、入力変更、無効化、body 再構築、共有 body を確認する。
+
 `syncAllCubes()`はBodyEntryに保持した共有body状態を使い、Cubeごとの全Body再検索を行わない。単独Anchored Cubeは最後にnative bodyへ送ったworld CFrameと現在値が同一ならBox3Dへのtarget transform更新を省略する。親Spatialの移動等でworld CFrameが変わった場合は次の同期で更新する。Weld共有bodyとdynamic bodyは従来どおりnative bodyを正としてmember姿勢を反映する。
 
 連続移動の kinematic target は固定ステップのコールバック後、Humanoid の接地判定前に適用する。移動中の姿勢は native body から読み戻し、最後のステップの次で並進・角速度を止める。支持面の shape cast は Box3D の接触点速度を返す。Humanoid の支持点反力・床相対慣性制御は `RCBN_BETA_CHARACTER_INERTIA=1` で有効化する（既定1）。動的足場が下から支えられている場合は `isSupportedFromBelow()` によりキャラクター側の沈み込み・歩行減衰を防ぎつつ、足場への反力は足場単体の点有効質量でスケーリングしてフリングを防止する。

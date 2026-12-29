@@ -145,6 +145,8 @@ public:
     virtual void createBallSocket(const std::shared_ptr<BallSocket>& ballSocket) = 0;
     virtual void createNoCollision(const std::shared_ptr<NoCollision>& noCollision) = 0;
     virtual void removeConstraint(const std::shared_ptr<Instance>& constraint) = 0;
+    // A failed native creation may be suppressed until its inputs change.
+    virtual bool constraintCreationBlocked(const std::shared_ptr<Instance>&) { return false; }
     virtual void updateConstraint(const std::shared_ptr<Instance>& constraint) = 0;
 
     virtual bool raycast(

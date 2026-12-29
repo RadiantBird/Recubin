@@ -67,6 +67,8 @@
 #include <Instances/QuaternionValue.hpp>
 #include <Core/BaseCubeBvh.hpp>
 #include <random>
+#include <chrono>
+#include <thread>
 #include <Instances/Decal.hpp>
 #include <Instances/Texture.hpp>
 #include <Instances/MaterialService.hpp>
@@ -8000,6 +8002,145 @@ int runBox3DHullRegression() {
     std::cout << "[Box3DHullRegression] failures=" << failures
               << " result=" << (failures == 0 ? "PASS" : "FAIL") << '\n';
     return failures == 0 ? 0 : 1;
+}
+
+int runJointCreationFailureRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[JointCreationFailure] "
+                  << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+    bool failCreation = true;
+    std::unordered_map<const Instance*, int> attempts;
+    Physics physics([&](const Instance& constraint) {
+        ++attempts[&constraint];
+        return failCreation;
+    });
+    physics.init();
+    auto workspace = std::make_shared<Workspace>();
+    workspace->Name = "JointFailureWorkspace";
+    workspace->Gravity = {};
+    workspace->setPhysicsEngine(&physics);
+    auto first = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
+    auto second = std::make_shared<Cube>(Vector3(4, 0, 0), Vector3(1, 1, 1));
+    auto third = std::make_shared<Cube>(Vector3(8, 0, 0), Vector3(1, 1, 1));
+    first->Name = "First";
+    second->Name = "Second";
+    third->Name = "Third";
+    first->Anchored = true;
+    workspace->addChild(first);
+    workspace->addChild(second);
+    workspace->addChild(third);
+
+    auto rope = std::make_shared<Rope>();
+    auto spring = std::make_shared<Spring>();
+    auto prism = std::make_shared<PrismaticConstraint>();
+    auto rod = std::make_shared<Rod>();
+    auto socket = std::make_shared<BallSocket>();
+    auto motor = std::make_shared<Motor>();
+    auto motor6d = std::make_shared<Motor6D>();
+    std::vector<std::shared_ptr<PhysicsConstraint>> constraints{
+        rope, spring, prism, rod, socket, motor, motor6d
+    };
+    for (const auto& constraint : constraints) {
+        constraint->Name = constraint->getClassName();
+        workspace->addChild(constraint);
+        constraint->setCubes(first, second);
+    }
+
+    workspace->setPhysicsEnabled(false);
+    for (int i = 0; i < 3; ++i)
+        physics.update(*workspace, 0.0f);
+    expect(attempts.empty() && !physics.hasBody(*first) && !physics.hasBody(*second),
+           "waiting for bodies does not attempt native joints");
+    workspace->setPhysicsEnabled(true);
+    physics.update(*workspace, 0.0f);
+    for (int i = 0; i < 5; ++i)
+        physics.update(*workspace, 0.0f);
+    for (const auto& constraint : constraints) {
+        expect(attempts[constraint.get()] == 1 && !constraint->getConstraintHandle(),
+               "unchanged failed joint is attempted once");
+    }
+    for (int i = 0; i < 5; ++i) {
+        motor->setCubes(first, second);
+        motor->setCube0(first);
+        motor->setCube1(second);
+        physics.update(*workspace, 0.0f);
+    }
+    expect(attempts[motor.get()] == 1 && !motor->getConstraintHandle(),
+           "reassigning identical endpoints preserves failure suppression");
+    const int animatedBefore = attempts[motor6d.get()];
+    for (int i = 1; i <= 20; ++i) {
+        motor6d->Transform.Position.x = static_cast<float>(i);
+        physics.update(*workspace, 0.0f);
+    }
+    expect(attempts[motor6d.get()] > animatedBefore &&
+               attempts[motor6d.get()] < animatedBefore + 20,
+           "changing animation targets are retried with backoff");
+    motor->setEnabled(false);
+    motor->setEnabled(true);
+    physics.update(*workspace, 0.0f);
+    physics.update(*workspace, 0.0f);
+    expect(attempts[motor.get()] == 2, "disable and enable permits a new attempt");
+
+    // Allow the maximum backoff to expire before checking recovery.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    failCreation = false;
+    rope->MaxDistance = 6.0f;
+    spring->FreeLength = 6.0f;
+    prism->Axis = Vector3(1, 0, 0);
+    rod->setCube1(third);
+    socket->AngularXMode = BallSocketAngularMode::Locked;
+    motor->Axis = Vector3(0, 1, 0);
+    motor6d->Frequency = 12.0f;
+    physics.update(*workspace, 0.0f);
+    physics.update(*workspace, 0.0f);
+    for (const auto& constraint : constraints) {
+        expect(static_cast<bool>(constraint->getConstraintHandle()),
+               "changed inputs recover the native joint");
+    }
+
+    // Rebuilding a welded body recreates existing joints directly in Box3D.
+    failCreation = true;
+    const int beforeRebuild = attempts[motor.get()];
+    auto weld = std::make_shared<Weld>(second, third);
+    weld->Name = "RebuildWeld";
+    workspace->addChild(weld);
+    physics.update(*workspace, 0.0f);
+    const int afterRebuild = attempts[motor.get()];
+    for (int i = 0; i < 5; ++i)
+        physics.update(*workspace, 0.0f);
+    expect(afterRebuild > beforeRebuild && attempts[motor.get()] == afterRebuild &&
+               !motor->getConstraintHandle(),
+           "direct recreation failure is suppressed on subsequent updates");
+    failCreation = false;
+    motor->Axis = Vector3(0, 0, 1);
+    physics.update(*workspace, 0.0f);
+    expect(static_cast<bool>(motor->getConstraintHandle()),
+           "direct recreation failure recovers after input changes");
+
+    failCreation = true;
+    motor->Axis = Vector3(1, 0, 0);
+    physics.update(*workspace, 0.0f);
+    expect(!motor->getConstraintHandle(), "changed motor can fail again");
+    failCreation = false;
+    physics.recreateActor(first);
+    physics.update(*workspace, 0.0f);
+    expect(static_cast<bool>(motor->getConstraintHandle()),
+           "replacement body permits recovery");
+
+    auto sharedRope = std::make_shared<Rope>(second, third);
+    sharedRope->Name = "SharedBodyRope";
+    workspace->addChild(sharedRope);
+    physics.update(*workspace, 0.0f);
+    expect(physics.sharesBody(*second, *third) &&
+               static_cast<bool>(sharedRope->getConstraintHandle()) &&
+               attempts[sharedRope.get()] == 0,
+           "shared-body constraint uses a logical handle without native creation");
+    physics.clearCubes();
+    workspace->setPhysicsEngine(nullptr);
+    return failures ? 1 : 0;
 }
 
 int runConstraintRebindRegression() {
@@ -22876,6 +23017,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--animation-clip-regression", runAnimationClipRegression),
         REG("--character-rig-v2", runAnimationClipRegression),
         REG("--motor6d-gyro-regression", runMotor6DGyroRegression),
+        REG("--joint-creation-failure-regression", runJointCreationFailureRegression),
         REG("--ragdoll-motor-recovery-regression", runRagdollMotorRecoveryRegression),
         REG("--character-hover-regression", runCharacterHoverRegression),
 #if defined(RCBN_BETA_CHARACTER_INERTIA) && RCBN_BETA_CHARACTER_INERTIA

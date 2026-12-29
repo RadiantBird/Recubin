@@ -122,9 +122,11 @@ bool IPhysicsBackend::shapeCastBox(
     return false;
 }
 
-Physics::Physics()
+Physics::Physics() : Physics(std::function<bool(const Instance&)>{}) {}
+
+Physics::Physics(std::function<bool(const Instance&)> failJointCreation)
     : m_backendType(s_requestedBackend) {
-    m_backend = std::make_unique<Box3DPhysicsBackend>(this);
+    m_backend = std::make_unique<Box3DPhysicsBackend>(this, std::move(failJointCreation));
 }
 
 Physics::~Physics() = default;
@@ -288,7 +290,9 @@ void Physics::reconcileConstraints(Workspace& workspace) {
 
     for (const auto& value : constraints) {
         if (!std::static_pointer_cast<PhysicsConstraint>(value)->Enabled) {
-            if (m_constraintBindings.contains(value.get())) m_backend->removeConstraint(value);
+            if (m_constraintBindings.contains(value.get()) ||
+                m_backend->constraintCreationBlocked(value))
+                m_backend->removeConstraint(value);
             workspace.unregisterConstraint(value.get());
             m_constraintBindings.erase(value.get());
             continue;
@@ -387,7 +391,9 @@ void Physics::reconcileConstraints(Workspace& workspace) {
             m_backend->hasBody(*cube1);
 
         if (!bodiesOwned) {
-            if (handle) m_backend->removeConstraint(value);
+            if (handle || m_constraintBindings.contains(value.get()) ||
+                (!endpointsInWorkspace && m_backend->constraintCreationBlocked(value)))
+                m_backend->removeConstraint(value);
             m_constraintBindings.erase(value.get());
             if (endpointsInWorkspace) {
                 // body が同じ update のpending flushで作成される場合がある。
@@ -426,6 +432,8 @@ void Physics::reconcileConstraints(Workspace& workspace) {
         }
         current.axis = axis;
 
+        const bool creationBlocked = !handle &&
+            m_backend->constraintCreationBlocked(value);
         const bool bindingFinite =
             finiteVector(current.localFrame0.Position) &&
             finiteQuaternion(current.localFrame0.Rotation) &&
@@ -442,6 +450,7 @@ void Physics::reconcileConstraints(Workspace& workspace) {
         m_invalidBindingWarnings.erase(value.get());
 
         if (!handle) {
+            if (creationBlocked) continue;
             workspace.registerConstraint(value);
             m_constraintBindings[value.get()] = current;
             continue;
