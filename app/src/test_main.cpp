@@ -1836,6 +1836,107 @@ int runToolWeldReequipRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+static int runScriptOwnedDestroyRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[ScriptOwnedDestroy] " << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto runCase = [&](bool destroyTool, bool equipBeforeCharacterDestroy) {
+        auto system = std::make_shared<System>();
+        auto workspace = std::make_shared<Workspace>();
+        auto user = std::make_shared<User>(std::make_unique<NullInputBackend>());
+        system->addChild(workspace);
+        system->addChild(user);
+        user->initializeInventory();
+        user->spawnCharacter(system.get(), workspace.get());
+        auto character = user->character;
+        expect(character && user->humanoid, "Character and Humanoid are initialized");
+        if (!character || !user->humanoid) return;
+        workspace->addChild(character);
+        user->setCharacterFromScript(character);
+        workspace->initPhysics();
+        auto* physics = workspace->getPhysicsEngine();
+        physics->update(*workspace, 1.0f / 60.0f);
+
+        std::shared_ptr<Tool> tool;
+        std::shared_ptr<Weld> grip;
+        int slot = -1;
+        if (destroyTool || equipBeforeCharacterDestroy) {
+            auto invalidTool = std::make_shared<Tool>("MissingHandleTool");
+            const int invalidSlot = user->addToolToSlot(invalidTool);
+            const bool invalidEquipped = invalidSlot >= 0 && user->selectToolSlot(invalidSlot + 1);
+            expect(!invalidEquipped && !user->currentTool && !invalidTool->Equipped &&
+                       invalidTool->Parent.lock() == user->Inventory &&
+                       user->getToolInSlot(invalidSlot) == invalidTool,
+                   "Failed grip creation returns Tool to its slot");
+            if (invalidSlot >= 0) user->removeToolFromSlot(invalidSlot);
+            tool = std::make_shared<Tool>("ProbeTool");
+            auto handle = std::make_shared<BaseCube>(Vector3(0, 5, 0), Vector3(1, 1, 1));
+            handle->Name = "Handle";
+            tool->addChild(handle);
+            tool->Handle = handle;
+            slot = user->addToolToSlot(tool);
+            const bool equipped = slot >= 0 && user->selectToolSlot(slot + 1);
+            grip = user->m_toolWeld;
+            expect(equipped && user->currentTool == tool && tool->Equipped && grip,
+                   "Tool is equipped with a grip");
+            if (!equipped || !grip) return;
+            const bool unequipped = user->selectToolSlot(slot + 1);
+            expect(unequipped && !user->currentTool && !tool->Equipped &&
+                       tool->Parent.lock() == user->Inventory && user->getToolInSlot(slot) == tool,
+                   "Unequip returns Tool to Inventory and preserves slot");
+            const bool reequipped = user->selectToolSlot(slot + 1);
+            grip = user->m_toolWeld;
+            expect(reequipped && user->currentTool == tool && tool->Equipped && grip,
+                   "Tool can be equipped again");
+            if (!reequipped || !grip) return;
+        } else {
+            expect(user->getControlMode() == User::ControlMode::Character,
+                   "User is in Character control mode");
+        }
+
+        auto script = std::make_shared<Script>();
+        script->Name = "OwnedDestroyProbe";
+        script->Source = destroyTool
+            ? "workspace.PlayerCharacter.ProbeTool:Destroy()"
+            : "workspace.PlayerCharacter:Destroy()";
+        workspace->addChild(script);
+        LuauEngine engine;
+        engine.setWorkspace(workspace);
+        std::cout << "[ScriptOwnedDestroy] " << script->Source << '\n';
+        expect(engine.execute(*script), "Luau Destroy executes");
+        expect(destroyTool ? tool->Parent.expired() : character->Parent.expired(),
+               "Destroyed instance is unparented");
+        auto checkState = [&]() {
+            if (destroyTool) {
+                expect(!user->currentTool && !tool->Equipped && user->currentSlotIndex == -1,
+                       "Equipment state is cleared");
+                expect(!user->getToolInSlot(slot), "Tool slot is cleared");
+                expect(!user->m_toolWeld && grip->Parent.expired(), "ToolGrip is removed");
+            } else {
+                expect(!user->character && !user->humanoid, "User character references are cleared");
+                expect(user->getControlMode() == User::ControlMode::Free, "User returns to Free control mode");
+                if (equipBeforeCharacterDestroy) {
+                    expect(!user->currentTool && !tool->Equipped && !user->m_toolWeld &&
+                               grip->Parent.expired(),
+                           "Character destruction clears equipped Tool and grip");
+                }
+            }
+        };
+        checkState();
+        physics->update(*workspace, 1.0f / 60.0f);
+        std::cout << "[ScriptOwnedDestroy] After physics update\n";
+        checkState();
+    };
+
+    runCase(true, false);
+    runCase(false, false);
+    runCase(false, true);
+    return failures == 0 ? 0 : 1;
+}
+
 int runToolRespawnRegression() {
     auto system = std::make_shared<System>();
     auto workspace = std::make_shared<Workspace>();
@@ -1878,12 +1979,16 @@ int runToolRespawnRegression() {
     };
 
     int failures = 0;
+    const auto previousMode = user->getControlMode();
     expect(workspace->getPhysicsEngine()->hasBody(*handle) &&
            workspace->getPhysicsEngine()->sharesBody(*handle, *member),
            "死亡前の装備Toolがcompound actorを持つ", failures);
 
     user->respawnCharacter();
     auto newCharacter = user->character;
+
+    expect(user->getControlMode() == previousMode,
+           "respawnで操作モードを維持する", failures);
 
     expect(newCharacter && newCharacter != oldCharacter,
            "respawnで新しいcharacterが生成される", failures);
@@ -3696,6 +3801,105 @@ int runSeatNetworkRegression() {
     expect(seatWeldRemoved, "standUp removes SeatWeld instance");
     expect(velocity.y >= humanoid->JumpPower - 0.1f, "standUp applies upward hop velocity");
     return failures;
+}
+
+static int runSeatDestroyRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[SeatDestroy] " << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    enum class Case {
+        DestroyHumanoid,
+        DestroySeat,
+        UnparentCharacter,
+        UnparentSeat,
+        ReparentWithinWorkspace
+    };
+    auto runCase = [&](Case testCase) {
+        auto workspace = std::make_shared<Workspace>();
+        workspace->Gravity = {};
+        workspace->initPhysics();
+        auto character = std::make_shared<Model>();
+        character->Name = "DestroyCharacter";
+        auto root = std::make_shared<Cube>(Vector3(0, 1, 0), Vector3(2, 2, 2));
+        root->Name = "Root";
+        character->addChild(root);
+        auto humanoid = std::make_shared<Humanoid>();
+        humanoid->Name = "Humanoid";
+        character->addChild(humanoid);
+        humanoid->resolveParts(character.get());
+        workspace->addChild(character);
+        auto seat = std::make_shared<Seat>(Vector3(0, 0, 0), Vector3(2, 1, 2));
+        seat->Name = "DestroySeat";
+        workspace->addChild(seat);
+        auto* physics = workspace->getPhysicsEngine();
+        physics->update(*workspace, 1.0f / 60.0f);
+        seat->sit(humanoid);
+        const auto hasSeatWeld = [&]() {
+            return std::any_of(workspace->getChildren().begin(), workspace->getChildren().end(),
+                [](const auto& entry) { return entry.second && entry.second->Name == "SeatWeld"; });
+        };
+        expect(humanoid->isSeated() && seat->isOccupied() && hasSeatWeld(),
+               "setup creates a seated Humanoid and SeatWeld");
+        if (!humanoid->isSeated() || !seat->isOccupied() || !hasSeatWeld()) return;
+
+        auto script = std::make_shared<Script>();
+        script->Name = "SeatDestroyProbe";
+        switch (testCase) {
+        case Case::DestroyHumanoid:
+            script->Source = "workspace.DestroyCharacter.Humanoid:Destroy()";
+            break;
+        case Case::DestroySeat:
+            script->Source = "workspace.DestroySeat:Destroy()";
+            break;
+        case Case::UnparentCharacter:
+            script->Source = "workspace.DestroyCharacter.Parent = nil";
+            break;
+        case Case::UnparentSeat:
+            script->Source = "workspace.DestroySeat.Parent = nil";
+            break;
+        case Case::ReparentWithinWorkspace: {
+            auto container = std::make_shared<Model>();
+            container->Name = "SeatContainer";
+            workspace->addChild(container);
+            script->Source = "workspace.DestroySeat.Parent = workspace.SeatContainer";
+            break;
+        }
+        }
+        workspace->addChild(script);
+        LuauEngine engine;
+        engine.setWorkspace(workspace);
+        std::cout << "[SeatDestroy] " << script->Source << '\n';
+        expect(engine.execute(*script), "Luau hierarchy change executes");
+        if (testCase == Case::ReparentWithinWorkspace) {
+            expect(humanoid->isSeated() && seat->isOccupied() && hasSeatWeld(),
+                   "Seat reparented within Workspace remains seated");
+            return;
+        }
+        if (testCase == Case::DestroyHumanoid) {
+            expect(humanoid->Parent.expired(), "Destroyed Humanoid is unparented");
+        } else if (testCase == Case::UnparentCharacter) {
+            expect(character->Parent.expired(), "Character is unparented");
+        } else {
+            expect(seat->Parent.expired(), "Seat is unparented");
+        }
+        expect(!hasSeatWeld(), "SeatWeld is removed");
+        expect(!seat->isOccupied(), "Seat is unoccupied");
+        expect(!humanoid->isSeated(), "Humanoid is no longer seated");
+        physics->update(*workspace, 1.0f / 60.0f);
+        expect(!hasSeatWeld(), "SeatWeld remains removed after physics update");
+        expect(!seat->isOccupied(), "Seat remains unoccupied after physics update");
+        expect(!humanoid->isSeated(), "Humanoid remains unseated after physics update");
+    };
+
+    runCase(Case::DestroyHumanoid);
+    runCase(Case::DestroySeat);
+    runCase(Case::UnparentCharacter);
+    runCase(Case::UnparentSeat);
+    runCase(Case::ReparentWithinWorkspace);
+    return failures == 0 ? 0 : 1;
 }
 
 int runCharacterTickControlRegression() {
@@ -22493,6 +22697,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--shadow-mode-regression", runShadowModeRegression),
         REG("--humanoid-rig-collision-regression", runHumanoidRigCollisionRegression),
         REG("--seat-network-regression", runSeatNetworkRegression),
+        REG("--seat-destroy-regression", runSeatDestroyRegression),
         REG("--network-avatar-regression", runNetworkAvatarRegression),
         REG("--character-tick-control-regression", runCharacterTickControlRegression),
         REG("--physical-file-instance-regression", runPhysicalFileInstanceRegression),
@@ -22518,6 +22723,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--tool-weld-regression", runToolWeldRegression),
         REG("--tool-weld-reequip-regression", runToolWeldReequipRegression),
         REG("--tool-respawn-regression", runToolRespawnRegression),
+        REG("--script-owned-destroy-regression", runScriptOwnedDestroyRegression),
         REG("--inventory-tool-sync-regression", runInventoryToolSyncRegression),
         REG("--humanoid-part-ref-regression", runHumanoidPartRefRegression),
         REG("--security-regression", runSecurityRegression),

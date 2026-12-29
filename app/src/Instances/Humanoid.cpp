@@ -830,6 +830,20 @@ static const bool s_humanoidRegistered = []{
 Humanoid::Humanoid() : Instance("Humanoid"), Died(std::make_shared<RCBNScriptSignal>()),
     KeyframeReached(std::make_shared<RCBNScriptSignal>()) {}
 
+void Humanoid::onAncestorChanged() {
+    if (m_seated) {
+        auto seat = m_seat.lock();
+        Instance* humanoidWorkspace = findFirstAncestorWorkspace();
+        Instance* seatWorkspace = seat ? seat->findFirstAncestorWorkspace() : nullptr;
+        Instance* weldWorkspace = m_seatWeld ? m_seatWeld->findFirstAncestorWorkspace() : nullptr;
+        if (!humanoidWorkspace || !seat || humanoidWorkspace != seatWorkspace ||
+            weldWorkspace != humanoidWorkspace) {
+            standUp(nullptr);
+        }
+    }
+    Instance::onAncestorChanged();
+}
+
 bool Humanoid::IsA(std::string className) {
     if (className == "Humanoid") return true;
     return Instance::IsA(className);

@@ -1751,3 +1751,30 @@
 - `c48538d^` の GLFW 版はカーソル無効モードと raw mouse motion、擬似カーソルを使っていた。SDL 版は捕捉前の位置を記録し、相対入力中はワープせず、通常の解除直前に開始位置へ一度復元する。フォーカス喪失時は復元しない。
 - 一時診断は削除済み。実 Studio のログでは relative mode と非表示化は確認できたが、ドラッグ中の OS 座標推移は未確認。今回の修正後の Studio 実画面も未確認。
 - `RecubinTest` を Windows/MSVC xmake でビルドし `--active-camera-regression` が成功。開始位置、復元順序、連続入力、フォーカス喪失を検証。`git diff --check` 成功。全回帰は未実行。既存の `assets/scenes/test_scene.yaml` 変更を保持。
+
+## 2026-12-29 Issue #14 実機検証
+
+- app/src/test_main.cpp に --seat-destroy-regression を追加。Windows/MSVC Release、Box3D、Luau の Destroy() で Humanoid と Seat をそれぞれ破棄した。
+- 両ケースで親解除は成功したが、SeatWeld、占有、着席状態は直後と次の物理更新後にも残り、回帰テストは失敗。検証中は状態を観測するため両オブジェクトの C++ 強参照を保持した。Seat 破棄後には Workspace 境界を跨ぐ Weld の警告も発生した。
+- RecubinTest ビルド、既存 --seat-network-regression、git diff --check は成功。GCC 構文検査は Windows/MSVC 依存のため省略。製品コードは未変更。
+- 次は親解除時の着席解除と Weld の寿命を設計し、追加したテストで修正を確認する。
+
+## 2026-12-29 Issue #14 修正
+
+- Humanoid と Seat の祖先変更時に Workspace 所属の不一致を検出し、standUp(nullptr) で SeatWeld と着席状態を解除する。Seat は BaseCube の body 登録解除前に処理する。
+- Windows/MSVC Release の RecubinTest ビルド、--seat-destroy-regression（Destroy、Parent=nil、同一 Workspace 内の再親付け）、--seat-network-regression、git diff --check が成功。
+- GCC 構文検査は Windows/MSVC 依存のため省略。Studio 実画面と全回帰は未実施。ユーザーの test_scene.yaml 変更を保持。
+- 別調査で Tool の装備中 Destroy と User.Character の Destroy が類似候補として判明。実機再現は未実施。次は各候補の寿命と再現テストを確認する。
+
+## 2026-12-29 Tool / User.Character Destroy 実機検証
+
+- test_main.cpp に --script-owned-destroy-regression を追加。実際に Tool を装備し、Luau で Tool と Character を別々に Destroy した。
+- Windows/MSVC Release ビルド成功。両方で親解除後も不整合が残り、次の Box3D 更新後も継続。Tool は currentTool、Equipped、スロット、ToolGrip が残り、境界を跨ぐ Constraint 警告が発生。Character は User の参照と Character モードが残った。
+- テストでは状態観測用に強参照を保持。製品コードは未変更。次は所有参照の解除方針を決め、専用テストを用いて修正する。
+
+## 2026-12-29 Tool / User.Character Destroy 修正
+
+- Model が User を弱参照し、Character の Workspace 離脱時に User の参照と操作状態を解除する。Tool は Inventory / Character から離れた際に装備参照、スロット、Grip を解除する。
+- 装備とリスポーンは直接再親付けする。通常 despawn は所有通知を解除して操作モードを維持し、装備失敗時は Tool を Inventory に戻す。
+- Windows/MSVC Release RecubinTest ビルド成功。--script-owned-destroy-regression、--tool-respawn-regression、--tool-weld-reequip-regression、--seat-destroy-regression 成功。装備失敗・再装備・装備中 Character Destroy も確認。
+- GCC 構文検査は Windows/MSVC 依存のため省略。Studio 実画面、ネットワーク実セッション、全回帰は未実施。

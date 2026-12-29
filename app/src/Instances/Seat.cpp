@@ -44,6 +44,15 @@ void Seat::init() {
     setNativeTouchObserved(true);
 }
 
+void Seat::onAncestorChanged() {
+    if (auto occupant = m_occupant.lock()) {
+        if (occupant->isSeated() && occupant->findFirstAncestorWorkspace() != findFirstAncestorWorkspace()) {
+            occupant->standUp(nullptr);
+        }
+    }
+    BaseCube::onAncestorChanged();
+}
+
 void Seat::sit(std::shared_ptr<Humanoid> humanoid) {
     Instance* wsRaw = findFirstAncestorWorkspace();
     Physics* physics = wsRaw ? static_cast<Workspace*>(wsRaw)->getPhysicsEngine() : nullptr;
