@@ -66,6 +66,8 @@ public:
     static std::function<void(BaseCube*, BaseCube*)> s_touchEndCallback;
 
     Physics();
+    // Allows a test to fail selected native joint creations in one world.
+    explicit Physics(std::function<bool(const Instance&)> failJointCreation);
     ~Physics();
 
     static bool configureBackendFromCommandLine(int argc, char* argv[]);

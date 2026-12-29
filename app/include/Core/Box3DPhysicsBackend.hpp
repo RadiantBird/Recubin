@@ -8,10 +8,13 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <functional>
+#include <chrono>
 
 class Physics;
 class Force;
 class LiquidCube;
+class Attachment;
 
 class Box3DPhysicsBackend final : public IPhysicsBackend {
 private:
@@ -128,6 +131,25 @@ private:
     // BodyEntry values for every body.
     std::vector<ForceBodyState> m_forceBodyStates;
     std::vector<ConstraintEntry> m_constraints;
+    struct JointInputs {
+        const BaseCube* cube0 = nullptr;
+        const BaseCube* cube1 = nullptr;
+        std::uint64_t body0 = 0;
+        std::uint64_t body1 = 0;
+        const Attachment* attachment0 = nullptr;
+        const Attachment* attachment1 = nullptr;
+        CFrame frame0;
+        CFrame frame1;
+        std::vector<std::uint32_t> settings;
+    };
+    struct JointFailure {
+        std::weak_ptr<Instance> constraint;
+        JointInputs inputs;
+        unsigned int consecutiveFailures = 0;
+        std::chrono::steady_clock::time_point retryAfter;
+    };
+    std::unordered_map<Instance*, JointFailure> m_jointFailures;
+    std::function<bool(const Instance&)> m_failJointCreation;
     std::vector<YawForceDiagnostic> m_yawForceDiagnostics;
     std::vector<NoCollisionEntry> m_noCollisionEntries;
     bool m_batchCreatingConstraints = false;
@@ -216,16 +238,21 @@ private:
     void recreateConstraintsFor(const std::set<BaseCube*>& cubes);
     PhysicsConstraintHandle allocateLogicalConstraintHandle();
     ConstraintEntry* findConstraint(const std::shared_ptr<Instance>& constraint);
+    JointInputs jointInputs(const std::shared_ptr<Instance>& constraint) const;
+    b3JointId createNativeJoint(const std::shared_ptr<Instance>& constraint,
+                                const std::function<b3JointId()>& create);
     void clearConstraintHandle(Instance& constraint);
     void createPendingConstraints(Workspace& workspace);
     static CubePair normalizePair(const BaseCube* first, const BaseCube* second);
 
 public:
-    explicit Box3DPhysicsBackend(Physics* facade);
+    explicit Box3DPhysicsBackend(Physics* facade,
+        std::function<bool(const Instance&)> failJointCreation = {});
     ~Box3DPhysicsBackend() override;
 
     bool init() override;
     bool isAvailable() const override;
+    bool constraintCreationBlocked(const std::shared_ptr<Instance>& constraint) override;
     PhysicsBackendType getType() const override;
 
     void update(Workspace& workspace, float dt) override;
