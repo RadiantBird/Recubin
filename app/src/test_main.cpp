@@ -10523,6 +10523,128 @@ int runAssetPathRegression() {
         verifyPackageOutputFailure("README.txt",
                                    "packager rejects README.txt output failure");
 
+        // FragmentShaderFile determines the dependency type even when the source
+        // is absolute or has an extension outside the editor's file filter.
+        const auto shaderSourceDir = tempRoot / "external-shaders";
+        std::filesystem::create_directories(shaderSourceDir, ec);
+        Packager::Config shaderConfig = packageConfig;
+        shaderConfig.gameName = "ShaderPackage";
+        shaderConfig.scenePath = "shader-fixture.yaml";
+#ifdef __APPLE__
+        const auto shaderPackageRoot = tempRoot / "package-output/ShaderPackage.app/Contents/Resources";
+#else
+        const auto shaderPackageRoot = tempRoot / "package-output/ShaderPackage";
+#endif
+        const auto writeShaderScene = [&](const std::filesystem::path& source, bool sharePath = false) {
+            YAML::Node scene = YAML::Load(
+                "recubin: {type: scene, version: 0}\n"
+                "Root:\n  ClassName: System\n  Children:\n"
+                "    - ClassName: PostEffect\n      Properties: {Type: 7}\n");
+            scene["Root"]["Children"][0]["Properties"]["FragmentShaderFile"] =
+                AssetPath::toStored(source);
+            if (sharePath) {
+                scene["Root"]["Properties"]["Texture"] = AssetPath::toStored(source);
+            }
+            YAML::Emitter output;
+            output << scene;
+            std::ofstream(shaderConfig.scenePath, std::ios::binary) << output.c_str();
+        };
+        for (const char* extension : {".frag", ".fs", ".glsl", ".shader"}) {
+            const auto source = shaderSourceDir / (std::string("absolute") + extension);
+            std::ofstream(source, std::ios::binary) << "fragment source";
+            writeShaderScene(source);
+            const bool shaderPackaged = Packager::package(shaderConfig, [](const std::string&) {});
+            const std::string expectedPath = std::string("assets/effects/absolute") + extension;
+            const std::string shaderScene = FileLoader::readText(AssetPath::toStored(
+                std::filesystem::relative(shaderPackageRoot / "assets/scenes/ShaderPackage.rcbn", tempRoot)));
+            expect(shaderPackaged && std::filesystem::is_regular_file(shaderPackageRoot / expectedPath) &&
+                       shaderScene.find("FragmentShaderFile: " + expectedPath) != std::string::npos,
+                   "packager relocates absolute fragment shaders to assets/effects and rewrites the scene");
+        }
+        for (const char* extension : {".frag", ".fs", ".glsl"}) {
+            const auto missing = shaderSourceDir / (std::string("missing") + extension);
+            writeShaderScene(missing);
+            std::vector<std::string> logs;
+            const bool result = Packager::package(shaderConfig, [&logs](const std::string& message) {
+                logs.push_back(message);
+            });
+            const bool reported = std::any_of(logs.begin(), logs.end(), [&](const std::string& message) {
+                return message.find("[ERROR] Shader file not found:") != std::string::npos &&
+                       message.find(AssetPath::toStored(missing)) != std::string::npos;
+            });
+            const bool done = std::any_of(logs.begin(), logs.end(), [](const std::string& message) {
+                return message.find("[DONE]") != std::string::npos;
+            });
+            expect(!result && reported && !done, "packager rejects missing fragment shader dependencies");
+        }
+        {
+            const auto source = shaderSourceDir / "absolute.frag";
+            writeShaderScene(source, true);
+            const bool result = Packager::package(shaderConfig, [](const std::string&) {});
+            const std::string scene = FileLoader::readText(AssetPath::toStored(
+                std::filesystem::relative(shaderPackageRoot / "assets/scenes/ShaderPackage.rcbn", tempRoot)));
+            expect(result && scene.find("FragmentShaderFile: assets/effects/absolute.frag") != std::string::npos &&
+                       scene.find("Texture: assets/image/absolute.frag") != std::string::npos &&
+                       std::filesystem::is_regular_file(shaderPackageRoot / "assets/image/absolute.frag"),
+                   "shared source paths are packaged and rewritten according to each reference type");
+        }
+        {
+            const auto source = shaderSourceDir / "shared.luau";
+            std::ofstream(source, std::ios::binary) << "return 1\n";
+            writeShaderScene(source);
+            YAML::Node scene = YAML::LoadFile(shaderConfig.scenePath);
+            scene["Root"]["Properties"]["ContentPath"] = AssetPath::toStored(source);
+            YAML::Emitter output;
+            output << scene;
+            std::ofstream(shaderConfig.scenePath, std::ios::binary) << output.c_str();
+            const bool result = Packager::package(shaderConfig, [](const std::string&) {});
+            const std::string packagedScene = FileLoader::readText(AssetPath::toStored(
+                std::filesystem::relative(shaderPackageRoot / "assets/scenes/ShaderPackage.rcbn", tempRoot)));
+            expect(result && packagedScene.find("FragmentShaderFile: assets/effects/shared.luau") != std::string::npos &&
+                       packagedScene.find("ContentPath: assets/scripts/shared.luauc") != std::string::npos &&
+                       std::filesystem::is_regular_file(shaderPackageRoot / "assets/scripts/shared.luauc") &&
+                       std::filesystem::is_regular_file(shaderPackageRoot / "assets/effects/shared.luau"),
+                   "shared shader and script references retain their distinct packaging behavior");
+        }
+        {
+            const auto source = tempRoot / ".autosave/hidden.frag";
+            std::ofstream(source, std::ios::binary) << "editor-only";
+            writeShaderScene(source);
+            std::vector<std::string> logs;
+            const bool result = Packager::package(shaderConfig, [&logs](const std::string& message) {
+                logs.push_back(message);
+            });
+            const bool reported = std::any_of(logs.begin(), logs.end(), [&](const std::string& message) {
+                return message.find("[ERROR] Required asset refers to editor autosave data:") != std::string::npos &&
+                       message.find(AssetPath::toStored(source)) != std::string::npos;
+            });
+            const bool done = std::any_of(logs.begin(), logs.end(), [](const std::string& message) {
+                return message.find("[DONE]") != std::string::npos;
+            });
+            expect(!result && reported && !done, "packager rejects required fragment shaders in autosave data");
+        }
+        {
+            const auto source = shaderSourceDir / "absolute.frag";
+            const auto target = shaderPackageRoot / "assets/effects/absolute.frag";
+            std::error_code failureEc;
+            std::filesystem::remove(target, failureEc);
+            const bool created = std::filesystem::create_directory(target, failureEc);
+            expect(created && !failureEc, "fragment shader copy failure fixture can be created");
+            writeShaderScene(source);
+            std::vector<std::string> logs;
+            const bool result = Packager::package(shaderConfig, [&logs](const std::string& message) {
+                logs.push_back(message);
+            });
+            const bool reported = std::any_of(logs.begin(), logs.end(), [](const std::string& message) {
+                return message.find("[ERROR] Failed to package required asset:") != std::string::npos &&
+                       message.find("absolute.frag") != std::string::npos;
+            });
+            const bool done = std::any_of(logs.begin(), logs.end(), [](const std::string& message) {
+                return message.find("[DONE]") != std::string::npos;
+            });
+            expect(created && !result && reported && !done, "packager rejects fragment shader copy failures");
+        }
+
         Packager::Config unicodePackageConfig = packageConfig;
         unicodePackageConfig.outputDir = "日本語出力";
         unicodePackageConfig.gameName = "てすと";

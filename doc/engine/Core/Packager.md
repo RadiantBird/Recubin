@@ -84,11 +84,11 @@ Packager::package(cfg, log)
   1. 出力先（Windowsはフォルダ、macOSはApp BundleのContents/Resources）に assets/{image,sound,scripts,scenes} を作成
   2. assets/fonts/ と shaders/*.glsl をコピー（Renderer が相対パスで探すため）
   3. scenePath の YAML をパース
-  4. ContentPath / Texture / FacePath / MeshFile / IconPath / SkyboxPaths と Terrain の DataPath を再帰的に収集
+  4. ContentPath / Texture / FacePath / MeshFile / IconPath / FragmentShaderFile / SkyboxPaths と Terrain の DataPath を再帰的に収集
   5. 収集したファイルごとに:
        .luau/.lua → luau_compile() で .luauc にインプロセス変換（失敗時はソースをコピー）
        .luar      → LuarCompiler で Luau に変換（!include 展開済み）してから .luauc に変換（失敗時はソースをコピー）
-       それ以外   → 拡張子で assets/{image,sound,scripts} に振り分けてコピー
+       それ以外   → 相対パスはパッケージ内で保持し、再配置が必要な参照は依存種別や拡張子で振り分けてコピー
   6. YAML 内の旧パスを新しい相対パスへ書き換えて assets/scenes/{gameName}.rcbn に出力
   7. エディターの隣にあるRecubinEngine（Windowsは.exe）とWindowsの必須ランタイムDLLをコピー。
      見つからない場合やコピーに失敗した場合は失敗（Windowsのみlauncher.exeと同ディレクトリの全DLLもコピー）
@@ -101,6 +101,12 @@ Packager::package(cfg, log)
 エディター専用データとして除外する。Terrain の再帰コピーでも `.autosave` ディレクトリ以下を
 ディレクトリ単位でスキップし、除外した参照またはディレクトリごとに `WARN` をログへ出力する。
 パッケージの `startup.yaml` に書き込む `StartScene` も `assets/scenes/{gameName}.rcbn` を指す。
+
+`FragmentShaderFile` は拡張子にかかわらず必須のシェーダー参照として扱う。
+絶対パスやパッケージ外へ出る相対パスの再配置先は `assets/effects/` とする。
+空でない参照のファイルが存在しない場合やコピーに失敗した場合は、対象パスを報告してパッケージを失敗させる。
+必須の参照が `.autosave` を指す場合も失敗させる。同じ元パスが異なる依存種別で使われる場合は、
+シェーダー参照とその他の参照をそれぞれの規則で配置し、個別に書き換える。
 
 ## 依存関係
 
