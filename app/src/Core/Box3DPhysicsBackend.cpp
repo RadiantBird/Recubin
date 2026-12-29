@@ -758,16 +758,56 @@ void Box3DPhysicsBackend::reportShapeFailure(
 void Box3DPhysicsBackend::recordShapeSuccess(
     const std::shared_ptr<BaseCube>& cube, bool normalHull) {
     if (!cube) return;
-    m_shapeFailureWarnings.erase(cube.get());
     if (normalHull) m_boundsFallbackWarnings.erase(cube.get());
-    if (!m_boundsFallbackWarnings.contains(cube.get()))
+    if (!m_boundsFallbackWarnings.contains(cube.get()) &&
+        !m_shapeFailureWarnings.contains(cube.get()) && !m_actorFailures.contains(cube.get()))
         m_shapeLogOwners.erase(cube.get());
+}
+
+void Box3DPhysicsBackend::reportActorFailure(
+    const std::shared_ptr<BaseCube>& cube, PhysicsActorCreationResult result) {
+    if (!cube) return;
+    const auto previous = m_actorFailures.find(cube.get());
+    if (previous != m_actorFailures.end() && previous->second == result) return;
+    m_actorFailures[cube.get()] = result;
+    m_shapeLogOwners[cube.get()] = cube;
+    const char* reason = "unknown";
+    switch (result) {
+    case PhysicsActorCreationResult::InvalidDescriptor:
+        reason = "invalid descriptor";
+        break;
+    case PhysicsActorCreationResult::Unavailable:
+        reason = "world unavailable";
+        break;
+    case PhysicsActorCreationResult::ForeignOwner:
+        reason = "owned by another world";
+        break;
+    case PhysicsActorCreationResult::BodyFailed:
+        reason = "native body creation failed";
+        break;
+    case PhysicsActorCreationResult::ShapeFailed:
+        reason = "shape creation failed";
+        break;
+    case PhysicsActorCreationResult::SensorFailed:
+        reason = "touch sensor creation failed";
+        break;
+    default:
+        break;
+    }
+    RCBN_ERROR("Box3D actor creation failed (" << reason << "): " << cube->getFullPath());
+}
+
+void Box3DPhysicsBackend::clearActorFailure(const BaseCube* cube) {
+    m_actorFailures.erase(cube);
+    m_shapeFailureWarnings.erase(cube);
+    if (!m_boundsFallbackWarnings.contains(cube)) m_shapeLogOwners.erase(cube);
 }
 
 void Box3DPhysicsBackend::clearShapeLogState(const BaseCube* cube) {
     if (!cube) return;
     m_boundsFallbackWarnings.erase(cube);
     m_shapeFailureWarnings.erase(cube);
+    m_actorFailures.erase(cube);
     m_shapeLogOwners.erase(cube);
 }
 
@@ -1089,6 +1129,7 @@ void Box3DPhysicsBackend::refreshCollisionFilter(BaseCube& cube) {
             );
         } else {
             changed = true;
+            clearActorFailure(&cube);
         }
     }
     if (changed) b3Body_SetAwake(id, true);
@@ -1267,7 +1308,7 @@ b3ShapeId Box3DPhysicsBackend::createCubeShape(
                     : ShapeFailureReason::NoFiniteConvexVertices);
             return b3_nullShapeId;
         }
-        const b3ShapeId shapeId = b3CreateTransformedHullShape(
+        const b3ShapeId shapeId = m_createHullShape(
             id, &definition, safeHull.hull, toB3Transform(localFrame), b3Vec3_one);
         b3DestroyHull(safeHull.hull);
         if (B3_IS_NULL(shapeId)) {
@@ -1283,7 +1324,7 @@ b3ShapeId Box3DPhysicsBackend::createCubeShape(
         std::max(cube->Size.x * 0.5f * METERS_PER_STUD, B3_LINEAR_SLOP),
         std::max(cube->Size.y * 0.5f * METERS_PER_STUD, B3_LINEAR_SLOP),
         std::max(cube->Size.z * 0.5f * METERS_PER_STUD, B3_LINEAR_SLOP));
-    const b3ShapeId shapeId = b3CreateTransformedHullShape(
+    const b3ShapeId shapeId = m_createHullShape(
         id, &definition, &box.base, toB3Transform(localFrame), b3Vec3_one);
     if (B3_IS_NULL(shapeId))
         reportShapeFailure(cube, ShapeFailureReason::NativeShapeCreation);
@@ -1403,8 +1444,22 @@ Box3DPhysicsBackend::getBuoyancyProxy(const BaseCube& cube) {
     return &inserted->second;
 }
 
-void Box3DPhysicsBackend::createActor(const std::shared_ptr<BaseCube>& cube) {
-    if (!cube || hasBody(*cube) || !isAvailable()) return;
+PhysicsActorCreationResult Box3DPhysicsBackend::createActor(
+    const std::shared_ptr<BaseCube>& cube) {
+    using Result = PhysicsActorCreationResult;
+    if (!cube) {
+        RCBN_ERROR("Cannot create a Box3D actor for a null Cube");
+        return Result::InvalidDescriptor;
+    }
+    auto fail = [&](Result result) {
+        reportActorFailure(cube, result);
+        return result;
+    };
+    if (!isAvailable()) return fail(Result::Unavailable);
+    if (cube->m_physicsOwner && cube->m_physicsOwner != m_facade)
+        return fail(Result::ForeignOwner);
+    if (hasBody(*cube)) return Result::AlreadyExists;
+    if (!Physics::isValidCubeDescriptor(*cube)) return fail(Result::InvalidDescriptor);
     const CFrame world = cube->getWorldCFrame();
     b3BodyDef definition = b3DefaultBodyDef();
     definition.type = cube->Anchored ? b3_kinematicBody : b3_dynamicBody;
@@ -1413,22 +1468,24 @@ void Box3DPhysicsBackend::createActor(const std::shared_ptr<BaseCube>& cube) {
     definition.userData = cube.get();
     definition.motionLocks = toB3Locks(cube->LockFlags);
     definition.isBullet = cube->CollisionDetection == CCDMode::Bullet;
-    const b3BodyId id = b3CreateBody(m_worldId, &definition);
-    if (B3_IS_NULL(id)) return;
+    const b3BodyId id = m_createBody(m_worldId, &definition);
+    if (B3_IS_NULL(id)) return fail(Result::BodyFailed);
     const b3ShapeId shape = createCubeShape(id, cube, CFrame());
     if (B3_IS_NULL(shape)) {
         b3DestroyBody(id);
-        return;
+        return fail(Result::ShapeFailed);
     }
     if (cube->CanTouch && cube->isTouchObserved() &&
         B3_IS_NULL(createCubeShape(id, cube, CFrame(), true))) {
         b3DestroyBody(id);
-        return;
+        return fail(Result::SensorFailed);
     }
     assignBody(*cube, id, CFrame());
     m_bodies.push_back({cube, cube.get(), id, false, world, true});
     if (cube->IsA("LiquidCube"))
         m_liquids.push_back(std::static_pointer_cast<LiquidCube>(cube));
+    clearActorFailure(cube.get());
+    return Result::Created;
 }
 
 void Box3DPhysicsBackend::recreateActor(const std::shared_ptr<BaseCube>& cube) {
@@ -1510,6 +1567,7 @@ void Box3DPhysicsBackend::recreateActor(const std::shared_ptr<BaseCube>& cube) {
     if (hadGravitySetting) m_gravityEnabled[cube.get()] = explicitGravity;
     b3Body_Enable(replacement);
     if (!awake && !cube->Anchored) b3Body_SetAwake(replacement, false);
+    clearActorFailure(cube.get());
 }
 
 void Box3DPhysicsBackend::removeCube(const std::shared_ptr<BaseCube>& cube) {
@@ -1661,6 +1719,7 @@ void Box3DPhysicsBackend::destroyUniqueBodies() {
     m_gravityEnabled.clear();
     m_boundsFallbackWarnings.clear();
     m_shapeFailureWarnings.clear();
+    m_actorFailures.clear();
     m_shapeLogOwners.clear();
 }
 
@@ -3098,6 +3157,12 @@ void Box3DPhysicsBackend::clearConstraintHandle(Instance& constraint) {
 void Box3DPhysicsBackend::rebuildAssembly(
     const std::vector<std::shared_ptr<BaseCube>>& assembly) {
     if (assembly.empty()) return;
+    for (const auto& cube : assembly) {
+        if (!cube || B3_IS_NULL(bodyId(*cube))) {
+            RCBN_ERROR("Cannot rebuild a Box3D assembly with an unowned or missing body");
+            return;
+        }
+    }
     std::set<BaseCube*> members;
     std::unordered_map<BaseCube*, CFrame> worldFrames;
     std::set<std::uint64_t> oldBodies;
@@ -3310,6 +3375,7 @@ void Box3DPhysicsBackend::rebuildAssembly(
         if (!cube) continue;
         const CFrame local = localFrames[cube.get()];
         assignBody(*cube, newBody, local);
+        clearActorFailure(cube.get());
         auto found = std::find_if(
             m_bodies.begin(), m_bodies.end(),
             [&](const BodyEntry& entry) { return entry.cubeRaw == cube.get(); });
@@ -3360,13 +3426,16 @@ void Box3DPhysicsBackend::createWeld(
     auto first = weld->m_cube0.lock();
     auto second = weld->m_cube1.lock();
     if (!first || !second || first == second) return;
+    if (first->findFirstAncestorWorkspace() != &workspace ||
+        second->findFirstAncestorWorkspace() != &workspace ||
+        B3_IS_NULL(bodyId(*first)) || B3_IS_NULL(bodyId(*second))) return;
     if (!findConstraint(weld)) {
         const PhysicsConstraintHandle handle = allocateLogicalConstraintHandle();
         weld->m_constraintHandle = handle;
         m_constraints.push_back({weld, handle, b3_nullJointId});
     }
     if (!m_batchCreatingConstraints)
-        rebuildAssembly(Weld::collectAssembly(first, workspace));
+        rebuildAssembly(Weld::collectAssembly(first, workspace, true));
 }
 
 void Box3DPhysicsBackend::createRope(const std::shared_ptr<Rope>& rope) {
@@ -4178,6 +4247,7 @@ void Box3DPhysicsBackend::removeExpiredEntries() {
         }
         m_boundsFallbackWarnings.erase(iterator->first);
         m_shapeFailureWarnings.erase(iterator->first);
+        m_actorFailures.erase(iterator->first);
         iterator = m_shapeLogOwners.erase(iterator);
     }
     for (auto iterator = m_constraints.begin(); iterator != m_constraints.end();) {
@@ -4208,6 +4278,23 @@ void Box3DPhysicsBackend::removeExpiredEntries() {
 }
 
 void Box3DPhysicsBackend::createPendingConstraints(Workspace& workspace) {
+    // An endpoint awaiting actor creation cannot yet be bound. Keep the
+    // constraint pending until the actor succeeds or the constraint leaves.
+    std::vector<std::shared_ptr<Instance>> deferred;
+    std::erase_if(workspace.pendingConstraints, [&](const std::shared_ptr<Instance>& value) {
+        if (!value || !value->IsA("PhysicsConstraint")) return false;
+        const auto constraint = std::static_pointer_cast<PhysicsConstraint>(value);
+        const auto first = constraint->getCube0();
+        const auto second = constraint->getCube1();
+        const bool outside = !first || (!second && !value->IsA("Gyro")) ||
+            first->findFirstAncestorWorkspace() != &workspace ||
+            (second && second->findFirstAncestorWorkspace() != &workspace);
+        if (outside) return true;
+        const bool waiting = B3_IS_NULL(bodyId(*first)) ||
+            (second && B3_IS_NULL(bodyId(*second)));
+        if (waiting) deferred.push_back(value);
+        return waiting;
+    });
     m_batchCreatingConstraints = true;
     for (const auto& value : workspace.pendingConstraints) {
         if (value && value->IsA("Weld"))
@@ -4224,7 +4311,7 @@ void Box3DPhysicsBackend::createPendingConstraints(Workspace& workspace) {
         
         // ---------------------------------------------------------
 
-        auto assembly = Weld::collectAssembly(first, workspace);
+        auto assembly = Weld::collectAssembly(first, workspace, true);
 
         // RCBN_LOG(
         //     "[WELD BUILD] seed="
@@ -4293,7 +4380,7 @@ void Box3DPhysicsBackend::createPendingConstraints(Workspace& workspace) {
         else if (value->IsA("NoCollision"))
             createNoCollision(std::static_pointer_cast<NoCollision>(value));
     }
-    workspace.pendingConstraints.clear();
+    workspace.pendingConstraints = std::move(deferred);
 }
 
 void Box3DPhysicsBackend::update(Workspace& workspace, float dt) {
@@ -4374,18 +4461,43 @@ void Box3DPhysicsBackend::update(Workspace& workspace, float dt) {
     }
     for (const auto& cube : removed) removeCube(cube);
 
-    for (const auto& value : workspace.pendingInstances) {
-        if (!value || !value->IsA("BaseCube")) continue;
-        auto cube = std::static_pointer_cast<BaseCube>(value);
-        if (cube->findFirstAncestorWorkspace() != &workspace) continue;
-        if (cube->m_physicsOwner && cube->m_physicsOwner != m_facade) {
-            RCBN_ERROR("Ignoring Cube registered in a foreign Physics world: "
-                       << cube->Name);
-            continue;
+    const auto now = std::chrono::steady_clock::now();
+    std::erase_if(workspace.pendingInstances, [&](const std::shared_ptr<Instance>& value) {
+        if (!value) return true;
+        if (!value->IsA("BaseCube")) {
+            workspace.m_actorRetries.erase(value.get());
+            return true;
         }
-        createActor(cube);
-    }
-    workspace.pendingInstances.clear();
+        auto cube = std::static_pointer_cast<BaseCube>(value);
+        if (cube->findFirstAncestorWorkspace() != &workspace) {
+            workspace.m_actorRetries.erase(cube.get());
+            return true;
+        }
+        if (hasBody(*cube)) {
+            workspace.m_actorRetries.erase(cube.get());
+            return true;
+        }
+        auto retry = workspace.m_actorRetries.find(cube.get());
+        if (retry != workspace.m_actorRetries.end() && now < retry->second.nextAttempt)
+            return false;
+
+        const PhysicsActorCreationResult result = createActor(cube);
+        if (result == PhysicsActorCreationResult::Created ||
+            result == PhysicsActorCreationResult::AlreadyExists) {
+            workspace.m_actorRetries.erase(cube.get());
+            return true;
+        }
+
+        const unsigned int failures = retry == workspace.m_actorRetries.end()
+            ? 1u : std::min(retry->second.failures + 1u, 4u);
+        const auto delay = std::chrono::milliseconds(250u << (failures - 1u));
+        workspace.m_actorRetries.insert_or_assign(
+            cube.get(), Workspace::ActorRetry{result, failures, now + delay});
+        return false;
+    });
+    workspace.m_pendingInstanceSet.clear();
+    for (const auto& value : workspace.pendingInstances)
+        workspace.m_pendingInstanceSet.insert(value.get());
     createPendingConstraints(workspace);
     stepOnce(dt);
     {

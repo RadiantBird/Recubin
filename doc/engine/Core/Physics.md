@@ -24,6 +24,13 @@ Box3Dを使った剛体物理シミュレーション。Cubeへのbody割り当�
 | `getAngularVelocity(cube)` | native bodyの角速度をread-onlyで取得。body未接続時はゼロ |
 | `consumeContactImpact(cube)` | 前回physics update以降のCube単位最大contact impactを返して消費。Box3Dはnormal impulseを優先し、無い場合はnormal approach speedをstud/s相当へ換算 |
 
+`createActor` は `PhysicsActorCreationResult` を返す。無効な記述、他の world の所有、
+native body、通常 shape、touch sensor の生成失敗を区別する。すべての shape が生成された後に
+body の handle と所有者を確定する。途中で失敗した場合は仮 body を破棄する。
+Workspace の登録処理は所属中の Cube を成功まで保持し、失敗時は 250ms から最大 2 秒まで
+間隔を延ばして再試行する。同じ失敗の診断は連続中に一度だけ出し、成功時に解除する。
+生成待ち Cube を参照する制約は、必要な body が揃うまで接続を保留する。
+
 ## RaycastHit 構造体
 
 ```cpp

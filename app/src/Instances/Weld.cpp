@@ -135,13 +135,15 @@ void Weld::remapClonedInstances(const CloneRemap& map) {
 
 
 std::vector<std::shared_ptr<BaseCube>>
-Weld::collectAssembly(const std::shared_ptr<BaseCube>& start, const Instance& root) {
+Weld::collectAssembly(const std::shared_ptr<BaseCube>& start, const Instance& root,
+                      bool requireBound) {
     // (1) Workspace 以下の全子孫から Weld / Motor を収集
     std::vector<std::shared_ptr<Weld>>  allWelds;
     std::vector<std::shared_ptr<Motor>> allMotors;
     auto collect = [&](auto& self, const Instance* inst) -> void {
         for (auto const& [n, c] : inst->children) {
-            if (c->IsA("Weld") && std::static_pointer_cast<Weld>(c)->Enabled)
+              if (c->IsA("Weld") && std::static_pointer_cast<Weld>(c)->Enabled &&
+                  (!requireBound || std::static_pointer_cast<Weld>(c)->getConstraintHandle()))
                 allWelds.push_back(std::static_pointer_cast<Weld>(c));
             if (c->IsA("Motor") && std::static_pointer_cast<Motor>(c)->Enabled)
                 allMotors.push_back(std::static_pointer_cast<Motor>(c));
@@ -181,7 +183,9 @@ Weld::collectAssembly(const std::shared_ptr<BaseCube>& start, const Instance& ro
             else if (c1 == current && c0 && visited.find(c0.get()) == visited.end())
                 neighbor = c0;
 
-            if (neighbor && !motorBoundary.count({current.get(), neighbor.get()})) {
+                if (neighbor && dynamic_cast<const Workspace*>(&root) &&
+                    neighbor->findFirstAncestorWorkspace() != &root) continue;
+                if (neighbor && !motorBoundary.count({current.get(), neighbor.get()})) {
                 visited.insert(neighbor.get());
                 queue.push(neighbor);
             }

@@ -13,7 +13,7 @@
 | 変数 | 型 | 説明 |
 |---|---|---|
 | `physicsEngine` | `Physics*` | リンクされた物理エンジン |
-| `pendingInstances` | `vector<Instance*>` | 物理アクター未作成のキューブ待機リスト |
+| `pendingInstances` | `vector<shared_ptr<Instance>>` | 物理アクター未作成のキューブ待機リスト |
 | `scripts` | `vector<Instance*>` | 実行対象の Script オブジェクト一覧 |
 | `PhysicsSubsteps` | `int` (1..16、既定8) | 1物理step(1/60秒)あたりのソルバーのサブステップ数。YAML保存・Luau読み書き可。Box3Dは関節の硬さを15Hz×サブステップ数で頭打ちにするため、多いほどMotor等の関節が硬くなり、重い車体に軽い車輪を付けても軸が曲がりにくくなる。ソルバーの計算はほぼ比例して増える。範囲外の値は物理更新時に1..16へ丸める |
 
@@ -25,6 +25,10 @@
 | `unregisterScript(s)` | Script を実行リストから削除 |
 | `registerCube(c)` | BaseCube を pendingInstances に追加 |
 | `setPhysicsEngine(physics)` | Physics を接続 |
+
+物理生成に失敗した Cube は所属中だけ待機リストに残る。再試行間隔は 250ms から
+最大 2 秒まで延びる。成功時と Workspace からの離脱時に再試行状態を取り除き、
+離脱時には待機リストと重複チェック用の集合からも解除する。
 
 `Workspace::cloneTree()` は複製先も `Workspace` 型を維持し、`Name`、`Gravity`、`Wind`、
 `PhysicsEnabled`、`PhysicsSubsteps` と子ツリーを複製する。物理エンジン、物理登録待ちリスト、制約待ちリスト、

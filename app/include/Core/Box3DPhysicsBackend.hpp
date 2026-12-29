@@ -15,6 +15,11 @@ class LiquidCube;
 
 class Box3DPhysicsBackend final : public IPhysicsBackend {
 private:
+    friend class PhysicsCreationTestAccess;
+    // Native creation functions are replaceable per world for failure-path tests.
+    decltype(&b3CreateBody) m_createBody = &b3CreateBody;
+    decltype(&b3CreateTransformedHullShape) m_createHullShape =
+        &b3CreateTransformedHullShape;
     struct BodyEntry {
         std::weak_ptr<BaseCube> cube;
         BaseCube* cubeRaw = nullptr;
@@ -141,6 +146,7 @@ private:
     std::unordered_map<const BaseCube*, std::set<ShapeFailureReason>>
         m_shapeFailureWarnings;
     std::unordered_map<const BaseCube*, std::weak_ptr<BaseCube>> m_shapeLogOwners;
+    std::unordered_map<const BaseCube*, PhysicsActorCreationResult> m_actorFailures;
     // setGravityEnabled() の論理状態。MaintainVelocity による一時抑止を
     // 解除した際、明示的に無効化された重力を誤って有効化しないため保持する。
     std::unordered_map<const BaseCube*, bool> m_gravityEnabled;
@@ -181,6 +187,9 @@ private:
     void reportShapeFailure(
         const std::shared_ptr<BaseCube>& cube, ShapeFailureReason reason);
     void recordShapeSuccess(const std::shared_ptr<BaseCube>& cube, bool normalHull);
+    void reportActorFailure(const std::shared_ptr<BaseCube>& cube,
+                            PhysicsActorCreationResult result);
+    void clearActorFailure(const BaseCube* cube);
     void clearShapeLogState(const BaseCube* cube);
     void assignBody(BaseCube& cube, b3BodyId bodyId, const CFrame& localOffset);
     b3ShapeId createCubeShape(
@@ -226,7 +235,7 @@ public:
     void moveWeldAssembly(
         const std::shared_ptr<BaseCube>& member, const CFrame& worldCFrame) override;
 
-    void createActor(const std::shared_ptr<BaseCube>& cube) override;
+    PhysicsActorCreationResult createActor(const std::shared_ptr<BaseCube>& cube) override;
     void recreateActor(const std::shared_ptr<BaseCube>& cube) override;
     void removeCube(const std::shared_ptr<BaseCube>& cube) override;
     void onCubeDestroyed(BaseCube& cube) override;
