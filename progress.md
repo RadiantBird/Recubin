@@ -1799,3 +1799,10 @@
 - startup.yaml と README.txt を共通処理で出力し、open / write / flush / close の失敗を対象パス付きで報告して package を失敗させる。成功時のみ DONE を出す。
 - --asset-path-regression で両ファイルの正常内容と、同名ディレクトリによる open 失敗・エラー・DONE 不在を検証。write / flush / close の失敗注入は未実施。
 - Windows/MSVC xmake RecubinTest ビルドと対象回帰が成功。macOS 実機と全回帰は未実施。既存の #30 修正を保持。
+
+## 2026-12-29 Issue #22 FragmentShaderFile のパッケージ処理
+
+- YAML 収集時に FragmentShaderFile の依存種別を保持し、欠落・コピー失敗をエラーにする。絶対パスなどの再配置先は assets/effects とし、パッケージ内の相対パスは保持する。
+- Packager.cpp、test_main.cpp、doc/engine/Core/Packager.md を更新。Windows/MSVC Release の RecubinTest ビルドと --asset-path-regression、git diff --check が成功。
+- .frag / .fs / .glsl と任意拡張子の絶対パス、欠落、コピー失敗を確認。macOS 実機と全回帰は未実施。残る修正事項はない。
+- 必須の .autosave 参照はエラーとし、同じ元パスを使うシェーダーと他の依存を個別に配置・書き換える。共有パス、スクリプトとの共有、autosave の回帰も Windows/MSVC Release で成功。
