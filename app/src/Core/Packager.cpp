@@ -85,6 +85,36 @@ static bool copyFile(const fs::path& src, const fs::path& dst,
     return true;
 }
 
+static bool writeTextFile(const fs::path& path, const std::string& contents,
+                          std::function<void(const std::string&)>& log) {
+    std::ofstream output(path, std::ios::out | std::ios::trunc);
+    const std::string storedPath = AssetPath::toStored(path);
+    if (!output.is_open()) {
+        log("[ERROR] Failed to open output file: " + storedPath);
+        return false;
+    }
+
+    output.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+    if (!output) {
+        log("[ERROR] Failed to write output file: " + storedPath);
+        return false;
+    }
+
+    output.flush();
+    if (!output) {
+        log("[ERROR] Failed to flush output file: " + storedPath);
+        return false;
+    }
+
+    output.close();
+    if (output.fail()) {
+        log("[ERROR] Failed to close output file: " + storedPath);
+        return false;
+    }
+
+    return true;
+}
+
 static bool copyDirectoryWithoutAutosave(const fs::path& src, const fs::path& dst,
                                          std::function<void(const std::string&)>& log) {
     std::error_code ec;
@@ -234,6 +264,7 @@ static YAML::Node findYamlMapValue(const YAML::Node& map, const char* key);
 // DataPath はディレクトリ参照（Terrainのチャンク保存先）のため、ファイルパスとは別に dirPaths に集める。
 static void collectPaths(const YAML::Node& node, std::vector<std::string>& paths,
                          std::vector<std::string>& dirPaths,
+                         std::vector<std::string>& fragmentShaderPaths,
                          std::vector<std::string>* processDllPaths = nullptr,
                          bool processNode = false,
                          bool* processMissingDll = nullptr) {
@@ -256,7 +287,11 @@ static void collectPaths(const YAML::Node& node, std::vector<std::string>& paths
                     continue;
                 }
                 if (!v.empty()) {
-                    paths.push_back(v);
+                    if (key == "FragmentShaderFile") {
+                        fragmentShaderPaths.push_back(v);
+                    } else {
+                        paths.push_back(v);
+                    }
                     if (isProcess && key == "DllPath" && processDllPaths)
                         processDllPaths->push_back(v);
                 }
@@ -273,7 +308,7 @@ static void collectPaths(const YAML::Node& node, std::vector<std::string>& paths
                 if (!v.empty()) dirPaths.push_back(v);
             } else {
                 const bool isProcessProperties = processRequiresDll && key == "Properties";
-                collectPaths(it->second, paths, dirPaths, processDllPaths,
+                collectPaths(it->second, paths, dirPaths, fragmentShaderPaths, processDllPaths,
                              isProcessProperties, processMissingDll);
             }
         }
@@ -283,7 +318,7 @@ static void collectPaths(const YAML::Node& node, std::vector<std::string>& paths
         }
     } else if (node.IsSequence()) {
         for (const auto& child : node) {
-            collectPaths(child, paths, dirPaths, processDllPaths, false,
+            collectPaths(child, paths, dirPaths, fragmentShaderPaths, processDllPaths, false,
                          processMissingDll);
         }
     }
@@ -292,14 +327,16 @@ static void collectPaths(const YAML::Node& node, std::vector<std::string>& paths
 // Rewrite file-referencing paths inside a YAML node tree.
 // pathMap: old absolute/relative path -> new relative path inside the package
 static void rewritePaths(YAML::Node node,
-                         const std::unordered_map<std::string, std::string>& pathMap) {
+                         const std::unordered_map<std::string, std::string>& pathMap,
+                         const std::unordered_map<std::string, std::string>& shaderPathMap) {
     if (node.IsMap()) {
         for (auto it = node.begin(); it != node.end(); ++it) {
             std::string key = it->first.as<std::string>();
             if ((isFileKey(key) || isDirectoryKey(key)) && it->second.IsScalar()) {
                 std::string v = it->second.as<std::string>();
-                auto found = pathMap.find(v);
-                it->second = found != pathMap.end()
+                const auto& references = key == "FragmentShaderFile" ? shaderPathMap : pathMap;
+                auto found = references.find(v);
+                it->second = found != references.end()
                     ? found->second : AssetPath::normalize(v);
             } else if (isSequenceKey(key) && it->second.IsSequence()) {
                 YAML::Node seq = it->second;
@@ -312,12 +349,12 @@ static void rewritePaths(YAML::Node node,
                     }
                 }
             } else {
-                rewritePaths(it->second, pathMap);
+                rewritePaths(it->second, pathMap, shaderPathMap);
             }
         }
     } else if (node.IsSequence()) {
         for (auto child : node) {
-            rewritePaths(child, pathMap);
+            rewritePaths(child, pathMap, shaderPathMap);
         }
     }
 }
@@ -990,9 +1027,10 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
     // Collect all asset paths referenced in the scene
     std::vector<std::string> rawPaths;
     std::vector<std::string> rawDirPaths;
+    std::vector<std::string> fragmentShaderPaths;
     std::vector<std::string> processDllPaths;
     bool processMissingDll = false;
-    collectPaths(sceneNode, rawPaths, rawDirPaths, &processDllPaths, false,
+    collectPaths(sceneNode, rawPaths, rawDirPaths, fragmentShaderPaths, &processDllPaths, false,
                  &processMissingDll);
     if (processMissingDll) {
         log("[ERROR] Enabled Process has an empty DllPath");
@@ -1002,14 +1040,29 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
     // Deduplicate
     std::sort(rawPaths.begin(), rawPaths.end());
     rawPaths.erase(std::unique(rawPaths.begin(), rawPaths.end()), rawPaths.end());
+    std::sort(fragmentShaderPaths.begin(), fragmentShaderPaths.end());
+    fragmentShaderPaths.erase(std::unique(fragmentShaderPaths.begin(), fragmentShaderPaths.end()),
+                              fragmentShaderPaths.end());
     std::sort(rawDirPaths.begin(), rawDirPaths.end());
     rawDirPaths.erase(std::unique(rawDirPaths.begin(), rawDirPaths.end()), rawDirPaths.end());
 
     // Process each referenced file
     std::unordered_map<std::string, std::string> pathMap; // old -> new (relative to gameDir)
+    std::unordered_map<std::string, std::string> shaderPathMap;
+    std::vector<std::pair<std::string, bool>> fileReferences;
+    for (const std::string& path : rawPaths) fileReferences.emplace_back(path, false);
+    for (const std::string& path : fragmentShaderPaths) fileReferences.emplace_back(path, true);
     DestinationTable usedDestinations; // コピー先 -> 元パス（衝突回避用）
-    for (const std::string& rawPath : rawPaths) {
+    for (const auto& [rawPath, isFragmentShader] : fileReferences) {
+        auto& referenceMap = isFragmentShader ? shaderPathMap : pathMap;
+        const bool isRequiredShader = isFragmentShader || isShader(rawPath);
+        const bool isProcessDll = !isFragmentShader &&
+            std::ranges::find(processDllPaths, rawPath) != processDllPaths.end();
         if (isAutosavePath(AssetPath::fromStored(rawPath))) {
+            if (isRequiredShader || isProcessDll) {
+                log("[ERROR] Required asset refers to editor autosave data: " + rawPath);
+                return false;
+            }
             log("[WARN] Skipping editor autosave reference: " + rawPath);
             continue;
         }
@@ -1023,10 +1076,8 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
             if (fs::exists(legacySource)) src = legacySource;
         }
         if (!fs::exists(src)) {
-            if (isShader(rawPath) ||
-                std::find(processDllPaths.begin(), processDllPaths.end(), rawPath) !=
-                    processDllPaths.end()) {
-                log(isShader(rawPath)
+            if (isRequiredShader || isProcessDll) {
+                log(isRequiredShader
                     ? "[ERROR] Shader file not found: " + rawPath
                     : "[ERROR] Process DLL not found: " + rawPath);
                 return false;
@@ -1035,30 +1086,30 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
             continue;
         }
 
-        if (isScript(rawPath)) {
+        if (!isFragmentShader && isScript(rawPath)) {
             fs::path dstDir = reserveScriptDirectory(usedDestinations, gameDir / "assets/scripts", src);
             std::string compiled = compileLuauInProc(src, dstDir, workspaceGlobalNames, log);
             if (!compiled.empty()) {
                 fs::path rel = fs::relative(AssetPath::fromStored(compiled), gameDir, ec);
                 const std::string storedRel = AssetPath::toStored(rel);
-                pathMap[rawPath] = storedRel;
+                referenceMap[rawPath] = storedRel;
                 log("[OK] Compiled: " + AssetPath::toStored(src.filename()) + " -> " + storedRel);
             } else {
                 // Fallback: copy source (compile failed)
                 fs::path dst = dstDir / src.filename();
                 if (copyFile(src, dst, log))
-                    pathMap[rawPath] = AssetPath::toStored(fs::relative(dst, gameDir, ec));
+                    referenceMap[rawPath] = AssetPath::toStored(fs::relative(dst, gameDir, ec));
             }
         } else {
-            // Determine destination subdir from file extension
-            std::string sub = assetSubdir(rawPath);
+            // Fragment shader references have a destination independent of extension.
+            std::string sub = isFragmentShader ? "assets/effects" : assetSubdir(rawPath);
             // For relative paths, preserve directory structure under the subdir
             const fs::path stored = AssetPath::fromStored(rawPath);
             const bool isRel = stored.is_relative();
             fs::path dst;
             // Animation clips use the normal project-relative lookup rule and
             // are collected into the package's stable assets/anims namespace.
-            if (isAnimationClip(rawPath)) {
+            if (!isFragmentShader && isAnimationClip(rawPath)) {
                 dst = gameDir / "assets/anims" / src.filename();
             } else if (isRel && isInsideDirectory(gameDir, gameDir / stored)) {
                 dst = gameDir / stored;
@@ -1072,9 +1123,9 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
             if (copyFile(src, dst, log)) {
                 fs::path rel = fs::relative(dst, gameDir, ec);
                 const std::string storedRel = AssetPath::toStored(rel);
-                pathMap[rawPath] = storedRel;
+                referenceMap[rawPath] = storedRel;
                 log("[OK] Copied: " + rawPath + " -> " + storedRel);
-            } else if (isShader(rawPath) || std::ranges::find(processDllPaths, rawPath) != processDllPaths.end()) {
+            } else if (isRequiredShader || isProcessDll) {
                 log("[ERROR] Failed to package required asset: " + rawPath);
                 return false;
             }
@@ -1118,7 +1169,7 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
     }
 
     // Rewrite paths in YAML and write the scene file
-    rewritePaths(sceneNode, pathMap);
+    rewritePaths(sceneNode, pathMap, shaderPathMap);
     if (YAML::Node outputHeader = findYamlMapValue(sceneNode, "recubin");
         outputHeader && outputHeader.IsMap()) {
         outputHeader.remove("assetRoot");
@@ -1231,34 +1282,26 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
 #endif
 
     // Write startup.yaml (read by RecubinEngine on launch)
-    {
-        YAML::Emitter startup;
-        startup << YAML::BeginMap
-                << YAML::Key << "GameName"   << YAML::Value << cfg.gameName
-                << YAML::Key << "StartScene" << YAML::Value
-                << ("assets/scenes/" + AssetPath::toStored(gameName) + ".rcbn")
-                << YAML::EndMap;
-        std::ofstream startupFile(gameDir / "startup.yaml");
-        if (startupFile) {
-            startupFile << startup.c_str();
-            log("[OK] startup.yaml written");
-        }
-    }
+    YAML::Emitter startup;
+    startup << YAML::BeginMap
+            << YAML::Key << "GameName"   << YAML::Value << cfg.gameName
+            << YAML::Key << "StartScene" << YAML::Value
+            << ("assets/scenes/" + AssetPath::toStored(gameName) + ".rcbn")
+            << YAML::EndMap;
+    if (!writeTextFile(gameDir / "startup.yaml", startup.c_str(), log)) return false;
+    log("[OK] startup.yaml written");
 
     // Write README.txt
-    {
-        std::ofstream readme(gameDir / "README.txt");
-        if (readme) {
-            readme << cfg.gameName << "\n\n";
-            readme << "起動方法:\n";
+    std::ostringstream readme;
+    readme << cfg.gameName << "\n\n";
+    readme << "起動方法:\n";
 #ifdef __APPLE__
-            readme << "  Finderで「" << cfg.gameName << ".app」をダブルクリックします。\n";
+    readme << "  Finderで「" << cfg.gameName << ".app」をダブルクリックします。\n";
 #else
-            readme << "  RecubinEngine.exe\n\n";
-            readme << "または launcher.exe から起動するとデスクトップショートカットを作成できます。\n";
+    readme << "  RecubinEngine.exe\n\n";
+    readme << "または launcher.exe から起動するとデスクトップショートカットを作成できます。\n";
 #endif
-        }
-    }
+    if (!writeTextFile(gameDir / "README.txt", readme.str(), log)) return false;
 
 #ifdef __APPLE__
     if (!signMacBundle(bundleDir, log)) return false;

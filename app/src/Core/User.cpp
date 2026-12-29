@@ -563,24 +563,24 @@ bool User::selectToolSlot(int slot) {
     if (!character || index < 0 || index >= static_cast<int>(Slots.size())) return false;
     const int previous = currentSlotIndex;
     if (currentTool) {
+        auto previousTool = currentTool;
         destroyToolGrip();
-        currentTool->Equipped = false;
-        character->removeChild(currentTool->Name);
-        Inventory->addChild(std::static_pointer_cast<Instance>(currentTool));
+        previousTool->Equipped = false;
+        previousTool->m_inventoryOwner.reset();
         currentTool = nullptr;
         currentSlotIndex = -1;
+        Inventory->addChild(std::static_pointer_cast<Instance>(previousTool));
     }
     if (previous == index || !Slots[index]) return previous == index;
     currentTool = Slots[index];
     currentTool->Equipped = true;
-    Inventory->removeChild(currentTool->Name);
     character->addChild(std::static_pointer_cast<Instance>(currentTool));
     if (!createToolGrip(currentTool)) {
-        character->removeChild(currentTool->Name);
-        Inventory->addChild(std::static_pointer_cast<Instance>(currentTool));
-        currentTool->Equipped = false;
+        auto failedTool = currentTool;
+        failedTool->Equipped = false;
         currentTool = nullptr;
         currentSlotIndex = -1;
+        if (failedTool) Inventory->addChild(std::static_pointer_cast<Instance>(failedTool));
         return false;
     }
     currentSlotIndex = index;
@@ -1206,10 +1206,16 @@ void User::processInput(Physics* physics, float deltaTime, bool viewportFocused,
 
 void User::despawnCharacter() {
     if (!character) return;
+    auto oldCharacter = character;
+    oldCharacter->clearCharacterOwner();
+    if (currentTool) {
+        auto previousTool = currentTool;
+        removeToolReferences(previousTool);
+    }
     destroyToolGrip();
-    auto parent = character->Parent.lock();
+    auto parent = oldCharacter->Parent.lock();
     if (parent) {
-        parent->removeChild(character->Name);
+        parent->removeChild(oldCharacter->Name);
     }
     character = nullptr;
     humanoid  = nullptr;
@@ -1232,7 +1238,9 @@ void User::respawnCharacter() {
     // actorを解放してから新characterを生成する。
     if (shouldRestoreTool) {
         equippedTool->Equipped = false;
-        character->removeChild(equippedTool->Name);
+        equippedTool->m_inventoryOwner.reset();
+        currentTool = nullptr;
+        currentSlotIndex = -1;
         Inventory->addChild(std::static_pointer_cast<Instance>(equippedTool));
     }
 
@@ -1245,7 +1253,6 @@ void User::respawnCharacter() {
     if (!shouldRestoreTool) return;
 
     if (character) {
-        Inventory->removeChild(equippedTool->Name);
         character->addChild(std::static_pointer_cast<Instance>(equippedTool));
         if (equippedTool->Parent.lock().get() == character.get()) {
             equippedTool->Equipped = true;
@@ -1253,8 +1260,9 @@ void User::respawnCharacter() {
             currentSlotIndex = equippedSlotIndex;
             if (createToolGrip(equippedTool)) return;
 
-            character->removeChild(equippedTool->Name);
-            Inventory->addChild(std::static_pointer_cast<Instance>(equippedTool));
+            equippedTool->Equipped = false;
+            currentTool = nullptr;
+            currentSlotIndex = -1;
         }
 
         // 名前衝突等で再装備に失敗した場合もToolを失わない。
@@ -1267,14 +1275,21 @@ void User::respawnCharacter() {
 }
 
 void User::setCharacterFromScript(std::shared_ptr<Model> newCharacter) {
+    if (character != newCharacter && currentTool) {
+        auto previousTool = currentTool;
+        removeToolReferences(previousTool);
+    }
     if (!newCharacter) {
+        if (character) character->clearCharacterOwner();
         character = nullptr;
         humanoid = nullptr;
         setControlMode(ControlMode::Free);
         return;
     }
 
+    if (character && character != newCharacter) character->clearCharacterOwner();
     character = newCharacter;
+    character->setCharacterOwner(std::static_pointer_cast<User>(shared_from_this()));
 
     auto it = character->getChildren().find("Humanoid");
     humanoid = (it != character->getChildren().end()) ? std::dynamic_pointer_cast<Humanoid>(it->second) : nullptr;
@@ -1546,6 +1561,7 @@ void User::spawnCharacter(Instance* searchRoot, Workspace* workspace,
         RCBN_WARN("User::spawnCharacter: StarterCharacter を生成できないため、キャラクターは生成されません");
         return;
     }
+    character->setCharacterOwner(std::static_pointer_cast<User>(shared_from_this()));
     if (peerId != 0) character->lockRuntimeName();
     auto it = character->getChildren().find("Humanoid");
     humanoid = (it != character->getChildren().end()) ? std::dynamic_pointer_cast<Humanoid>(it->second) : nullptr;

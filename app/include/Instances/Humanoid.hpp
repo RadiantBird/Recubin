@@ -96,6 +96,7 @@ public:
     bool IsA(std::string className) override;
     void setProperty(const std::string& name, const YAML::Node& value) override;
     std::shared_ptr<Instance> clone() const override;
+    void onAncestorChanged() override;
 
     // characterModel(クローン後のModel)の子から名前("Root","Torso",...)でパーツを解決する
     void resolveParts(Instance* characterModel);

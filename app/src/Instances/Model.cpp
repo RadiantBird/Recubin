@@ -1,5 +1,6 @@
 #include <include/Instances/Model.hpp>
 #include <include/Core/Physics.hpp>
+#include <include/Core/User.hpp>
 #include <include/Core/PropertyRegistry.hpp>
 #include <include/Instances/Workspace.hpp>
 #include <include/Instances/Weld.hpp>
@@ -154,6 +155,15 @@ void Model::refreshCharacterCollisionGroup() {
     for (const auto& [_, child] : children) {
         if (child) child->onAncestorChanged();
     }
+}
+
+void Model::onAncestorChanged() {
+    if (auto owner = m_characterOwner.lock()) {
+        if (owner->character.get() == this && !findFirstAncestorWorkspace()) {
+            owner->setCharacterFromScript(nullptr);
+        }
+    }
+    Instance::onAncestorChanged();
 }
 
 CFrame Model::getPivotCFrame() const {

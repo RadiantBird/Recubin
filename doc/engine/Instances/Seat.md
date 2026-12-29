@@ -43,3 +43,7 @@ Steer/Throttleはライブ入力値であり設計値ではないため、YAML�
 ## 継承クラス
 
 なし
+
+## 着席中の親変更
+
+Humanoid、Seat、SeatWeld が同じ Workspace に所属しなくなった場合、降車処理で Weld と占有状態を解除する。Workspace 離脱時は跳躍移動を行わない。同じ Workspace 内での再親付けでは着席を維持する。

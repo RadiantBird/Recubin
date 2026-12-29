@@ -134,9 +134,12 @@ void Tool::onAncestorChanged() {
     }
     if (!isInInventory) {
         if (auto user = m_inventoryOwner.lock()) {
+            auto parent = Parent.lock();
+            const bool isCharacterChild = parent && user->character &&
+                parent.get() == user->character.get();
             // 装備処理では Inventory -> Character へ移しても同じスロットを維持する。
             // それ以外（EditorでWorkspaceへ移動等）は即座に強参照を破棄する。
-            if (user->currentTool.get() != this) {
+            if (!isCharacterChild) {
                 user->removeToolReferences(
                     std::static_pointer_cast<Tool>(shared_from_this()));
                 m_inventoryOwner.reset();

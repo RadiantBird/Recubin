@@ -4,8 +4,8 @@ Event::Event() : Instance("Event") {
 }
 
 void Event::fire() {
-    for (auto& wc : m_untilConnections) {
-        if (auto c = wc.lock()) c->disconnect();
+    for (const auto& connection : m_untilConnections) {
+        connection->disconnect();
     }
     m_untilConnections.clear();
 }

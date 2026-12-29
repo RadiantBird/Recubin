@@ -10,6 +10,7 @@
 #include <Instances/ModuleScript.hpp>
 #include <Instances/BaseCube.hpp>
 #include <Instances/Cube.hpp>
+#include <Instances/Event.hpp>
 #include <Instances/Humanoid.hpp>
 #include <Instances/Model.hpp>
 #include <Instances/Folder.hpp>
@@ -1836,6 +1837,107 @@ int runToolWeldReequipRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+static int runScriptOwnedDestroyRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[ScriptOwnedDestroy] " << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto runCase = [&](bool destroyTool, bool equipBeforeCharacterDestroy) {
+        auto system = std::make_shared<System>();
+        auto workspace = std::make_shared<Workspace>();
+        auto user = std::make_shared<User>(std::make_unique<NullInputBackend>());
+        system->addChild(workspace);
+        system->addChild(user);
+        user->initializeInventory();
+        user->spawnCharacter(system.get(), workspace.get());
+        auto character = user->character;
+        expect(character && user->humanoid, "Character and Humanoid are initialized");
+        if (!character || !user->humanoid) return;
+        workspace->addChild(character);
+        user->setCharacterFromScript(character);
+        workspace->initPhysics();
+        auto* physics = workspace->getPhysicsEngine();
+        physics->update(*workspace, 1.0f / 60.0f);
+
+        std::shared_ptr<Tool> tool;
+        std::shared_ptr<Weld> grip;
+        int slot = -1;
+        if (destroyTool || equipBeforeCharacterDestroy) {
+            auto invalidTool = std::make_shared<Tool>("MissingHandleTool");
+            const int invalidSlot = user->addToolToSlot(invalidTool);
+            const bool invalidEquipped = invalidSlot >= 0 && user->selectToolSlot(invalidSlot + 1);
+            expect(!invalidEquipped && !user->currentTool && !invalidTool->Equipped &&
+                       invalidTool->Parent.lock() == user->Inventory &&
+                       user->getToolInSlot(invalidSlot) == invalidTool,
+                   "Failed grip creation returns Tool to its slot");
+            if (invalidSlot >= 0) user->removeToolFromSlot(invalidSlot);
+            tool = std::make_shared<Tool>("ProbeTool");
+            auto handle = std::make_shared<BaseCube>(Vector3(0, 5, 0), Vector3(1, 1, 1));
+            handle->Name = "Handle";
+            tool->addChild(handle);
+            tool->Handle = handle;
+            slot = user->addToolToSlot(tool);
+            const bool equipped = slot >= 0 && user->selectToolSlot(slot + 1);
+            grip = user->m_toolWeld;
+            expect(equipped && user->currentTool == tool && tool->Equipped && grip,
+                   "Tool is equipped with a grip");
+            if (!equipped || !grip) return;
+            const bool unequipped = user->selectToolSlot(slot + 1);
+            expect(unequipped && !user->currentTool && !tool->Equipped &&
+                       tool->Parent.lock() == user->Inventory && user->getToolInSlot(slot) == tool,
+                   "Unequip returns Tool to Inventory and preserves slot");
+            const bool reequipped = user->selectToolSlot(slot + 1);
+            grip = user->m_toolWeld;
+            expect(reequipped && user->currentTool == tool && tool->Equipped && grip,
+                   "Tool can be equipped again");
+            if (!reequipped || !grip) return;
+        } else {
+            expect(user->getControlMode() == User::ControlMode::Character,
+                   "User is in Character control mode");
+        }
+
+        auto script = std::make_shared<Script>();
+        script->Name = "OwnedDestroyProbe";
+        script->Source = destroyTool
+            ? "workspace.PlayerCharacter.ProbeTool:Destroy()"
+            : "workspace.PlayerCharacter:Destroy()";
+        workspace->addChild(script);
+        LuauEngine engine;
+        engine.setWorkspace(workspace);
+        std::cout << "[ScriptOwnedDestroy] " << script->Source << '\n';
+        expect(engine.execute(*script), "Luau Destroy executes");
+        expect(destroyTool ? tool->Parent.expired() : character->Parent.expired(),
+               "Destroyed instance is unparented");
+        auto checkState = [&]() {
+            if (destroyTool) {
+                expect(!user->currentTool && !tool->Equipped && user->currentSlotIndex == -1,
+                       "Equipment state is cleared");
+                expect(!user->getToolInSlot(slot), "Tool slot is cleared");
+                expect(!user->m_toolWeld && grip->Parent.expired(), "ToolGrip is removed");
+            } else {
+                expect(!user->character && !user->humanoid, "User character references are cleared");
+                expect(user->getControlMode() == User::ControlMode::Free, "User returns to Free control mode");
+                if (equipBeforeCharacterDestroy) {
+                    expect(!user->currentTool && !tool->Equipped && !user->m_toolWeld &&
+                               grip->Parent.expired(),
+                           "Character destruction clears equipped Tool and grip");
+                }
+            }
+        };
+        checkState();
+        physics->update(*workspace, 1.0f / 60.0f);
+        std::cout << "[ScriptOwnedDestroy] After physics update\n";
+        checkState();
+    };
+
+    runCase(true, false);
+    runCase(false, false);
+    runCase(false, true);
+    return failures == 0 ? 0 : 1;
+}
+
 int runToolRespawnRegression() {
     auto system = std::make_shared<System>();
     auto workspace = std::make_shared<Workspace>();
@@ -1878,12 +1980,16 @@ int runToolRespawnRegression() {
     };
 
     int failures = 0;
+    const auto previousMode = user->getControlMode();
     expect(workspace->getPhysicsEngine()->hasBody(*handle) &&
            workspace->getPhysicsEngine()->sharesBody(*handle, *member),
            "死亡前の装備Toolがcompound actorを持つ", failures);
 
     user->respawnCharacter();
     auto newCharacter = user->character;
+
+    expect(user->getControlMode() == previousMode,
+           "respawnで操作モードを維持する", failures);
 
     expect(newCharacter && newCharacter != oldCharacter,
            "respawnで新しいcharacterが生成される", failures);
@@ -3696,6 +3802,105 @@ int runSeatNetworkRegression() {
     expect(seatWeldRemoved, "standUp removes SeatWeld instance");
     expect(velocity.y >= humanoid->JumpPower - 0.1f, "standUp applies upward hop velocity");
     return failures;
+}
+
+static int runSeatDestroyRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[SeatDestroy] " << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    enum class Case {
+        DestroyHumanoid,
+        DestroySeat,
+        UnparentCharacter,
+        UnparentSeat,
+        ReparentWithinWorkspace
+    };
+    auto runCase = [&](Case testCase) {
+        auto workspace = std::make_shared<Workspace>();
+        workspace->Gravity = {};
+        workspace->initPhysics();
+        auto character = std::make_shared<Model>();
+        character->Name = "DestroyCharacter";
+        auto root = std::make_shared<Cube>(Vector3(0, 1, 0), Vector3(2, 2, 2));
+        root->Name = "Root";
+        character->addChild(root);
+        auto humanoid = std::make_shared<Humanoid>();
+        humanoid->Name = "Humanoid";
+        character->addChild(humanoid);
+        humanoid->resolveParts(character.get());
+        workspace->addChild(character);
+        auto seat = std::make_shared<Seat>(Vector3(0, 0, 0), Vector3(2, 1, 2));
+        seat->Name = "DestroySeat";
+        workspace->addChild(seat);
+        auto* physics = workspace->getPhysicsEngine();
+        physics->update(*workspace, 1.0f / 60.0f);
+        seat->sit(humanoid);
+        const auto hasSeatWeld = [&]() {
+            return std::any_of(workspace->getChildren().begin(), workspace->getChildren().end(),
+                [](const auto& entry) { return entry.second && entry.second->Name == "SeatWeld"; });
+        };
+        expect(humanoid->isSeated() && seat->isOccupied() && hasSeatWeld(),
+               "setup creates a seated Humanoid and SeatWeld");
+        if (!humanoid->isSeated() || !seat->isOccupied() || !hasSeatWeld()) return;
+
+        auto script = std::make_shared<Script>();
+        script->Name = "SeatDestroyProbe";
+        switch (testCase) {
+        case Case::DestroyHumanoid:
+            script->Source = "workspace.DestroyCharacter.Humanoid:Destroy()";
+            break;
+        case Case::DestroySeat:
+            script->Source = "workspace.DestroySeat:Destroy()";
+            break;
+        case Case::UnparentCharacter:
+            script->Source = "workspace.DestroyCharacter.Parent = nil";
+            break;
+        case Case::UnparentSeat:
+            script->Source = "workspace.DestroySeat.Parent = nil";
+            break;
+        case Case::ReparentWithinWorkspace: {
+            auto container = std::make_shared<Model>();
+            container->Name = "SeatContainer";
+            workspace->addChild(container);
+            script->Source = "workspace.DestroySeat.Parent = workspace.SeatContainer";
+            break;
+        }
+        }
+        workspace->addChild(script);
+        LuauEngine engine;
+        engine.setWorkspace(workspace);
+        std::cout << "[SeatDestroy] " << script->Source << '\n';
+        expect(engine.execute(*script), "Luau hierarchy change executes");
+        if (testCase == Case::ReparentWithinWorkspace) {
+            expect(humanoid->isSeated() && seat->isOccupied() && hasSeatWeld(),
+                   "Seat reparented within Workspace remains seated");
+            return;
+        }
+        if (testCase == Case::DestroyHumanoid) {
+            expect(humanoid->Parent.expired(), "Destroyed Humanoid is unparented");
+        } else if (testCase == Case::UnparentCharacter) {
+            expect(character->Parent.expired(), "Character is unparented");
+        } else {
+            expect(seat->Parent.expired(), "Seat is unparented");
+        }
+        expect(!hasSeatWeld(), "SeatWeld is removed");
+        expect(!seat->isOccupied(), "Seat is unoccupied");
+        expect(!humanoid->isSeated(), "Humanoid is no longer seated");
+        physics->update(*workspace, 1.0f / 60.0f);
+        expect(!hasSeatWeld(), "SeatWeld remains removed after physics update");
+        expect(!seat->isOccupied(), "Seat remains unoccupied after physics update");
+        expect(!humanoid->isSeated(), "Humanoid remains unseated after physics update");
+    };
+
+    runCase(Case::DestroyHumanoid);
+    runCase(Case::DestroySeat);
+    runCase(Case::UnparentCharacter);
+    runCase(Case::UnparentSeat);
+    runCase(Case::ReparentWithinWorkspace);
+    return failures == 0 ? 0 : 1;
 }
 
 int runCharacterTickControlRegression() {
@@ -10226,6 +10431,18 @@ int runAssetPathRegression() {
         const std::string packagedStartup = FileLoader::readText(
             std::filesystem::relative(packageContentRoot / "startup.yaml",
                                        tempRoot).generic_string());
+        const std::string packagedReadme = FileLoader::readText(
+            std::filesystem::relative(packageContentRoot / "README.txt",
+                                       tempRoot).generic_string());
+#ifdef __APPLE__
+        const bool packagedReadmeValid =
+            packagedReadme.find("PortablePackage") != std::string::npos &&
+            packagedReadme.find(".app") != std::string::npos;
+#else
+        const bool packagedReadmeValid =
+            packagedReadme.find("PortablePackage") != std::string::npos &&
+            packagedReadme.find("RecubinEngine.exe") != std::string::npos;
+#endif
         expect(packaged && std::filesystem::exists(packageContentRoot / "assets/sample.bin") &&
                    std::filesystem::exists(packageContentRoot / "assets/cursor.png") &&
                    std::filesystem::exists(packageContentRoot / "assets/fonts/DotGothic16-Regular.ttf") &&
@@ -10238,6 +10455,9 @@ int runAssetPathRegression() {
                    packagedScene.find("FragmentShaderFile: assets/effects/wobble.frag") != std::string::npos &&
                    packagedScene.find("ContentPath: assets/cursor.png") != std::string::npos &&
                    packagedScene.find("DefaultCameraMode: Free") != std::string::npos &&
+                   packagedStartup.find("GameName: PortablePackage") != std::string::npos &&
+                   packagedStartup.find("StartScene: assets/scenes/PortablePackage.rcbn") != std::string::npos &&
+                   packagedReadmeValid &&
                    packagedScene.find("Hotspot: [1, 2]") != std::string::npos &&
                    packagedScene.find("Size: 40") != std::string::npos &&
                    packagedScene.find('\\') == std::string::npos,
@@ -10268,6 +10488,163 @@ int runAssetPathRegression() {
                               message.find("Autosave") != std::string::npos;
                    }),
                "packager excludes explicit and nested autosave data while retaining terrain data");
+
+        const auto verifyPackageOutputFailure = [&](const char* fileName,
+                                                     const char* description) {
+            std::error_code failureEc;
+            std::filesystem::remove(packageContentRoot / fileName, failureEc);
+            const bool removeSucceeded = !failureEc;
+            expect(removeSucceeded, "packager failure fixture target can be cleared");
+            if (!removeSucceeded) return;
+            const bool fixtureCreated =
+                std::filesystem::create_directory(packageContentRoot / fileName, failureEc);
+            const bool fixtureReady = fixtureCreated && !failureEc &&
+                                      std::filesystem::is_directory(packageContentRoot / fileName);
+            expect(fixtureReady, "packager failure fixture was created");
+            if (!fixtureReady) return;
+            std::vector<std::string> failureLogs;
+            const bool failedPackage = Packager::package(
+                packageConfig, [&failureLogs](const std::string& message) {
+                    failureLogs.push_back(message);
+                });
+            const bool hasError = std::any_of(
+                failureLogs.begin(), failureLogs.end(), [fileName](const std::string& message) {
+                    return message.find("[ERROR]") != std::string::npos &&
+                           message.find(fileName) != std::string::npos;
+                });
+            const bool hasDone = std::any_of(
+                failureLogs.begin(), failureLogs.end(), [](const std::string& message) {
+                    return message.find("[DONE]") != std::string::npos;
+                });
+            expect(!failedPackage && hasError && !hasDone, description);
+            std::filesystem::remove_all(packageContentRoot / fileName, failureEc);
+        };
+        verifyPackageOutputFailure("startup.yaml",
+                                   "packager rejects startup.yaml output failure");
+        verifyPackageOutputFailure("README.txt",
+                                   "packager rejects README.txt output failure");
+
+        // FragmentShaderFile determines the dependency type even when the source
+        // is absolute or has an extension outside the editor's file filter.
+        const auto shaderSourceDir = tempRoot / "external-shaders";
+        std::filesystem::create_directories(shaderSourceDir, ec);
+        Packager::Config shaderConfig = packageConfig;
+        shaderConfig.gameName = "ShaderPackage";
+        shaderConfig.scenePath = "shader-fixture.yaml";
+#ifdef __APPLE__
+        const auto shaderPackageRoot = tempRoot / "package-output/ShaderPackage.app/Contents/Resources";
+#else
+        const auto shaderPackageRoot = tempRoot / "package-output/ShaderPackage";
+#endif
+        const auto writeShaderScene = [&](const std::filesystem::path& source, bool sharePath = false) {
+            YAML::Node scene = YAML::Load(
+                "recubin: {type: scene, version: 0}\n"
+                "Root:\n  ClassName: System\n  Children:\n"
+                "    - ClassName: PostEffect\n      Properties: {Type: 7}\n");
+            scene["Root"]["Children"][0]["Properties"]["FragmentShaderFile"] =
+                AssetPath::toStored(source);
+            if (sharePath) {
+                scene["Root"]["Properties"]["Texture"] = AssetPath::toStored(source);
+            }
+            YAML::Emitter output;
+            output << scene;
+            std::ofstream(shaderConfig.scenePath, std::ios::binary) << output.c_str();
+        };
+        for (const char* extension : {".frag", ".fs", ".glsl", ".shader"}) {
+            const auto source = shaderSourceDir / (std::string("absolute") + extension);
+            std::ofstream(source, std::ios::binary) << "fragment source";
+            writeShaderScene(source);
+            const bool shaderPackaged = Packager::package(shaderConfig, [](const std::string&) {});
+            const std::string expectedPath = std::string("assets/effects/absolute") + extension;
+            const std::string shaderScene = FileLoader::readText(AssetPath::toStored(
+                std::filesystem::relative(shaderPackageRoot / "assets/scenes/ShaderPackage.rcbn", tempRoot)));
+            expect(shaderPackaged && std::filesystem::is_regular_file(shaderPackageRoot / expectedPath) &&
+                       shaderScene.find("FragmentShaderFile: " + expectedPath) != std::string::npos,
+                   "packager relocates absolute fragment shaders to assets/effects and rewrites the scene");
+        }
+        for (const char* extension : {".frag", ".fs", ".glsl"}) {
+            const auto missing = shaderSourceDir / (std::string("missing") + extension);
+            writeShaderScene(missing);
+            std::vector<std::string> logs;
+            const bool result = Packager::package(shaderConfig, [&logs](const std::string& message) {
+                logs.push_back(message);
+            });
+            const bool reported = std::any_of(logs.begin(), logs.end(), [&](const std::string& message) {
+                return message.find("[ERROR] Shader file not found:") != std::string::npos &&
+                       message.find(AssetPath::toStored(missing)) != std::string::npos;
+            });
+            const bool done = std::any_of(logs.begin(), logs.end(), [](const std::string& message) {
+                return message.find("[DONE]") != std::string::npos;
+            });
+            expect(!result && reported && !done, "packager rejects missing fragment shader dependencies");
+        }
+        {
+            const auto source = shaderSourceDir / "absolute.frag";
+            writeShaderScene(source, true);
+            const bool result = Packager::package(shaderConfig, [](const std::string&) {});
+            const std::string scene = FileLoader::readText(AssetPath::toStored(
+                std::filesystem::relative(shaderPackageRoot / "assets/scenes/ShaderPackage.rcbn", tempRoot)));
+            expect(result && scene.find("FragmentShaderFile: assets/effects/absolute.frag") != std::string::npos &&
+                       scene.find("Texture: assets/image/absolute.frag") != std::string::npos &&
+                       std::filesystem::is_regular_file(shaderPackageRoot / "assets/image/absolute.frag"),
+                   "shared source paths are packaged and rewritten according to each reference type");
+        }
+        {
+            const auto source = shaderSourceDir / "shared.luau";
+            std::ofstream(source, std::ios::binary) << "return 1\n";
+            writeShaderScene(source);
+            YAML::Node scene = YAML::LoadFile(shaderConfig.scenePath);
+            scene["Root"]["Properties"]["ContentPath"] = AssetPath::toStored(source);
+            YAML::Emitter output;
+            output << scene;
+            std::ofstream(shaderConfig.scenePath, std::ios::binary) << output.c_str();
+            const bool result = Packager::package(shaderConfig, [](const std::string&) {});
+            const std::string packagedScene = FileLoader::readText(AssetPath::toStored(
+                std::filesystem::relative(shaderPackageRoot / "assets/scenes/ShaderPackage.rcbn", tempRoot)));
+            expect(result && packagedScene.find("FragmentShaderFile: assets/effects/shared.luau") != std::string::npos &&
+                       packagedScene.find("ContentPath: assets/scripts/shared.luauc") != std::string::npos &&
+                       std::filesystem::is_regular_file(shaderPackageRoot / "assets/scripts/shared.luauc") &&
+                       std::filesystem::is_regular_file(shaderPackageRoot / "assets/effects/shared.luau"),
+                   "shared shader and script references retain their distinct packaging behavior");
+        }
+        {
+            const auto source = tempRoot / ".autosave/hidden.frag";
+            std::ofstream(source, std::ios::binary) << "editor-only";
+            writeShaderScene(source);
+            std::vector<std::string> logs;
+            const bool result = Packager::package(shaderConfig, [&logs](const std::string& message) {
+                logs.push_back(message);
+            });
+            const bool reported = std::any_of(logs.begin(), logs.end(), [&](const std::string& message) {
+                return message.find("[ERROR] Required asset refers to editor autosave data:") != std::string::npos &&
+                       message.find(AssetPath::toStored(source)) != std::string::npos;
+            });
+            const bool done = std::any_of(logs.begin(), logs.end(), [](const std::string& message) {
+                return message.find("[DONE]") != std::string::npos;
+            });
+            expect(!result && reported && !done, "packager rejects required fragment shaders in autosave data");
+        }
+        {
+            const auto source = shaderSourceDir / "absolute.frag";
+            const auto target = shaderPackageRoot / "assets/effects/absolute.frag";
+            std::error_code failureEc;
+            std::filesystem::remove(target, failureEc);
+            const bool created = std::filesystem::create_directory(target, failureEc);
+            expect(created && !failureEc, "fragment shader copy failure fixture can be created");
+            writeShaderScene(source);
+            std::vector<std::string> logs;
+            const bool result = Packager::package(shaderConfig, [&logs](const std::string& message) {
+                logs.push_back(message);
+            });
+            const bool reported = std::any_of(logs.begin(), logs.end(), [](const std::string& message) {
+                return message.find("[ERROR] Failed to package required asset:") != std::string::npos &&
+                       message.find("absolute.frag") != std::string::npos;
+            });
+            const bool done = std::any_of(logs.begin(), logs.end(), [](const std::string& message) {
+                return message.find("[DONE]") != std::string::npos;
+            });
+            expect(created && !result && reported && !done, "packager rejects fragment shader copy failures");
+        }
 
         Packager::Config unicodePackageConfig = packageConfig;
         unicodePackageConfig.outputDir = "日本語出力";
@@ -16860,12 +17237,23 @@ int runActiveCameraRegression() {
     expect(followUser->getCamera()->getReferencedWorkspace() == followWorkspaceB.get(),
            "Character Parent move rebinds User.Camera Workspace");
 
-    followUser->character->setParent(nullptr);
+    // Detaching a Character clears User::character and switches to Free mode.
+    // Keep a local owner so the same Character can be explicitly registered
+    // again after it is attached to a Workspace.
+    auto detachedCharacter = followUser->character;
+    std::weak_ptr<Model> detachedCharacterWeak = detachedCharacter;
+    detachedCharacter->setParent(nullptr);
+    expect(!followUser->character &&
+               followUser->getControlMode() == User::ControlMode::Free,
+           "detached Character clears User ownership and enters Free mode");
     followUser->followCharacterCameraWorkspace();
     expect(followUser->getCharacterWorkspace() == nullptr &&
                followUser->getCamera()->getReferencedWorkspace() == followWorkspaceB.get(),
            "detached Character keeps the last Camera Workspace");
-    followWorkspaceA->addChild(followUser->character);
+    followWorkspaceA->addChild(detachedCharacter);
+    followUser->setCharacterFromScript(detachedCharacter);
+    expect(!detachedCharacterWeak.expired(),
+           "detached Character remains alive while held for reattachment");
     followUser->followCharacterCameraWorkspace();
     expect(followUser->getCamera()->getReferencedWorkspace() == followWorkspaceA.get(),
            "reattached Character rebinds User.Camera Workspace");
@@ -16919,6 +17307,15 @@ int runActiveCameraRegression() {
     } else {
         expect(false, "spawned Character has a Humanoid for unfocused follow");
     }
+
+    // Exercise the last-owner path.  Model::onAncestorChanged clears the
+    // User reference while setParent is still executing; Instance::setParent
+    // must keep the object alive until the mutation returns.
+    detachedCharacter.reset();
+    std::weak_ptr<Model> lastCharacter = followUser->character;
+    followUser->character->setParent(nullptr);
+    expect(!followUser->character && lastCharacter.expired(),
+           "detaching the last Character owner completes safely");
 
     const auto poseScenePath = std::filesystem::temp_directory_path() /
         "recubin_legacy_user_camera_pose.yaml";
@@ -22014,6 +22411,57 @@ int runCollisionGroupRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+static int runLuauSignalUntilRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[LuauSignalUntil] " << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto workspace = std::make_shared<Workspace>();
+    auto cube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
+    cube->Name = "SourceCube";
+    auto deadGate = std::make_shared<Event>();
+    deadGate->Name = "DeadGate";
+    auto liveGate = std::make_shared<Event>();
+    liveGate->Name = "LiveGate";
+    workspace->addChild(cube);
+    workspace->addChild(deadGate);
+    workspace->addChild(liveGate);
+    auto script = std::make_shared<Script>();
+    script->Source =
+        "local cube = workspace.SourceCube\n"
+        "local signal = cube.Touched\n"
+        "local dead = workspace.DeadGate\n"
+        "local live = workspace.LiveGate\n"
+        "local function callback() end\n"
+        "assert(not pcall(function() signal:Until(cube, callback) end))\n"
+        "assert(not pcall(function() signal:Until(nil, callback) end))\n"
+        "assert(not pcall(function() signal:Until(live, 42) end))\n"
+        "dead:Destroy()\n"
+        "assert(not pcall(function() signal:Until(dead, callback) end))\n"
+        "task.wait()\n"
+        "signal:Until(live, callback)\n"
+        "task.wait()\n";
+    workspace->addChild(script);
+
+    LuauEngine engine;
+    engine.setWorkspace(workspace);
+    const bool started = engine.execute(*script);
+    expect(started && script->Sleeping && script->Coroutine, "invalid arguments produce errors");
+    expect(!cube->Touched->hasListeners(), "invalid arguments create no listeners");
+    if (!started || !script->Coroutine) return 1;
+
+    const bool resumed = engine.execute(*script);
+    expect(resumed && script->Sleeping && script->Coroutine, "live Event accepts the listener");
+    expect(cube->Touched->hasListeners(), "valid listener is connected");
+    if (!resumed || !script->Coroutine) return 1;
+    lua_gc(script->Coroutine, LUA_GCCOLLECT, 0);
+    liveGate->fire();
+    expect(!cube->Touched->hasListeners(), "Event disconnects even after the returned connection is collected");
+    return failures == 0 ? 0 : 1;
+}
+
 static int runLuauSignalLifetimeRegression() {
     int failures = 0;
     auto expect = [&](bool condition, const char* message) {
@@ -22461,6 +22909,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--constraint-rebind-regression", runConstraintRebindRegression),
         REG("--terrain-instance-regression", runTerrainInstanceRegression),
         REG("--luau-child-lifetime-regression", runLuauChildLifetimeRegression),
+        REG("--luau-signal-until-regression", runLuauSignalUntilRegression),
         REG("--luau-signal-lifetime-regression", runLuauSignalLifetimeRegression),
         REG("--wait-child-regression", runWaitChildRegression),
         REG("--find-path-task-regression", runFindPathTaskRegression),
@@ -22493,6 +22942,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--shadow-mode-regression", runShadowModeRegression),
         REG("--humanoid-rig-collision-regression", runHumanoidRigCollisionRegression),
         REG("--seat-network-regression", runSeatNetworkRegression),
+        REG("--seat-destroy-regression", runSeatDestroyRegression),
         REG("--network-avatar-regression", runNetworkAvatarRegression),
         REG("--character-tick-control-regression", runCharacterTickControlRegression),
         REG("--physical-file-instance-regression", runPhysicalFileInstanceRegression),
@@ -22518,6 +22968,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--tool-weld-regression", runToolWeldRegression),
         REG("--tool-weld-reequip-regression", runToolWeldReequipRegression),
         REG("--tool-respawn-regression", runToolRespawnRegression),
+        REG("--script-owned-destroy-regression", runScriptOwnedDestroyRegression),
         REG("--inventory-tool-sync-regression", runInventoryToolSyncRegression),
         REG("--humanoid-part-ref-regression", runHumanoidPartRefRegression),
         REG("--security-regression", runSecurityRegression),

@@ -3,6 +3,8 @@
 #include <Instances/BaseCube.hpp>
 #include <cstdint>
 
+class User;
+
 class Model : public Spatial {
     friend class BaseCube;
 
@@ -15,6 +17,7 @@ private:
     mutable std::weak_ptr<BaseCube> m_primaryCube;
     mutable std::string m_primaryCubeName;
     mutable bool m_primaryCubeWarned = false;
+    std::weak_ptr<User> m_characterOwner;
     std::shared_ptr<BaseCube> resolvePrimaryCube(const std::string& path) const;
 
 public:
@@ -48,6 +51,9 @@ public:
     // 登録済みModelのリストに対して適用する(ツリー走査なし。リストは親から子の順)
     static void syncPivotsToCentroid(const std::vector<Model*>& models);
     void onChildrenChanged() override;
+    void onAncestorChanged() override;
+    void setCharacterOwner(const std::shared_ptr<User>& owner) { m_characterOwner = owner; }
+    void clearCharacterOwner() { m_characterOwner.reset(); }
     void collectInstanceReferences(std::vector<InstanceReference>& out) override;
     std::shared_ptr<Instance> clone() const override;
 

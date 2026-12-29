@@ -11,7 +11,7 @@
 
 | 変数 | 型 | 説明 |
 |---|---|---|
-| `m_untilConnections` | `vector<weak_ptr<RCBNScriptConnection>>` | `fire()` 時に切断される接続一覧（`Until`ヘルパー等が登録） |
+| `m_untilConnections` | `vector<shared_ptr<RCBNScriptConnection>>` | `fire()` 時に切断される接続一覧。Luau が戻り値を保持しなくても発火まで接続を追跡する。 |
 
 ## メソッド
 
@@ -24,7 +24,7 @@
 
 ## 依存関係
 
-- `RCBNScriptSignal` / `RCBNScriptConnection`（`Core/RCBNScriptSignal.hpp`、`weak_ptr`で弱参照保持しライフタイム管理を委ねる）
+- `RCBNScriptSignal` / `RCBNScriptConnection`（`Core/RCBNScriptSignal.hpp`。接続は Signal を弱参照する）
 
 ## 継承クラス
 

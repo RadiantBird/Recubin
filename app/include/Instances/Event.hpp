@@ -6,7 +6,7 @@
 
 class Event : public Instance {
 public:
-    std::vector<std::weak_ptr<RCBNScriptConnection>> m_untilConnections;
+    std::vector<std::shared_ptr<RCBNScriptConnection>> m_untilConnections;
 
     Event();
 

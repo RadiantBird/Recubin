@@ -69,6 +69,8 @@ Luau の Instance userdata は `weak_ptr` のままにする。userdata を作�
 Signal / Connection の userdata も `lua_newuserdatadtor` で `shared_ptr` を解放する。
 `Connect`、`Once`、`Until`、`Disconnect` のメソッドクロージャは元の userdata を保持する。
 メソッドだけを保存した場合も、クロージャの寿命中は対象を参照できる。
+`Until` は接続前に有効な Event userdata と callback 関数を検証する。
+破棄済み Event や他の Instance を渡すと Luau エラーになる。
 
 ## DispatchTable の構造
 

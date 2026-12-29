@@ -101,6 +101,10 @@ void refreshHierarchyCacheRecursive(Instance& node) {
 
 void Instance::setParent(std::shared_ptr<Instance> newParent) {
     ApiProfiler::Scope apiProfile("Instance.setParent");
+    // Ancestor notifications can release the last external owner (for example,
+    // when a User drops its Character while the Character is being detached).
+    // Keep the instance alive until all mutation and notification work finishes.
+    const std::shared_ptr<Instance> self = shared_from_this();
     auto currentParent = this->Parent.lock();
     if (currentParent == newParent) return;
 

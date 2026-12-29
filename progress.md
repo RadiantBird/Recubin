@@ -1751,3 +1751,58 @@
 - `c48538d^` の GLFW 版はカーソル無効モードと raw mouse motion、擬似カーソルを使っていた。SDL 版は捕捉前の位置を記録し、相対入力中はワープせず、通常の解除直前に開始位置へ一度復元する。フォーカス喪失時は復元しない。
 - 一時診断は削除済み。実 Studio のログでは relative mode と非表示化は確認できたが、ドラッグ中の OS 座標推移は未確認。今回の修正後の Studio 実画面も未確認。
 - `RecubinTest` を Windows/MSVC xmake でビルドし `--active-camera-regression` が成功。開始位置、復元順序、連続入力、フォーカス喪失を検証。`git diff --check` 成功。全回帰は未実行。既存の `assets/scenes/test_scene.yaml` 変更を保持。
+
+## 2026-12-29 Issue #14 実機検証
+
+- app/src/test_main.cpp に --seat-destroy-regression を追加。Windows/MSVC Release、Box3D、Luau の Destroy() で Humanoid と Seat をそれぞれ破棄した。
+- 両ケースで親解除は成功したが、SeatWeld、占有、着席状態は直後と次の物理更新後にも残り、回帰テストは失敗。検証中は状態を観測するため両オブジェクトの C++ 強参照を保持した。Seat 破棄後には Workspace 境界を跨ぐ Weld の警告も発生した。
+- RecubinTest ビルド、既存 --seat-network-regression、git diff --check は成功。GCC 構文検査は Windows/MSVC 依存のため省略。製品コードは未変更。
+- 次は親解除時の着席解除と Weld の寿命を設計し、追加したテストで修正を確認する。
+
+## 2026-12-29 Issue #14 修正
+
+- Humanoid と Seat の祖先変更時に Workspace 所属の不一致を検出し、standUp(nullptr) で SeatWeld と着席状態を解除する。Seat は BaseCube の body 登録解除前に処理する。
+- Windows/MSVC Release の RecubinTest ビルド、--seat-destroy-regression（Destroy、Parent=nil、同一 Workspace 内の再親付け）、--seat-network-regression、git diff --check が成功。
+- GCC 構文検査は Windows/MSVC 依存のため省略。Studio 実画面と全回帰は未実施。ユーザーの test_scene.yaml 変更を保持。
+- 別調査で Tool の装備中 Destroy と User.Character の Destroy が類似候補として判明。実機再現は未実施。次は各候補の寿命と再現テストを確認する。
+
+## 2026-12-29 Tool / User.Character Destroy 実機検証
+
+- test_main.cpp に --script-owned-destroy-regression を追加。実際に Tool を装備し、Luau で Tool と Character を別々に Destroy した。
+- Windows/MSVC Release ビルド成功。両方で親解除後も不整合が残り、次の Box3D 更新後も継続。Tool は currentTool、Equipped、スロット、ToolGrip が残り、境界を跨ぐ Constraint 警告が発生。Character は User の参照と Character モードが残った。
+- テストでは状態観測用に強参照を保持。製品コードは未変更。次は所有参照の解除方針を決め、専用テストを用いて修正する。
+
+## 2026-12-29 Tool / User.Character Destroy 修正
+
+- Model が User を弱参照し、Character の Workspace 離脱時に User の参照と操作状態を解除する。Tool は Inventory / Character から離れた際に装備参照、スロット、Grip を解除する。
+- 装備とリスポーンは直接再親付けする。通常 despawn は所有通知を解除して操作モードを維持し、装備失敗時は Tool を Inventory に戻す。
+- Windows/MSVC Release RecubinTest ビルド成功。--script-owned-destroy-regression、--tool-respawn-regression、--tool-weld-reequip-regression、--seat-destroy-regression 成功。装備失敗・再装備・装備中 Character Destroy も確認。
+- GCC 構文検査は Windows/MSVC 依存のため省略。Studio 実画面、ネットワーク実セッション、全回帰は未実施。
+
+## 2026-12-29 Todo Issue の検証と修正計画
+
+- dev `0940936` で #15、#16、#17、#19、#20、#22、#23、#24、#30、#31 を番号順に検証。#13・#18 はネットワーク保留、#28 は v1.1 対応予定のため除外。製品コードは未変更。
+- #16 は startup.yaml の open 失敗でも成功、#17 は Cube / Destroy 済 Event の Until で誤接続、#22 は欠落 .frag を警告のみでパッケージ成功することを実行再現。既存バイナリを利用し、現ソースとの一致は未確認。
+- #15、#19、#20、#24 はソース上で報告経路を確認。失敗注入手段または GUI 実行の制約で異常系の実行再現は未達。#19 の正常回帰では一時ファイル作成失敗ログも発生。#23 は Windows の xmake で os.execv が失敗を伝播することを確認し、報告の前提に疑義あり。macOS 実機は未検証。
+- #30 は副ビューポートのフォーカス喪失で復元要求する経路を確認。OS カーソルの実測は未実施。--active-camera-regression は該当既存チェック通過後、Character mode の Camera Workspace clear 直後に 0xC0000005 で終了し、原因未確定（build/issue30-repeat.log）。
+- #31 は現行 xmake の launcher target と必須パッケージ検査を確認。旧 tools/build.py は実在しない launcher パスを参照する。Python 手順の直接検証は自動承認レビューに拒否され未実施。macOS 出力先の整合も未確認。
+- 次の手順: #30 のアクセス違反を調査し、#16・#17・#22 の実行再現を回帰テストに固定して修正する。#15・#19・#20 はネイティブ生成失敗の注入と回復・所有権の設計が必要。#24 は Windows GUI、#23 は macOS で確認。#30 の復元方針と #31 の旧ビルド手順の扱いは決定が必要。全回帰と正式ビルドは未実施。
+
+## 2026-12-29 ActiveCamera 回帰のアクセス違反修正
+
+- cdb と診断ログで Character の親解除中、祖先変更通知が User の最後の所有参照を解除し、setParent 実行中に対象が破棄される経路を確認。Instance::setParent が処理完了まで自身を強保持する。
+- 回帰テストを Character 離脱時の参照解除・Free 遷移という現行契約に合わせ、最後の所有参照を通知中に失うケースも確認。
+- Windows/MSVC xmake RecubinTest ビルド、--active-camera-regression、--script-owned-destroy-regression、git diff --check 成功。全回帰と Studio 実画面は未実施。#30 の副ビューポートのフォーカス喪失時の仕様判断と OS カーソル実測は引き続き未完了。
+
+## 2026-12-29 Issue #16 Packager 出力失敗
+
+- startup.yaml と README.txt を共通処理で出力し、open / write / flush / close の失敗を対象パス付きで報告して package を失敗させる。成功時のみ DONE を出す。
+- --asset-path-regression で両ファイルの正常内容と、同名ディレクトリによる open 失敗・エラー・DONE 不在を検証。write / flush / close の失敗注入は未実施。
+- Windows/MSVC xmake RecubinTest ビルドと対象回帰が成功。macOS 実機と全回帰は未実施。既存の #30 修正を保持。
+
+## 2026-12-29 Issue #22 FragmentShaderFile のパッケージ処理
+
+- YAML 収集時に FragmentShaderFile の依存種別を保持し、欠落・コピー失敗をエラーにする。絶対パスなどの再配置先は assets/effects とし、パッケージ内の相対パスは保持する。
+- Packager.cpp、test_main.cpp、doc/engine/Core/Packager.md を更新。Windows/MSVC Release の RecubinTest ビルドと --asset-path-regression、git diff --check が成功。
+- .frag / .fs / .glsl と任意拡張子の絶対パス、欠落、コピー失敗を確認。macOS 実機と全回帰は未実施。残る修正事項はない。
+- 必須の .autosave 参照はエラーとし、同じ元パスを使うシェーダーと他の依存を個別に配置・書き換える。共有パス、スクリプトとの共有、autosave の回帰も Windows/MSVC Release で成功。

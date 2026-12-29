@@ -43,3 +43,7 @@ Tool は `Model` として自身の local CFrame と子部品の相対姿勢を�
 ## 継承クラス
 
 なし
+
+## 所有関係の変更
+
+Tool が Inventory と現在の Character のどちらにも属さなくなった場合、User のスロットと装備参照を解除し、ToolGrip を削除する。装備・解除時は移動先へ直接再親付けする。

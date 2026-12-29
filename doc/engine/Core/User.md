@@ -160,3 +160,7 @@ Luauの`ToggleControlMode`、CtrlLock/MouseLockのToggle/Set、`SetMoveDirection
 `SetMoveDirection`は正規化したワールド方向を継続適用し、zeroまたは非有限値で解除する。`Jump`は次の
 `processInput`でPhysicsを使って実行する。`ExitRequested`にlistenerがあれば終了は保留され、
 `ConfirmExit`または`CancelExit`で決定する。MouseLockはprimary viewportが有効かつフォーカス中でのみ有効化でき、フォーカス喪失時に解除する。
+
+## Character の Workspace 離脱
+
+所有する Character が Workspace から離脱した場合、User の Character / Humanoid 参照を解除し、Free モードへ移行する。Character の変更時は装備中 Tool の参照と Grip も解除する。
