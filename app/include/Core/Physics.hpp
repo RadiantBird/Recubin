@@ -12,6 +12,9 @@ class System;
 
 class Physics {
 private:
+    friend class Box3DPhysicsBackend;
+    friend class PhysicsCreationTestAccess;
+    static bool isValidCubeDescriptor(const BaseCube& cube);
     static PhysicsBackendType s_requestedBackend;
 
     std::unique_ptr<IPhysicsBackend> m_backend;
@@ -85,7 +88,7 @@ public:
     void syncAllCubes();
     void moveWeldAssembly(const std::shared_ptr<BaseCube>& member, const CFrame& worldCFrame);
 
-    void createActor(const std::shared_ptr<BaseCube>& cube);
+    PhysicsActorCreationResult createActor(const std::shared_ptr<BaseCube>& cube);
     void recreateActor(const std::shared_ptr<BaseCube>& cube);
     void removeCube(const std::shared_ptr<BaseCube>& cube);
     void onCubeDestroyed(BaseCube& cube);

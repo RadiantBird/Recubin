@@ -98,6 +98,10 @@ bool validTerrainDescriptor(const PhysicsTerrainDescriptor& descriptor) {
 }
 
 IPhysicsBackend::~IPhysicsBackend() = default;
+
+bool Physics::isValidCubeDescriptor(const BaseCube& cube) {
+    return validCubeDescriptor(cube);
+}
 void IPhysicsBackend::setPreStepHook(PreStepHook hook) {
     m_preStepHook = std::move(hook);
 }
@@ -528,20 +532,9 @@ void Physics::moveWeldAssembly(const std::shared_ptr<BaseCube>& member, const CF
     RCBN_PHYSICS_VOID(moveWeldAssembly, member, cframe);
 }
 
-void Physics::createActor(const std::shared_ptr<BaseCube>& cube) {
-    if (!isAvailable() || !cube) return;
-    if (!validCubeDescriptor(*cube)) {
-        RCBN_ERROR("Refusing invalid physics body descriptor: " << cube->Name);
-        return;
-    }
-    if (cube->m_physicsOwner && cube->m_physicsOwner != this) {
-        RCBN_ERROR("Refusing to create a body owned by another Physics world: "
-                   << cube->Name);
-        return;
-    }
-    cube->m_physicsOwner = this;
-    m_backend->createActor(cube);
-    if (!m_backend->hasBody(*cube)) cube->m_physicsOwner = nullptr;
+PhysicsActorCreationResult Physics::createActor(const std::shared_ptr<BaseCube>& cube) {
+    if (!isAvailable()) return PhysicsActorCreationResult::Unavailable;
+    return m_backend->createActor(cube);
 }
 
 void Physics::recreateActor(const std::shared_ptr<BaseCube>& cube) {

@@ -1,6 +1,9 @@
 #pragma once
 
 #include <unordered_set>
+#include <unordered_map>
+#include <chrono>
+#include <include/Core/PhysicsTypes.hpp>
 #include <include/Math/Vector3.hpp>
 #include <include/Math/Units.hpp>
 
@@ -44,6 +47,14 @@ class Workspace : public Instance {
         friend class BallSocket;
         friend class NoCollision;
         friend class Physics;
+        friend class Box3DPhysicsBackend;
+        friend class PhysicsCreationTestAccess;
+        struct ActorRetry {
+            PhysicsActorCreationResult result;
+            unsigned int failures;
+            std::chrono::steady_clock::time_point nextAttempt;
+        };
+        std::unordered_map<const Instance*, ActorRetry> m_actorRetries;
         friend class PhysicsConstraint;
 
         Physics* physicsEngine = nullptr; // Physics エンジンへのポインタ

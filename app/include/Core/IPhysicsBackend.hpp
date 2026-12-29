@@ -73,7 +73,7 @@ public:
     virtual void syncAllCubes() = 0;
     virtual void moveWeldAssembly(const std::shared_ptr<BaseCube>& member, const CFrame& worldCFrame) = 0;
 
-    virtual void createActor(const std::shared_ptr<BaseCube>& cube) = 0;
+    virtual PhysicsActorCreationResult createActor(const std::shared_ptr<BaseCube>& cube) = 0;
     virtual void recreateActor(const std::shared_ptr<BaseCube>& cube) = 0;
     virtual void removeCube(const std::shared_ptr<BaseCube>& cube) = 0;
     virtual void onCubeDestroyed(BaseCube& cube) = 0;

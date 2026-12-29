@@ -66,6 +66,7 @@
 #include <Instances/CFrameValue.hpp>
 #include <Instances/QuaternionValue.hpp>
 #include <Core/BaseCubeBvh.hpp>
+#include <Core/Box3DPhysicsBackend.hpp>
 #include <random>
 #include <Instances/Decal.hpp>
 #include <Instances/Texture.hpp>
@@ -22411,6 +22412,252 @@ int runCollisionGroupRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+class PhysicsCreationTestAccess {
+public:
+    enum class Failure { Body, Shape, Sensor };
+    static inline const BaseCube* target = nullptr;
+    static inline Failure failure = Failure::Body;
+    static inline int failuresRemaining = 0;
+    static inline int bodyAttempts = 0;
+
+    static b3BodyId createBody(b3WorldId world, const b3BodyDef* definition) {
+        if (definition->userData == target) {
+            ++bodyAttempts;
+            if (failure == Failure::Body && failuresRemaining > 0) {
+                --failuresRemaining;
+                return b3_nullBodyId;
+            }
+        }
+        return b3CreateBody(world, definition);
+    }
+
+    static b3ShapeId createHull(b3BodyId body, const b3ShapeDef* definition,
+                               const b3HullData* hull, b3Transform transform, b3Vec3 scale) {
+        const bool matches = definition->userData == target &&
+            ((failure == Failure::Shape && !definition->isSensor) ||
+             (failure == Failure::Sensor && definition->isSensor));
+        if (matches && failuresRemaining > 0) {
+            --failuresRemaining;
+            return b3_nullShapeId;
+        }
+        return b3CreateTransformedHullShape(body, definition, hull, transform, scale);
+    }
+
+    static void install(Physics& physics) {
+        auto& backend = static_cast<Box3DPhysicsBackend&>(*physics.m_backend);
+        backend.m_createBody = &createBody;
+        backend.m_createHullShape = &createHull;
+    }
+
+    static int nativeBodyCount(Physics& physics) {
+        auto& backend = static_cast<Box3DPhysicsBackend&>(*physics.m_backend);
+        return b3World_GetCounters(backend.m_worldId).bodyCount;
+    }
+
+    static PhysicsActorCreationResult lastFailure(Physics& physics, const BaseCube& cube) {
+        auto& backend = static_cast<Box3DPhysicsBackend&>(*physics.m_backend);
+        const auto failure = backend.m_actorFailures.find(&cube);
+        return failure == backend.m_actorFailures.end()
+            ? PhysicsActorCreationResult::Created : failure->second;
+    }
+
+    static bool hasFailure(Physics& physics, const BaseCube& cube, bool shape) {
+        auto& backend = static_cast<Box3DPhysicsBackend&>(*physics.m_backend);
+        return backend.m_actorFailures.contains(&cube) &&
+            (!shape || backend.m_shapeFailureWarnings.contains(&cube));
+    }
+
+    static bool setRetryTime(Workspace& workspace, const BaseCube& cube, bool due) {
+        const auto retry = workspace.m_actorRetries.find(&cube);
+        if (retry == workspace.m_actorRetries.end()) return false;
+        retry->second.nextAttempt = due
+            ? std::chrono::steady_clock::time_point::min()
+            : std::chrono::steady_clock::time_point::max();
+        return true;
+    }
+};
+
+static int runPhysicsCreationFailureRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[PhysicsCreation] " << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+    auto workspace = std::make_shared<Workspace>();
+    workspace->initPhysics();
+    Physics* physics = workspace->getPhysicsEngine();
+    if (!physics || !physics->isAvailable()) return 1;
+    PhysicsCreationTestAccess::install(*physics);
+    const int baseline = PhysicsCreationTestAccess::nativeBodyCount(*physics);
+    constexpr float dt = 1.0f / 60.0f;
+    using Failure = PhysicsCreationTestAccess::Failure;
+    using Result = PhysicsActorCreationResult;
+
+    const Failure modes[] = {Failure::Body, Failure::Shape, Failure::Sensor};
+    const Result results[] = {Result::BodyFailed, Result::ShapeFailed, Result::SensorFailed};
+    for (int index = 0; index < 3; ++index) {
+        auto cube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
+        cube->Name = "FailureProbe" + std::to_string(index);
+        cube->Anchored = true;
+        if (modes[index] == Failure::Sensor) cube->setNativeTouchObserved(true);
+        PhysicsCreationTestAccess::target = cube.get();
+        PhysicsCreationTestAccess::failure = modes[index];
+        PhysicsCreationTestAccess::failuresRemaining = 2;
+        PhysicsCreationTestAccess::bodyAttempts = 0;
+        workspace->addChild(cube);
+        physics->update(*workspace, dt);
+        expect(!physics->hasBody(*cube) && workspace->pendingInstances.size() == 1,
+               "failed creation remains pending without a body");
+        expect(PhysicsCreationTestAccess::lastFailure(*physics, *cube) == results[index],
+               "failure identifies the native stage");
+        expect(PhysicsCreationTestAccess::nativeBodyCount(*physics) == baseline,
+               "failed creation releases its native body");
+        if (!PhysicsCreationTestAccess::setRetryTime(*workspace, *cube, false)) return 1;
+        physics->update(*workspace, dt);
+        expect(PhysicsCreationTestAccess::bodyAttempts == 1,
+               "pending creation waits until its retry is due");
+        if (!PhysicsCreationTestAccess::setRetryTime(*workspace, *cube, true)) return 1;
+        physics->update(*workspace, dt);
+        expect(!physics->hasBody(*cube) && PhysicsCreationTestAccess::hasFailure(
+                   *physics, *cube, modes[index] != Failure::Body),
+               "repeated failure retains its diagnostic state");
+        expect(PhysicsCreationTestAccess::nativeBodyCount(*physics) == baseline,
+               "repeated failure releases its native body");
+        if (!PhysicsCreationTestAccess::setRetryTime(*workspace, *cube, true)) return 1;
+        physics->update(*workspace, dt);
+        expect(physics->hasBody(*cube) && workspace->pendingInstances.empty(),
+               "retry creates the body and consumes the pending entry");
+        expect(!PhysicsCreationTestAccess::hasFailure(*physics, *cube, false),
+               "successful creation clears the failure state");
+        expect(PhysicsCreationTestAccess::nativeBodyCount(*physics) == baseline + 1,
+               "recovery creates exactly one native body");
+        physics->update(*workspace, dt);
+        expect(PhysicsCreationTestAccess::bodyAttempts == 3,
+               "subsequent updates do not duplicate the body");
+        cube->setParent(nullptr);
+        expect(PhysicsCreationTestAccess::nativeBodyCount(*physics) == baseline,
+               "leaving the Workspace releases the recovered body");
+    }
+
+    auto invalid = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
+    invalid->Name = "InvalidDescriptor";
+    invalid->Size.x = -1.0f;
+    workspace->addChild(invalid);
+    physics->update(*workspace, dt);
+    expect(PhysicsCreationTestAccess::lastFailure(*physics, *invalid) == Result::InvalidDescriptor,
+           "invalid descriptors are distinguished from native failures");
+    invalid->Size.x = 1.0f;
+    if (!PhysicsCreationTestAccess::setRetryTime(*workspace, *invalid, true)) return 1;
+    physics->update(*workspace, dt);
+    expect(physics->hasBody(*invalid), "a corrected descriptor recovers on retry");
+    invalid->setParent(nullptr);
+    invalid->Size.x = -1.0f;
+    workspace->addChild(invalid);
+    physics->update(*workspace, dt);
+    std::weak_ptr<Cube> weak = invalid;
+    invalid->setParent(nullptr);
+    expect(workspace->pendingInstances.empty() && workspace->m_pendingInstanceSet.empty(),
+           "leaving removes failed pending entries and their deduplication keys");
+    invalid.reset();
+    expect(weak.expired(), "the failed queue does not retain a departed Cube");
+
+    auto departing = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
+    departing->Name = "DepartingProbe";
+    PhysicsCreationTestAccess::target = departing.get();
+    PhysicsCreationTestAccess::failure = Failure::Body;
+    PhysicsCreationTestAccess::failuresRemaining = 10;
+    workspace->addChild(departing);
+    physics->update(*workspace, dt);
+    departing->setParent(nullptr);
+    workspace->addChild(departing);
+    expect(workspace->pendingInstances.size() == 1 && workspace->m_pendingInstanceSet.size() == 1,
+           "reentering the Workspace queues the Cube exactly once");
+    physics->update(*workspace, dt);
+    auto script = std::make_shared<Script>();
+    script->Source = "workspace.DepartingProbe:Destroy()";
+    workspace->addChild(script);
+    LuauEngine engine;
+    engine.setWorkspace(workspace);
+    expect(engine.execute(*script), "Destroy executes for a failed Cube");
+    expect(departing->Parent.expired() && workspace->pendingInstances.empty(),
+           "Destroy removes the failed Cube from the queue");
+    std::weak_ptr<Cube> departingWeak = departing;
+    departing.reset();
+    expect(departingWeak.expired(), "Destroy leaves no strong queue ownership");
+
+    auto anchor = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
+    anchor->Name = "Anchor";
+    anchor->Anchored = true;
+    auto delayed = std::make_shared<Cube>(Vector3(0, 2, 0), Vector3(1, 1, 1));
+    delayed->Name = "Delayed";
+    PhysicsCreationTestAccess::target = delayed.get();
+    PhysicsCreationTestAccess::failuresRemaining = 1;
+    workspace->addChild(anchor);
+    workspace->addChild(delayed);
+    auto joint = std::make_shared<BallSocket>(anchor, delayed);
+    workspace->addChild(joint);
+    physics->update(*workspace, dt);
+    expect(!physics->hasBody(*delayed) && !static_cast<bool>(joint->getConstraintHandle()),
+           "constraint is not bound before its endpoint exists");
+    if (!PhysicsCreationTestAccess::setRetryTime(*workspace, *delayed, false)) return 1;
+    physics->update(*workspace, dt);
+    expect(!static_cast<bool>(joint->getConstraintHandle()),
+           "constraint remains deferred while its endpoint is waiting");
+    if (!PhysicsCreationTestAccess::setRetryTime(*workspace, *delayed, true)) return 1;
+    physics->update(*workspace, dt);
+    expect(physics->hasBody(*delayed) && static_cast<bool>(joint->getConstraintHandle()),
+           "constraint binds after the delayed endpoint recovers");
+    auto direct = std::make_shared<Cube>(Vector3(0, 4, 0), Vector3(1, 1, 1));
+    PhysicsCreationTestAccess::target = direct.get();
+    PhysicsCreationTestAccess::failuresRemaining = 1;
+    workspace->addChild(direct);
+    physics->update(*workspace, dt);
+    if (!PhysicsCreationTestAccess::setRetryTime(*workspace, *direct, false)) return 1;
+    expect(physics->createActor(direct) == Result::Created,
+           "an explicit creation can recover a waiting Cube");
+    physics->update(*workspace, dt);
+    expect(workspace->pendingInstances.empty() && physics->hasBody(*direct),
+           "an already recovered Cube leaves the queue before its retry is due");
+    for (bool useWeld : {false, true}) {
+        auto other = std::make_shared<Workspace>();
+        other->initPhysics();
+        auto* otherPhysics = other->getPhysicsEngine();
+        auto fixed = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
+        auto moving = std::make_shared<Cube>(Vector3(0, 2, 0), Vector3(1, 1, 1));
+        fixed->Anchored = true;
+        PhysicsCreationTestAccess::target = moving.get();
+        PhysicsCreationTestAccess::failuresRemaining = 1;
+        workspace->addChild(fixed);
+        workspace->addChild(moving);
+        std::shared_ptr<PhysicsConstraint> constraint;
+        if (useWeld) constraint = std::make_shared<Weld>(fixed, moving);
+        else constraint = std::make_shared<BallSocket>(fixed, moving);
+        workspace->addChild(constraint);
+        physics->update(*workspace, dt);
+        expect(!physics->hasBody(*moving) && !static_cast<bool>(constraint->getConstraintHandle()),
+               "failed endpoint leaves the constraint unbound");
+        moving->setParent(other);
+        physics->update(*workspace, dt);
+        otherPhysics->update(*other, dt);
+        physics->update(*workspace, dt);
+        expect(otherPhysics->hasBody(*moving) && !physics->hasBody(*moving) &&
+               !static_cast<bool>(constraint->getConstraintHandle()),
+               "the old world does not claim or bind an endpoint in another world");
+        moving->setParent(workspace);
+        otherPhysics->update(*other, dt);
+        physics->update(*workspace, dt);
+        expect(physics->hasBody(*moving) && !otherPhysics->hasBody(*moving) &&
+               static_cast<bool>(constraint->getConstraintHandle()),
+               "the constraint binds again after the endpoint returns");
+        if (useWeld) expect(physics->sharesBody(*fixed, *moving), "Weld shares the recovered body");
+        constraint->setParent(nullptr);
+        moving->setParent(nullptr);
+        fixed->setParent(nullptr);
+    }
+    PhysicsCreationTestAccess::target = nullptr;
+    return failures == 0 ? 0 : 1;
+}
+
 static int runLuauSignalUntilRegression() {
     int failures = 0;
     auto expect = [&](bool condition, const char* message) {
@@ -22906,6 +23153,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--script-extension-regression", runScriptExtensionRegression),
         REG("--embedded-script-regression", runEmbeddedScriptRegression),
         REG("--physics-lifecycle-regression", runPhysicsLifecycleRegression),
+        REG("--physics-creation-failure-regression", runPhysicsCreationFailureRegression),
         REG("--constraint-rebind-regression", runConstraintRebindRegression),
         REG("--terrain-instance-regression", runTerrainInstanceRegression),
         REG("--luau-child-lifetime-regression", runLuauChildLifetimeRegression),
