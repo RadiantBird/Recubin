@@ -85,6 +85,36 @@ static bool copyFile(const fs::path& src, const fs::path& dst,
     return true;
 }
 
+static bool writeTextFile(const fs::path& path, const std::string& contents,
+                          std::function<void(const std::string&)>& log) {
+    std::ofstream output(path, std::ios::out | std::ios::trunc);
+    const std::string storedPath = AssetPath::toStored(path);
+    if (!output.is_open()) {
+        log("[ERROR] Failed to open output file: " + storedPath);
+        return false;
+    }
+
+    output.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+    if (!output) {
+        log("[ERROR] Failed to write output file: " + storedPath);
+        return false;
+    }
+
+    output.flush();
+    if (!output) {
+        log("[ERROR] Failed to flush output file: " + storedPath);
+        return false;
+    }
+
+    output.close();
+    if (output.fail()) {
+        log("[ERROR] Failed to close output file: " + storedPath);
+        return false;
+    }
+
+    return true;
+}
+
 static bool copyDirectoryWithoutAutosave(const fs::path& src, const fs::path& dst,
                                          std::function<void(const std::string&)>& log) {
     std::error_code ec;
@@ -1231,34 +1261,26 @@ bool Packager::package(const Config& cfg, std::function<void(const std::string&)
 #endif
 
     // Write startup.yaml (read by RecubinEngine on launch)
-    {
-        YAML::Emitter startup;
-        startup << YAML::BeginMap
-                << YAML::Key << "GameName"   << YAML::Value << cfg.gameName
-                << YAML::Key << "StartScene" << YAML::Value
-                << ("assets/scenes/" + AssetPath::toStored(gameName) + ".rcbn")
-                << YAML::EndMap;
-        std::ofstream startupFile(gameDir / "startup.yaml");
-        if (startupFile) {
-            startupFile << startup.c_str();
-            log("[OK] startup.yaml written");
-        }
-    }
+    YAML::Emitter startup;
+    startup << YAML::BeginMap
+            << YAML::Key << "GameName"   << YAML::Value << cfg.gameName
+            << YAML::Key << "StartScene" << YAML::Value
+            << ("assets/scenes/" + AssetPath::toStored(gameName) + ".rcbn")
+            << YAML::EndMap;
+    if (!writeTextFile(gameDir / "startup.yaml", startup.c_str(), log)) return false;
+    log("[OK] startup.yaml written");
 
     // Write README.txt
-    {
-        std::ofstream readme(gameDir / "README.txt");
-        if (readme) {
-            readme << cfg.gameName << "\n\n";
-            readme << "起動方法:\n";
+    std::ostringstream readme;
+    readme << cfg.gameName << "\n\n";
+    readme << "起動方法:\n";
 #ifdef __APPLE__
-            readme << "  Finderで「" << cfg.gameName << ".app」をダブルクリックします。\n";
+    readme << "  Finderで「" << cfg.gameName << ".app」をダブルクリックします。\n";
 #else
-            readme << "  RecubinEngine.exe\n\n";
-            readme << "または launcher.exe から起動するとデスクトップショートカットを作成できます。\n";
+    readme << "  RecubinEngine.exe\n\n";
+    readme << "または launcher.exe から起動するとデスクトップショートカットを作成できます。\n";
 #endif
-        }
-    }
+    if (!writeTextFile(gameDir / "README.txt", readme.str(), log)) return false;
 
 #ifdef __APPLE__
     if (!signMacBundle(bundleDir, log)) return false;

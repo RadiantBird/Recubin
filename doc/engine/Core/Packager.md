@@ -92,7 +92,7 @@ Packager::package(cfg, log)
   6. YAML 内の旧パスを新しい相対パスへ書き換えて assets/scenes/{gameName}.rcbn に出力
   7. エディターの隣にあるRecubinEngine（Windowsは.exe）とWindowsの必須ランタイムDLLをコピー。
      見つからない場合やコピーに失敗した場合は失敗（Windowsのみlauncher.exeと同ディレクトリの全DLLもコピー）
-  8. startup.yaml（GameName / StartScene）と README.txt を出力
+  8. startup.yaml（GameName / StartScene）と README.txt を出力。open、write、flush、close のいずれかに失敗した場合は対象パスをログへ出してパッケージを失敗させる
   9. macOSではInfo.plistを生成し、ルートAppImageがあれば内蔵writerでAppIcon.icnsを生成
  10. macOSでは完成したApp Bundle全体をad-hoc署名し、厳格検証する
 ```

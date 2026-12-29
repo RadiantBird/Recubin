@@ -10430,6 +10430,18 @@ int runAssetPathRegression() {
         const std::string packagedStartup = FileLoader::readText(
             std::filesystem::relative(packageContentRoot / "startup.yaml",
                                        tempRoot).generic_string());
+        const std::string packagedReadme = FileLoader::readText(
+            std::filesystem::relative(packageContentRoot / "README.txt",
+                                       tempRoot).generic_string());
+#ifdef __APPLE__
+        const bool packagedReadmeValid =
+            packagedReadme.find("PortablePackage") != std::string::npos &&
+            packagedReadme.find(".app") != std::string::npos;
+#else
+        const bool packagedReadmeValid =
+            packagedReadme.find("PortablePackage") != std::string::npos &&
+            packagedReadme.find("RecubinEngine.exe") != std::string::npos;
+#endif
         expect(packaged && std::filesystem::exists(packageContentRoot / "assets/sample.bin") &&
                    std::filesystem::exists(packageContentRoot / "assets/cursor.png") &&
                    std::filesystem::exists(packageContentRoot / "assets/fonts/DotGothic16-Regular.ttf") &&
@@ -10442,6 +10454,9 @@ int runAssetPathRegression() {
                    packagedScene.find("FragmentShaderFile: assets/effects/wobble.frag") != std::string::npos &&
                    packagedScene.find("ContentPath: assets/cursor.png") != std::string::npos &&
                    packagedScene.find("DefaultCameraMode: Free") != std::string::npos &&
+                   packagedStartup.find("GameName: PortablePackage") != std::string::npos &&
+                   packagedStartup.find("StartScene: assets/scenes/PortablePackage.rcbn") != std::string::npos &&
+                   packagedReadmeValid &&
                    packagedScene.find("Hotspot: [1, 2]") != std::string::npos &&
                    packagedScene.find("Size: 40") != std::string::npos &&
                    packagedScene.find('\\') == std::string::npos,
@@ -10472,6 +10487,41 @@ int runAssetPathRegression() {
                               message.find("Autosave") != std::string::npos;
                    }),
                "packager excludes explicit and nested autosave data while retaining terrain data");
+
+        const auto verifyPackageOutputFailure = [&](const char* fileName,
+                                                     const char* description) {
+            std::error_code failureEc;
+            std::filesystem::remove(packageContentRoot / fileName, failureEc);
+            const bool removeSucceeded = !failureEc;
+            expect(removeSucceeded, "packager failure fixture target can be cleared");
+            if (!removeSucceeded) return;
+            const bool fixtureCreated =
+                std::filesystem::create_directory(packageContentRoot / fileName, failureEc);
+            const bool fixtureReady = fixtureCreated && !failureEc &&
+                                      std::filesystem::is_directory(packageContentRoot / fileName);
+            expect(fixtureReady, "packager failure fixture was created");
+            if (!fixtureReady) return;
+            std::vector<std::string> failureLogs;
+            const bool failedPackage = Packager::package(
+                packageConfig, [&failureLogs](const std::string& message) {
+                    failureLogs.push_back(message);
+                });
+            const bool hasError = std::any_of(
+                failureLogs.begin(), failureLogs.end(), [fileName](const std::string& message) {
+                    return message.find("[ERROR]") != std::string::npos &&
+                           message.find(fileName) != std::string::npos;
+                });
+            const bool hasDone = std::any_of(
+                failureLogs.begin(), failureLogs.end(), [](const std::string& message) {
+                    return message.find("[DONE]") != std::string::npos;
+                });
+            expect(!failedPackage && hasError && !hasDone, description);
+            std::filesystem::remove_all(packageContentRoot / fileName, failureEc);
+        };
+        verifyPackageOutputFailure("startup.yaml",
+                                   "packager rejects startup.yaml output failure");
+        verifyPackageOutputFailure("README.txt",
+                                   "packager rejects README.txt output failure");
 
         Packager::Config unicodePackageConfig = packageConfig;
         unicodePackageConfig.outputDir = "日本語出力";
@@ -17064,12 +17114,23 @@ int runActiveCameraRegression() {
     expect(followUser->getCamera()->getReferencedWorkspace() == followWorkspaceB.get(),
            "Character Parent move rebinds User.Camera Workspace");
 
-    followUser->character->setParent(nullptr);
+    // Detaching a Character clears User::character and switches to Free mode.
+    // Keep a local owner so the same Character can be explicitly registered
+    // again after it is attached to a Workspace.
+    auto detachedCharacter = followUser->character;
+    std::weak_ptr<Model> detachedCharacterWeak = detachedCharacter;
+    detachedCharacter->setParent(nullptr);
+    expect(!followUser->character &&
+               followUser->getControlMode() == User::ControlMode::Free,
+           "detached Character clears User ownership and enters Free mode");
     followUser->followCharacterCameraWorkspace();
     expect(followUser->getCharacterWorkspace() == nullptr &&
                followUser->getCamera()->getReferencedWorkspace() == followWorkspaceB.get(),
            "detached Character keeps the last Camera Workspace");
-    followWorkspaceA->addChild(followUser->character);
+    followWorkspaceA->addChild(detachedCharacter);
+    followUser->setCharacterFromScript(detachedCharacter);
+    expect(!detachedCharacterWeak.expired(),
+           "detached Character remains alive while held for reattachment");
     followUser->followCharacterCameraWorkspace();
     expect(followUser->getCamera()->getReferencedWorkspace() == followWorkspaceA.get(),
            "reattached Character rebinds User.Camera Workspace");
@@ -17123,6 +17184,15 @@ int runActiveCameraRegression() {
     } else {
         expect(false, "spawned Character has a Humanoid for unfocused follow");
     }
+
+    // Exercise the last-owner path.  Model::onAncestorChanged clears the
+    // User reference while setParent is still executing; Instance::setParent
+    // must keep the object alive until the mutation returns.
+    detachedCharacter.reset();
+    std::weak_ptr<Model> lastCharacter = followUser->character;
+    followUser->character->setParent(nullptr);
+    expect(!followUser->character && lastCharacter.expired(),
+           "detaching the last Character owner completes safely");
 
     const auto poseScenePath = std::filesystem::temp_directory_path() /
         "recubin_legacy_user_camera_pose.yaml";
