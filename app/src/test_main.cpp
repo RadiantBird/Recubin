@@ -10,6 +10,7 @@
 #include <Instances/ModuleScript.hpp>
 #include <Instances/BaseCube.hpp>
 #include <Instances/Cube.hpp>
+#include <Instances/Event.hpp>
 #include <Instances/Humanoid.hpp>
 #include <Instances/Model.hpp>
 #include <Instances/Folder.hpp>
@@ -22288,6 +22289,57 @@ int runCollisionGroupRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+static int runLuauSignalUntilRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[LuauSignalUntil] " << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto workspace = std::make_shared<Workspace>();
+    auto cube = std::make_shared<Cube>(Vector3(0, 0, 0), Vector3(1, 1, 1));
+    cube->Name = "SourceCube";
+    auto deadGate = std::make_shared<Event>();
+    deadGate->Name = "DeadGate";
+    auto liveGate = std::make_shared<Event>();
+    liveGate->Name = "LiveGate";
+    workspace->addChild(cube);
+    workspace->addChild(deadGate);
+    workspace->addChild(liveGate);
+    auto script = std::make_shared<Script>();
+    script->Source =
+        "local cube = workspace.SourceCube\n"
+        "local signal = cube.Touched\n"
+        "local dead = workspace.DeadGate\n"
+        "local live = workspace.LiveGate\n"
+        "local function callback() end\n"
+        "assert(not pcall(function() signal:Until(cube, callback) end))\n"
+        "assert(not pcall(function() signal:Until(nil, callback) end))\n"
+        "assert(not pcall(function() signal:Until(live, 42) end))\n"
+        "dead:Destroy()\n"
+        "assert(not pcall(function() signal:Until(dead, callback) end))\n"
+        "task.wait()\n"
+        "signal:Until(live, callback)\n"
+        "task.wait()\n";
+    workspace->addChild(script);
+
+    LuauEngine engine;
+    engine.setWorkspace(workspace);
+    const bool started = engine.execute(*script);
+    expect(started && script->Sleeping && script->Coroutine, "invalid arguments produce errors");
+    expect(!cube->Touched->hasListeners(), "invalid arguments create no listeners");
+    if (!started || !script->Coroutine) return 1;
+
+    const bool resumed = engine.execute(*script);
+    expect(resumed && script->Sleeping && script->Coroutine, "live Event accepts the listener");
+    expect(cube->Touched->hasListeners(), "valid listener is connected");
+    if (!resumed || !script->Coroutine) return 1;
+    lua_gc(script->Coroutine, LUA_GCCOLLECT, 0);
+    liveGate->fire();
+    expect(!cube->Touched->hasListeners(), "Event disconnects even after the returned connection is collected");
+    return failures == 0 ? 0 : 1;
+}
+
 static int runLuauSignalLifetimeRegression() {
     int failures = 0;
     auto expect = [&](bool condition, const char* message) {
@@ -22735,6 +22787,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--constraint-rebind-regression", runConstraintRebindRegression),
         REG("--terrain-instance-regression", runTerrainInstanceRegression),
         REG("--luau-child-lifetime-regression", runLuauChildLifetimeRegression),
+        REG("--luau-signal-until-regression", runLuauSignalUntilRegression),
         REG("--luau-signal-lifetime-regression", runLuauSignalLifetimeRegression),
         REG("--wait-child-regression", runWaitChildRegression),
         REG("--find-path-task-regression", runFindPathTaskRegression),

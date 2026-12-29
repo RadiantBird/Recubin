@@ -3210,17 +3210,32 @@ int LuauEngine::signal_until_closure(lua_State* L) {
     auto* userdata = static_cast<std::shared_ptr<RCBNScriptSignal>*>(lua_touserdata(L, lua_upvalueindex(1)));
     auto* sig = userdata->get();
     // arg1 = self (signal), arg2 = Event userdata, arg3 = callback function
-    auto* evtUd = (std::weak_ptr<Instance>*)luaL_checkudata(L, 2, RCBN_INST_METATABLE);
-    auto evtInst = evtUd->lock();
+    auto* evtUd = static_cast<LuaInstanceUserdata*>(luaL_checkudata(L, 2, RCBN_INST_METATABLE));
+    luaL_checktype(L, 3, LUA_TFUNCTION);
+    const auto refState = s_luaInstanceRefs.find(evtUd->identity);
+    if (refState == s_luaInstanceRefs.end() || refState->second.generation != evtUd->generation) {
+        luaL_error(L, "Until: argument #1 must be a live Event");
+        return 0;
+    }
+    auto evtInst = evtUd->ref.lock();
+    if (!evtInst || !evtInst->IsA("Event")) {
+        evtInst.reset();
+        luaL_error(L, "Until: argument #1 must be a live Event");
+        return 0;
+    }
+    auto evt = std::dynamic_pointer_cast<Event>(evtInst);
+    if (!evt) {
+        evtInst.reset();
+        luaL_error(L, "Until: argument #1 must be a live Event");
+        return 0;
+    }
     int ref = lua_ref(L, 3);
     auto shared = sig->shared_from_this();
     std::string sourceLabel = currentScript ? scriptExecutionLabel(currentScript)
                                             : (currentTask ? currentTask->sourceLabel : "Unknown signal listener");
     int id = sig->connect(L, ref, false, std::move(sourceLabel));
     auto conn = std::make_shared<RCBNScriptConnection>(shared, id);
-    if (evtInst && evtInst->IsA("Event")) {
-        static_cast<Event*>(evtInst.get())->addUntilConnection(conn);
-    }
+    evt->addUntilConnection(conn);
     pushConnection(L, conn);
     return 1;
 }
