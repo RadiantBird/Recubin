@@ -1806,3 +1806,12 @@
 - Packager.cpp、test_main.cpp、doc/engine/Core/Packager.md を更新。Windows/MSVC Release の RecubinTest ビルドと --asset-path-regression、git diff --check が成功。
 - .frag / .fs / .glsl と任意拡張子の絶対パス、欠落、コピー失敗を確認。macOS 実機と全回帰は未実施。残る修正事項はない。
 - 必須の .autosave 参照はエラーとし、同じ元パスを使うシェーダーと他の依存を個別に配置・書き換える。共有パス、スクリプトとの共有、autosave の回帰も Windows/MSVC Release で成功。
+
+## 2026-12-29 Issue #15 / #19 / #20 並行検証・修正
+
+- `codex/issue-15`、`codex/issue-19`、`codex/issue-20` の各 `.worktrees/issue-*` に未コミットの修正あり。互いに Physics / Box3D 等の共通ファイルを変更するため、統合時に競合・相互作用をレビューする。dev へ未統合。
+- #15 は shape 失敗後に pending が消え、正常化しても再親付けまで body ができないことを実行再現。失敗を分類・診断し、登録の再試行と離脱・制約の回復を修正。専用 MSVC ビルド、`--physics-creation-failure-regression` と関連回帰が成功。独立レビューの Weld / BallSocket 離脱・再入場の指摘を検証・修正し、再レビューで確定欠陥なし。
+- #19 は置換失敗注入で描画 revision のみ進み古い衝突が残ることを再現。失敗と空地形を区別し、表示・衝突の確定と Physics 初期化・所有者切替を修正。専用 MSVC ビルド、`--terrain-rebuild-regression` 等が成功し再レビュー Accept。Workspace に既存の外部 Physics 生ポインタを破棄後も残す場合の寿命契約は従来どおり未解決。
+- #20 は Motor joint 生成失敗注入で 1170 回の無言再試行を再現。失敗診断と入力変更・backoff による抑制を実装。同一端点を繰り返し設定する際の抑制解除を独立レビューで発見・修正し再レビュー Accept。専用 MSVC ビルド、`--joint-creation-failure-regression` 等が成功。
+- 手動確認用 `assets/scenes/native_physics_manual.yaml`、専用 terrain ディレクトリ、`doc/NativePhysicsManual.md` を追加。既存 Engine の self-check でロード・参照を確認。Studio 実画面と個別 Box3D 内部 allocation 失敗は未検証。通常シーンのみでは native 失敗は注入できず専用回帰を使用する。
+- ユーザーが手動テストし、地形をすり抜けず、物理制約の更新も正常と報告。native 割当失敗の実機注入を確認したものではない。
