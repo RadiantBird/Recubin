@@ -321,7 +321,7 @@ public:
 
     PhysicsTerrainHandle createTerrain(
         const PhysicsTerrainDescriptor& descriptor) override;
-    PhysicsTerrainHandle replaceTerrain(
+    std::optional<PhysicsTerrainHandle> replaceTerrain(
         PhysicsTerrainHandle oldHandle,
         const PhysicsTerrainDescriptor& descriptor) override;
     void destroyTerrain(PhysicsTerrainHandle handle) override;

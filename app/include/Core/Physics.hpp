@@ -9,15 +9,19 @@
 
 class Attachment;
 class System;
+class TerrainStreamer;
 
 class Physics {
 private:
     friend class Box3DPhysicsBackend;
     friend class PhysicsCreationTestAccess;
     static bool isValidCubeDescriptor(const BaseCube& cube);
+    friend class TerrainStreamer;
     static PhysicsBackendType s_requestedBackend;
 
     std::unique_ptr<IPhysicsBackend> m_backend;
+    std::shared_ptr<void> m_lifetimeToken = std::make_shared<char>();
+    std::weak_ptr<void> getLifetimeToken() const;
     PhysicsBackendType m_backendType = PhysicsBackendType::PhysX;
 
 public:
@@ -178,7 +182,7 @@ public:
     Vector3 getGravity() const;
 
     PhysicsTerrainHandle createTerrain(const PhysicsTerrainDescriptor& descriptor);
-    PhysicsTerrainHandle replaceTerrain(
+    std::optional<PhysicsTerrainHandle> replaceTerrain(
         PhysicsTerrainHandle oldHandle,
         const PhysicsTerrainDescriptor& descriptor);
     void destroyTerrain(PhysicsTerrainHandle handle);

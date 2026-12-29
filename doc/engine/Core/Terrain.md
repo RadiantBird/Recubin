@@ -33,6 +33,10 @@
 
 `BlockShape` / `BlockMaterial` / `Block` / `TerrainVertex` / `TerrainMesh` / `Chunk` / `ConvexBlock` は同ヘッダで定義される値/レイアウト構造体（詳細は `TerrainStreamer.md` 参照）。
 
+`buildChunkPhysics` は候補ジオメトリから物理形状を置換する。失敗時は
+`std::nullopt` を返し、旧ハンドルを保持する。空の地形への置換に成功した場合は、
+空ハンドルを含む結果を返す。呼び出し側が成功後に新しい状態を確定する。
+
 ## Enabled 切替フロー
 
 ```

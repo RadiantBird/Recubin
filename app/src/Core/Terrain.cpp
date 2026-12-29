@@ -519,20 +519,22 @@ TerrainChunkGeometry buildTerrainChunkGeometry(const Chunk& chunk, const Terrain
 // ================================================================== //
 #include <include/Core/Physics.hpp>
 
-void buildChunkPhysics(Chunk& chunk, Physics& physics, Instance* userData)
+std::optional<PhysicsTerrainHandle> buildChunkPhysics(
+    const Chunk& chunk, const TerrainChunkGeometry& geometry,
+    Physics& physics, Instance* userData)
 {
     PhysicsTerrainDescriptor descriptor;
     descriptor.origin = Vector3(
         static_cast<float>(chunk.worldOriginX()) * TerrainStreamer::BLOCK_STUD_SIZE,
         static_cast<float>(chunk.worldOriginY()) * TerrainStreamer::BLOCK_STUD_SIZE,
         static_cast<float>(chunk.worldOriginZ()) * TerrainStreamer::BLOCK_STUD_SIZE);
-    descriptor.vertices = chunk.physVerts;
-    descriptor.indices = chunk.physIndices;
+    descriptor.vertices = geometry.physVerts;
+    descriptor.indices = geometry.physIndices;
     descriptor.userData = userData;
 
     static constexpr float BHS = TerrainStreamer::BLOCK_STUD_SIZE * 0.5f;
-    descriptor.hulls.reserve(chunk.physConvexBlocks.size());
-    for (const ConvexBlock& cb : chunk.physConvexBlocks) {
+    descriptor.hulls.reserve(geometry.physConvexBlocks.size());
+    for (const ConvexBlock& cb : geometry.physConvexBlocks) {
         int vertexIndices[8];
         const int vertexCount =
             getConvexVertexIndices(static_cast<BlockShape>(cb.shape), vertexIndices);
@@ -551,7 +553,7 @@ void buildChunkPhysics(Chunk& chunk, Physics& physics, Instance* userData)
         descriptor.hulls.push_back(std::move(hull));
     }
 
-    chunk.physicsHandle = physics.replaceTerrain(chunk.physicsHandle, descriptor);
+    return physics.replaceTerrain(chunk.physicsHandle, descriptor);
 }
 
 // ================================================================== //
