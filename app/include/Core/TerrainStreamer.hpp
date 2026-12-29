@@ -14,6 +14,7 @@
 #include <future>
 #include <array>
 #include <optional>
+#include <chrono>
 
 // ================================================================== //
 //  TerrainStreamer
@@ -32,6 +33,7 @@
 
 class TerrainStreamer {
 public:
+    using ChunkPhysicsBuilder = decltype(&buildChunkPhysics);
     static constexpr int   STREAM_RADIUS    = 4;
     static constexpr int   REGION_SIZE      = 32;
     static constexpr float BLOCK_STUD_SIZE  = 4.0f; // 1ブロックのワールドサイズ（studs）
@@ -43,7 +45,8 @@ public:
     // owner: このストリーマーを所有する Terrain インスタンス。
     // チャンクの物理オブジェクトの userData に設定し、レイキャストで地形だと識別できるようにする。
     TerrainStreamer(Workspace* workspace, Instance* owner = nullptr, const std::string& dataDir = "terrain",
-                    uint32_t seed = 12345u, bool flat = false);
+                    uint32_t seed = 12345u, bool flat = false,
+                    ChunkPhysicsBuilder physicsBuilder = &buildChunkPhysics);
 
     ~TerrainStreamer();
 
@@ -130,6 +133,10 @@ public:
 private:
     Workspace* m_workspace; // 所有しない、ライフタイムは呼び出し元が管理
     Instance*  m_owner;     // 所有しない。物理オブジェクトの userData に設定する Terrain インスタンス
+    ChunkPhysicsBuilder m_physicsBuilder;
+    Physics* m_terrainPhysics = nullptr;
+    std::weak_ptr<void> m_terrainPhysicsLifetime;
+    bool m_terrainPhysicsAvailable = false;
     PerlinNoise m_noise;
     bool        m_flat = false; // true なら平坦地形を生成
 
@@ -159,6 +166,8 @@ public:
         uint64_t loadRequestId = 0;
         std::optional<TerrainChunkGeometry> cpuGeometry;
         uint64_t geometryRevision = 0;
+        unsigned int failedBuildAttempts = 0;
+        std::chrono::steady_clock::time_point nextBuildAttempt{};
     };
 
 private:
@@ -235,7 +244,9 @@ private:
 
     // ==== メインスレッド側 ====
     void releaseChunkResources(Chunk& chunk); // GL/物理リソースを解放（メイン）
+    void synchronizePhysicsOwner();
     void rebuildIfDirty(ChunkEntry& entry);   // mesh/physics をビルド（メイン）
+    static void requestRebuild(ChunkEntry& entry);
     void markAdjacentChunksDirty(int32_t cx, int32_t cy, int32_t cz);
 
     // ノイズから列(wx,wz)の地表Y座標を直接計算する（ブロック未生成時のフォールバック用。const読取りでスレッド安全）

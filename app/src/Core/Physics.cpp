@@ -127,7 +127,13 @@ Physics::Physics()
     m_backend = std::make_unique<Box3DPhysicsBackend>(this);
 }
 
-Physics::~Physics() = default;
+Physics::~Physics() {
+    m_lifetimeToken.reset();
+}
+
+std::weak_ptr<void> Physics::getLifetimeToken() const {
+    return m_lifetimeToken;
+}
 
 bool Physics::configureBackendFromCommandLine(int argc, char* argv[]) {
     bool found = false;
@@ -826,15 +832,18 @@ PhysicsTerrainHandle Physics::createTerrain(const PhysicsTerrainDescriptor& desc
     return m_backend->createTerrain(descriptor);
 }
 
-PhysicsTerrainHandle Physics::replaceTerrain(
+std::optional<PhysicsTerrainHandle> Physics::replaceTerrain(
     PhysicsTerrainHandle oldHandle,
     const PhysicsTerrainDescriptor& descriptor) {
     const bool empty = descriptor.vertices.empty() && descriptor.indices.empty() &&
         descriptor.hulls.empty();
-    if (!isAvailable()) return oldHandle;
+    if (!isAvailable()) {
+        RCBN_ERROR("Terrain replacement requires an available physics backend");
+        return std::nullopt;
+    }
     if (!empty && !validTerrainDescriptor(descriptor)) {
         RCBN_ERROR("Rejected invalid Terrain replacement; old handle retained");
-        return oldHandle;
+        return std::nullopt;
     }
     return m_backend->replaceTerrain(oldHandle, descriptor);
 }

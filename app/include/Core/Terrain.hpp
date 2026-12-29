@@ -2,6 +2,7 @@
 #include <include/Core/PhysicsTypes.hpp>
 #include <include/Math/Vector3.hpp>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 // ------------------------------------------------------------------ //
@@ -103,7 +104,9 @@ TerrainChunkGeometry buildTerrainChunkGeometry(const Chunk& chunk,
 
 // チャンクの物理形状を（再）生成する。
 // ジオメトリ生成の後に呼ぶこと（physVerts/physIndices を参照するため）。
-void buildChunkPhysics(Chunk& chunk, Physics& physics, Instance* userData = nullptr);
+std::optional<PhysicsTerrainHandle> buildChunkPhysics(
+    const Chunk& chunk, const TerrainChunkGeometry& geometry,
+    Physics& physics, Instance* userData = nullptr);
 
 #include <Instances/Instance.hpp>
 #include <memory>

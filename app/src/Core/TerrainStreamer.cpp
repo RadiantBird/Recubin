@@ -4,6 +4,7 @@
 #include <Core/Physics.hpp>
 #include <Util/AssetPath.hpp>
 #include <Util/AtomicFile.hpp>
+#include <Util/Logger.hpp>
 #include <regex>
 #include <include/Instances/PathfindingService.hpp>
 #include <yaml-cpp/yaml.h>
@@ -144,8 +145,9 @@ void rleDecode(const std::vector<RleEntry>& rle, BlockArray& blocks) {
 //  コンストラクタ / デストラクタ
 // ================================================================== //
 TerrainStreamer::TerrainStreamer(Workspace* workspace, Instance* owner, const std::string& dataDir,
-                                 uint32_t seed, bool flat)
-    : m_workspace(workspace), m_owner(owner), m_noise(seed), m_flat(flat)
+                                 uint32_t seed, bool flat, ChunkPhysicsBuilder physicsBuilder)
+    : m_workspace(workspace), m_owner(owner), m_physicsBuilder(physicsBuilder),
+      m_noise(seed), m_flat(flat)
 {
     terrainDir = AssetPath::toStored(AssetPath::resolveAgainst(
         dataDir, AssetPath::sceneAssetBaseDirectory()));
@@ -183,6 +185,7 @@ TerrainStreamer::~TerrainStreamer() {
 
 void TerrainStreamer::setWorkspace(Workspace* workspace) {
     m_workspace = workspace;
+    synchronizePhysicsOwner();
 }
 
 void TerrainStreamer::setDataPath(const std::string& dir) {
@@ -251,13 +254,52 @@ void TerrainStreamer::enqueueJob(Job&& job) {
 
 void TerrainStreamer::releaseChunkResources(Chunk& chunk) {
     if (chunk.physicsHandle) {
-        Physics* phys = getPhysics();
-        if (phys && phys->isAvailable()) {
-            phys->destroyTerrain(chunk.physicsHandle);
-            chunk.physicsHandle = {};
+        if (m_terrainPhysics && !m_terrainPhysicsLifetime.expired()) {
+            if (m_terrainPhysics->isAvailable()) {
+                m_terrainPhysics->destroyTerrain(chunk.physicsHandle);
+            }
+            else {
+                RCBN_ERROR("Terrain physics owner became unavailable with a live chunk handle");
+            }
         }
+        // A destroyed Physics instance has already released its native terrain.
+        chunk.physicsHandle = {};
     }
     chunk.mesh.dirty = true;
+}
+
+void TerrainStreamer::synchronizePhysicsOwner() {
+    Physics* current = getPhysics();
+    const bool available = current && current->isAvailable();
+    const bool previousOwnerExpired = m_terrainPhysics && m_terrainPhysicsLifetime.expired();
+    if (current == m_terrainPhysics && !previousOwnerExpired &&
+        available == m_terrainPhysicsAvailable) {
+        return;
+    }
+
+    // Handles belong to the world that created them. Release through that owner
+    // while it is alive, or discard them after its destructor released the world.
+    for (auto& [key, entry] : m_chunks) {
+        releaseChunkResources(entry.chunk);
+        if (entry.state == ChunkState::Ready) {
+            requestRebuild(entry);
+            if (available && entry.cpuGeometry) {
+                // The new world has no collision yet. Publish an empty revision so
+                // renderers release cached meshes until the new collision is ready.
+                entry.cpuGeometry.emplace();
+                entry.geometryRevision = ++m_geometryRevisionCounter;
+                entry.chunk.physVerts.clear();
+                entry.chunk.physIndices.clear();
+                entry.chunk.physConvexBlocks.clear();
+            }
+        }
+    }
+    m_terrainPhysics = current;
+    m_terrainPhysicsLifetime.reset();
+    if (current) {
+        m_terrainPhysicsLifetime = current->getLifetimeToken();
+    }
+    m_terrainPhysicsAvailable = available;
 }
 
 // ================================================================== //
@@ -269,6 +311,7 @@ static constexpr int kMaxBuildsPerFrame  = 4;  // mesh/physics 構築数
 
 void TerrainStreamer::update(const Vector3& playerPos)
 {
+    synchronizePhysicsOwner();
     const int32_t pcx = worldToChunk(playerPos.x);
     const int32_t pcz = worldToChunk(playerPos.z);
 
@@ -359,6 +402,7 @@ void TerrainStreamer::update(const Vector3& playerPos)
     int builds = 0;
     for (auto& [_, entry] : m_chunks) {
         if (entry.state != ChunkState::Ready || !entry.chunk.mesh.dirty) continue;
+        if (std::chrono::steady_clock::now() < entry.nextBuildAttempt) continue;
         rebuildIfDirty(entry);
         if (++builds >= kMaxBuildsPerFrame) break;
     }
@@ -368,18 +412,42 @@ void TerrainStreamer::rebuildIfDirty(ChunkEntry& entry)
 {
     if (!entry.chunk.mesh.dirty) return;
     auto geometry = buildTerrainChunkGeometry(entry.chunk, this);
-    entry.cpuGeometry.emplace();
-    entry.cpuGeometry->vertices = std::move(geometry.vertices);
-    entry.cpuGeometry->indices = std::move(geometry.indices);
-    entry.geometryRevision = ++m_geometryRevisionCounter;
-    entry.chunk.mesh.dirty = false;
+    if (m_terrainPhysicsAvailable) {
+        std::optional<PhysicsTerrainHandle> replacement;
+        if (m_physicsBuilder) {
+            replacement = m_physicsBuilder(entry.chunk, geometry, *m_terrainPhysics, m_owner);
+        }
+        else {
+            RCBN_ERROR("Terrain chunk rebuild requires physics and a physics builder");
+        }
+        if (!replacement) {
+            // Keep the published geometry and its collision together until a retry succeeds.
+            entry.failedBuildAttempts = (std::min)(entry.failedBuildAttempts + 1, 6u);
+            const unsigned int delaySeconds = (std::min)(1u << (entry.failedBuildAttempts - 1), 30u);
+            entry.nextBuildAttempt = std::chrono::steady_clock::now() +
+                std::chrono::seconds(delaySeconds);
+            RCBN_ERROR("Terrain chunk rebuild failed at (" << entry.chunk.cx << ", "
+                       << entry.chunk.cy << ", " << entry.chunk.cz << "); retry in "
+                       << delaySeconds << " seconds");
+            return;
+        }
+        entry.chunk.physicsHandle = *replacement;
+    }
     entry.chunk.physVerts = std::move(geometry.physVerts);
     entry.chunk.physIndices = std::move(geometry.physIndices);
     entry.chunk.physConvexBlocks = std::move(geometry.physConvexBlocks);
-    Physics* phys = getPhysics();
-    if (phys) {
-        buildChunkPhysics(entry.chunk, *phys, m_owner);
-    }
+    entry.cpuGeometry.emplace(std::move(geometry));
+    entry.geometryRevision = ++m_geometryRevisionCounter;
+    entry.chunk.mesh.dirty = false;
+    entry.failedBuildAttempts = 0;
+    entry.nextBuildAttempt = {};
+}
+
+void TerrainStreamer::requestRebuild(ChunkEntry& entry)
+{
+    entry.chunk.mesh.dirty = true;
+    entry.failedBuildAttempts = 0;
+    entry.nextBuildAttempt = {};
 }
 
 void TerrainStreamer::markAdjacentChunksDirty(int32_t cx, int32_t cy, int32_t cz)
@@ -391,7 +459,7 @@ void TerrainStreamer::markAdjacentChunksDirty(int32_t cx, int32_t cy, int32_t cz
     for (const auto& direction : directions) {
         const auto it = m_chunks.find({cx + direction[0], cy + direction[1], cz + direction[2]});
         if (it != m_chunks.end() && it->second.state == ChunkState::Ready) {
-            it->second.chunk.mesh.dirty = true;
+            requestRebuild(it->second);
         }
     }
 }
@@ -716,7 +784,7 @@ const Block* TerrainStreamer::getBlockGlobal(int32_t wx, int32_t wy, int32_t wz)
 void TerrainStreamer::markDirty(int32_t cx, int32_t cy, int32_t cz) {
     auto it = m_chunks.find({cx, cy, cz});
     if (it == m_chunks.end()) return;
-    it->second.chunk.mesh.dirty = true;
+    requestRebuild(it->second);
     it->second.modified = true;
 }
 
@@ -808,8 +876,9 @@ void TerrainStreamer::reclassifyColumnShape(int32_t wx, int32_t wz, bool persist
         } else {
             // 生成由来 → 再描画のみ（ノイズから再導出可能なので保存しない、modifiedは立てない）
             b.shape = newShape;
-            if (Chunk* c = getChunk(cx, cy, cz)) {
-                c->mesh.dirty = true;
+            auto it = m_chunks.find({cx, cy, cz});
+            if (it != m_chunks.end()) {
+                requestRebuild(it->second);
             }
         }
     }
@@ -819,7 +888,7 @@ void TerrainStreamer::reclassifyColumnShape(int32_t wx, int32_t wz, bool persist
 void TerrainStreamer::markChunkEdited(int32_t cx, int32_t cy, int32_t cz) {
     auto it = m_chunks.find({cx, cy, cz});
     if (it == m_chunks.end()) return;
-    it->second.chunk.mesh.dirty = true;
+    requestRebuild(it->second);
     it->second.modified         = true;
 }
 
@@ -870,7 +939,10 @@ void TerrainStreamer::writeBlock(int32_t wx, int32_t wy, int32_t wz, const Block
     // （隣接チャンクのデータ自体は変わらないので modified は立てない）。
     auto markNeighborMesh = [&](int32_t ncx, int32_t ncy, int32_t ncz) {
         if (ncx == cx && ncy == cy && ncz == cz) return;
-        if (Chunk* nb = getChunk(ncx, ncy, ncz)) nb->mesh.dirty = true;
+        auto it = m_chunks.find({ncx, ncy, ncz});
+        if (it != m_chunks.end() && it->second.state == ChunkState::Ready) {
+            requestRebuild(it->second);
+        }
     };
     markNeighborMesh(blockToChunk(wx-1), cy, cz);
     markNeighborMesh(blockToChunk(wx+1), cy, cz);

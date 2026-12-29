@@ -1806,3 +1806,12 @@
 - Packager.cpp、test_main.cpp、doc/engine/Core/Packager.md を更新。Windows/MSVC Release の RecubinTest ビルドと --asset-path-regression、git diff --check が成功。
 - .frag / .fs / .glsl と任意拡張子の絶対パス、欠落、コピー失敗を確認。macOS 実機と全回帰は未実施。残る修正事項はない。
 - 必須の .autosave 参照はエラーとし、同じ元パスを使うシェーダーと他の依存を個別に配置・書き換える。共有パス、スクリプトとの共有、autosave の回帰も Windows/MSVC Release で成功。
+
+## 2026-12-29 Issue #19 地形物理再生成
+
+- Box3D の限定失敗注入で、描画 revision 更新後も衝突が旧高さに残り dirty が解除されることを確認した。手動再構築で衝突が更新された。
+- 物理置換の失敗と空地形の成功を区別し、成功後に描画と物理キャッシュを確定する。失敗は旧状態を保持し、時間を空けて再試行する。編集時は即時再試行する。
+- Windows/MSVC Release の RecubinTest ビルド、--terrain-rebuild-regression、--terrain-instance-regression、--physics-rollback-regression、--physics-migration-regression、git diff --check が成功。新規回帰は失敗注入、旧描画・衝突保持、再試行抑制と明示的回復を確認する。
+- Box3D 内部の各生成段階の実際の割当失敗と Studio 実画面は未検証。次は統合レビューで API と再試行方針を確認する。
+- 未初期化 Workspace の CPU 専用公開を維持し、Physics の設定・切替時に所有者を追跡して衝突を再構築する。旧 owner の生存中は旧世界で解放し、破棄後は古い handle を破棄する。新世界の衝突ができるまで描画を空 revision にする。
+- 所有者の初期化・切替・破棄と新世界での失敗時非表示を --terrain-rebuild-regression に追加。最新の MSVC Release ビルドと上記 4 対象回帰が成功。

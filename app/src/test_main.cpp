@@ -4901,6 +4901,19 @@ void setChunkPhysicsQuad(Chunk& chunk, float localHeight) {
     chunk.physConvexBlocks.clear();
 }
 
+bool buildTestChunkPhysics(Chunk& chunk, Physics& physics, Instance* owner) {
+    TerrainChunkGeometry geometry;
+    geometry.physVerts = chunk.physVerts;
+    geometry.physIndices = chunk.physIndices;
+    geometry.physConvexBlocks = chunk.physConvexBlocks;
+    const auto replacement = buildChunkPhysics(chunk, geometry, physics, owner);
+    if (!replacement) {
+        return false;
+    }
+    chunk.physicsHandle = *replacement;
+    return true;
+}
+
 const char* migrationBlockShapeName(BlockShape shape) {
     static constexpr const char* names[] = {
         "Empty",
@@ -6080,14 +6093,14 @@ int runPhysicsMigrationRegression() {
     chunk0.cy = 1;
     chunk0.cz = 0;
     setChunkPhysicsQuad(chunk0, 0.0f);
-    buildChunkPhysics(chunk0, *physics, chunkTerrainOwner.get());
+    buildTestChunkPhysics(chunk0, *physics, chunkTerrainOwner.get());
 
     Chunk chunk1;
     chunk1.cx = 4;
     chunk1.cy = 1;
     chunk1.cz = 0;
     setChunkPhysicsQuad(chunk1, 0.0f);
-    buildChunkPhysics(chunk1, *physics, chunkTerrainOwner.get());
+    buildTestChunkPhysics(chunk1, *physics, chunkTerrainOwner.get());
     expect(chunk0.physicsHandle && chunk1.physicsHandle &&
                chunk0.physicsHandle != chunk1.physicsHandle,
            "two adjacent Chunk caches create independent terrain handles");
@@ -6134,7 +6147,7 @@ int runPhysicsMigrationRegression() {
 
     const PhysicsTerrainHandle oldChunk0Handle = chunk0.physicsHandle;
     setChunkPhysicsQuad(chunk0, 4.0f);
-    buildChunkPhysics(chunk0, *physics, chunkTerrainOwner.get());
+    buildTestChunkPhysics(chunk0, *physics, chunkTerrainOwner.get());
     RaycastHit replacedChunkHit;
     RaycastHit unchangedNeighborHit;
     const bool hitReplacedChunk = physics->raycast(
@@ -6187,7 +6200,7 @@ int runPhysicsMigrationRegression() {
         shapeChunk.physConvexBlocks.push_back({
             static_cast<uint8_t>(shape), center});
     }
-    buildChunkPhysics(shapeChunk, *physics, shapeTerrainOwner.get());
+    buildTestChunkPhysics(shapeChunk, *physics, shapeTerrainOwner.get());
     expect(static_cast<bool>(shapeChunk.physicsHandle),
            "all BlockShape cache creates terrain handle");
 
@@ -7832,12 +7845,12 @@ int runPhysicsRollbackRegression() {
         physics->createTerrain(terrainDescriptor);
     PhysicsTerrainDescriptor invalidTerrain = terrainDescriptor;
     invalidTerrain.indices = {0, 1, 99};
-    const PhysicsTerrainHandle afterInvalid =
+    const auto afterInvalid =
         physics->replaceTerrain(terrain, invalidTerrain);
     RaycastHit terrainHit;
-    expect(terrain && afterInvalid == terrain && physics->raycast(
+    expect(terrain && !afterInvalid && physics->raycast(
                {0, 10, 0}, {0, -1, 0}, 20, terrainHit),
-           "invalid Terrain replacement retains the old handle and collision");
+           "invalid Terrain replacement reports failure and retains old collision");
     physics->destroyTerrain(terrain);
     expect(!physics->createTerrain({}),
            "empty Terrain descriptor does not create a native handle");
@@ -8086,6 +8099,164 @@ int runConstraintRebindRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+namespace {
+bool failTerrainReplacement = false;
+int terrainReplacementAttempts = 0;
+int terrainFailureChunkY = 0;
+
+std::optional<PhysicsTerrainHandle> buildTerrainWithFailureProbe(
+    const Chunk& chunk, const TerrainChunkGeometry& geometry,
+    Physics& physics, Instance* owner) {
+    if (failTerrainReplacement && chunk.cx == 0 && chunk.cy == terrainFailureChunkY && chunk.cz == 0) {
+        ++terrainReplacementAttempts;
+        return std::nullopt;
+    }
+    return buildChunkPhysics(chunk, geometry, physics, owner);
+}
+}
+
+int runTerrainRebuildRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[TerrainRebuild] " << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+    auto workspace = std::make_shared<Workspace>();
+    Physics* physics = nullptr;
+    auto initiallyUninitializedPhysics = std::make_unique<Physics>();
+    workspace->setPhysicsEngine(initiallyUninitializedPhysics.get());
+    const auto fixture = std::filesystem::path("build") /
+        ("terrain_rebuild_regression_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(fixture);
+    {
+        auto owner = std::make_shared<Instance>("TerrainRebuildOwner");
+        TerrainStreamer streamer(workspace.get(), owner.get(), AssetPath::toStored(std::filesystem::absolute(fixture)),
+                                 12345u, true, &buildTerrainWithFailureProbe);
+        auto settle = [&]() {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            do {
+                streamer.update(Vector3());
+                if (streamer.isSettled()) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            } while (std::chrono::steady_clock::now() < deadline);
+            return false;
+        };
+        if (!settle()) {
+            expect(false, "initial terrain settles");
+            return 1;
+        }
+        const int editY = streamer.findSurfaceY(4, 4) + 1;
+        const TerrainStreamer::ChunkKey key{0, editY / CHUNK_SIZE, 0};
+        const auto& cpuOnly = streamer.getChunks().at(key);
+        const auto cpuRevision = cpuOnly.geometryRevision;
+        expect(cpuOnly.cpuGeometry && !cpuOnly.cpuGeometry->indices.empty() &&
+                   !cpuOnly.chunk.physicsHandle, "uninitialized Physics publishes CPU geometry");
+        initiallyUninitializedPhysics->init();
+        const bool initialized = settle();
+        RaycastHit initializedHit;
+        expect(initialized && streamer.getChunks().at(key).chunk.physicsHandle &&
+                   initiallyUninitializedPhysics->raycast(
+                       {16, 1000, 16}, {0, -1, 0}, 2000, initializedHit),
+               "initializing the same Physics owner builds collision");
+        workspace->setPhysicsEngine(nullptr);
+        streamer.update(Vector3());
+        initiallyUninitializedPhysics.reset();
+        workspace->initPhysics();
+        physics = workspace->getPhysicsEngine();
+        if (!physics || !physics->isAvailable() || !settle()) {
+            expect(false, "Box3D initializes and terrain settles");
+            return 1;
+        }
+        const auto& initial = streamer.getChunks().at(key);
+        expect(initial.geometryRevision > cpuRevision && initial.chunk.physicsHandle,
+               "initializing physics rebuilds previously CPU-only chunks");
+        const auto revision = initial.geometryRevision;
+        const auto handle = initial.chunk.physicsHandle;
+        const auto oldVertices = initial.cpuGeometry->vertices;
+        const auto oldPhysicsVertices = initial.chunk.physVerts;
+        RaycastHit before;
+        expect(handle && physics->raycast({16, 1000, 16}, {0, -1, 0}, 2000, before),
+               "initial collision exists");
+        terrainFailureChunkY = key.cy;
+        terrainReplacementAttempts = 0;
+        failTerrainReplacement = true;
+        expect(streamer.setBlock(4, editY, 4, BlockShape::Cube, 10, 20, 30), "edit accepted");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (terrainReplacementAttempts == 0 && std::chrono::steady_clock::now() < deadline) {
+            streamer.update(Vector3());
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const auto& failed = streamer.getChunks().at(key);
+        RaycastHit afterFailure;
+        const bool hitOld = physics->raycast({16, 1000, 16}, {0, -1, 0}, 2000, afterFailure);
+        const bool sameVertices = failed.cpuGeometry &&
+            std::equal(oldVertices.begin(), oldVertices.end(),
+                       failed.cpuGeometry->vertices.begin(), failed.cpuGeometry->vertices.end(),
+                       [](const TerrainVertex& a, const TerrainVertex& b) {
+                           return a.x == b.x && a.y == b.y && a.z == b.z &&
+                                  a.r == b.r && a.g == b.g && a.b == b.b;
+                       });
+        expect(terrainReplacementAttempts == 1 && failed.chunk.mesh.dirty &&
+                   failed.geometryRevision == revision && sameVertices &&
+                   failed.chunk.physVerts.size() == oldPhysicsVertices.size() &&
+                   failed.chunk.physicsHandle == handle && hitOld &&
+                   std::abs(before.position.y - afterFailure.position.y) < 0.02f,
+               "failed rebuild retains published geometry and collision");
+        expect(failed.nextBuildAttempt > std::chrono::steady_clock::now(),
+               "failed rebuild schedules a delayed retry");
+        streamer.update(Vector3());
+        expect(terrainReplacementAttempts == 1, "failure is not retried on the next frame");
+        failTerrainReplacement = false;
+        streamer.markDirty(key.cx, key.cy, key.cz);
+        const bool recovered = settle();
+        const auto& rebuilt = streamer.getChunks().at(key);
+        RaycastHit afterRecovery;
+        const bool hitNew = physics->raycast({16, 1000, 16}, {0, -1, 0}, 2000, afterRecovery);
+        expect(recovered && !rebuilt.chunk.mesh.dirty && rebuilt.geometryRevision > revision &&
+                   rebuilt.chunk.physicsHandle != handle && hitNew &&
+                   afterRecovery.position.y > before.position.y + 1.0f,
+               "explicit rebuild retries and publishes matching geometry and collision");
+
+        workspace->setPhysicsEngine(nullptr);
+        const bool detached = settle();
+        RaycastHit detachedHit;
+        expect(detached && !streamer.getChunks().at(key).chunk.physicsHandle &&
+                   !physics->raycast({16, 1000, 16}, {0, -1, 0}, 2000, detachedHit),
+               "detaching a live physics owner releases its terrain");
+
+        auto externalPhysics = std::make_unique<Physics>();
+        externalPhysics->init();
+        terrainReplacementAttempts = 0;
+        failTerrainReplacement = true;
+        workspace->setPhysicsEngine(externalPhysics.get());
+        const auto attachDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (terrainReplacementAttempts == 0 && std::chrono::steady_clock::now() < attachDeadline) {
+            streamer.update(Vector3());
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const auto& pendingOwner = streamer.getChunks().at(key);
+        expect(terrainReplacementAttempts > 0 && pendingOwner.cpuGeometry &&
+                   pendingOwner.cpuGeometry->indices.empty() && !pendingOwner.chunk.physicsHandle,
+               "a new physics world never displays geometry before its collision exists");
+        failTerrainReplacement = false;
+        streamer.markDirty(key.cx, key.cy, key.cz);
+        const bool attached = settle();
+        RaycastHit attachedHit;
+        expect(attached && streamer.getChunks().at(key).chunk.physicsHandle &&
+                   externalPhysics->raycast({16, 1000, 16}, {0, -1, 0}, 2000, attachedHit),
+               "a replacement physics owner receives new terrain");
+        workspace->setPhysicsEngine(nullptr);
+        externalPhysics.reset();
+        expect(settle() && !streamer.getChunks().at(key).chunk.physicsHandle,
+               "destroyed physics owner is never used for stale handles");
+    }
+    std::error_code cleanupError;
+    std::filesystem::remove_all(fixture, cleanupError);
+    expect(!cleanupError, "fixture removed");
+    return failures == 0 ? 0 : 1;
+}
+
 int runTerrainInstanceRegression() {
     int failures = 0;
     auto expect = [&](bool condition, const char* message) {
@@ -8288,9 +8459,9 @@ int runTerrainInstanceRegression() {
                Vector3(0, 5, 0), Vector3(0, -1, 0), 10, beforeDelete),
            "non-empty Terrain descriptor creates collision");
     PhysicsTerrainDescriptor empty;
-    handle = physics->replaceTerrain(handle, empty);
+    const auto removed = physics->replaceTerrain(handle, empty);
     RaycastHit afterDelete;
-    expect(!handle && !physics->raycast(
+    expect(removed && !*removed && !physics->raycast(
                Vector3(0, 5, 0), Vector3(0, -1, 0), 10, afterDelete),
            "empty replacement destroys the final Terrain collision handle");
 
@@ -22908,6 +23079,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--physics-lifecycle-regression", runPhysicsLifecycleRegression),
         REG("--constraint-rebind-regression", runConstraintRebindRegression),
         REG("--terrain-instance-regression", runTerrainInstanceRegression),
+        REG("--terrain-rebuild-regression", runTerrainRebuildRegression),
         REG("--luau-child-lifetime-regression", runLuauChildLifetimeRegression),
         REG("--luau-signal-until-regression", runLuauSignalUntilRegression),
         REG("--luau-signal-lifetime-regression", runLuauSignalLifetimeRegression),

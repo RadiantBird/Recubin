@@ -4730,7 +4730,15 @@ Vector3 Box3DPhysicsBackend::getGravity() const {
 
 PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
     const PhysicsTerrainDescriptor& descriptor) {
-    if (!isAvailable()) return {};
+    auto reportFailure = [&](const char* stage) {
+        RCBN_ERROR("Box3D Terrain creation failed at " << stage
+                   << " origin=(" << descriptor.origin.x << ", "
+                   << descriptor.origin.y << ", " << descriptor.origin.z << ")");
+        return PhysicsTerrainHandle{};
+    };
+    if (!isAvailable()) {
+        return reportFailure("backend availability");
+    }
 
     TerrainEntry terrain;
     std::vector<b3CompoundMeshDef> compoundMeshes;
@@ -4755,7 +4763,9 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
         meshDefinition.identifyEdges = true;
         meshDefinition.weldTolerance = B3_LINEAR_SLOP;
         b3MeshData* mesh = b3CreateMesh(&meshDefinition, nullptr, 0);
-        if (!mesh) return {};
+        if (!mesh) {
+            return reportFailure("mesh");
+        }
         terrain.meshes.push_back(mesh);
         meshMaterials.push_back(b3DefaultSurfaceMaterial());
         meshMaterials.back().friction = descriptor.dynamicFriction;
@@ -4776,7 +4786,7 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
         if (!safeHull.hull) {
             for (b3MeshData* mesh : terrain.meshes) b3DestroyMesh(mesh);
             for (b3HullData* oldHull : terrain.hulls) b3DestroyHull(oldHull);
-            return {};
+            return reportFailure("hull");
         }
         terrain.hulls.push_back(safeHull.hull);
         b3CompoundHullDef child = {};
@@ -4788,7 +4798,9 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
         compoundHulls.push_back(child);
     }
 
-    if (compoundMeshes.empty() && compoundHulls.empty()) return {};
+    if (compoundMeshes.empty() && compoundHulls.empty()) {
+        return reportFailure("empty compound");
+    }
     // vector growth may move materials, so repair pointers immediately before cloning.
     for (std::size_t index = 0; index < compoundMeshes.size(); ++index)
         compoundMeshes[index].materials = &meshMaterials[index];
@@ -4801,7 +4813,7 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
     if (!terrain.compound) {
         for (b3MeshData* mesh : terrain.meshes) b3DestroyMesh(mesh);
         for (b3HullData* hull : terrain.hulls) b3DestroyHull(hull);
-        return {};
+        return reportFailure("compound");
     }
 
     b3BodyDef bodyDefinition = b3DefaultBodyDef();
@@ -4813,7 +4825,7 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
         b3DestroyCompound(terrain.compound);
         for (b3MeshData* mesh : terrain.meshes) b3DestroyMesh(mesh);
         for (b3HullData* hull : terrain.hulls) b3DestroyHull(hull);
-        return {};
+        return reportFailure("body");
     }
     b3ShapeDef shapeDefinition = b3DefaultShapeDef();
     shapeDefinition.userData = descriptor.userData;
@@ -4825,7 +4837,7 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
         b3DestroyCompound(terrain.compound);
         for (b3MeshData* mesh : terrain.meshes) b3DestroyMesh(mesh);
         for (b3HullData* hull : terrain.hulls) b3DestroyHull(hull);
-        return {};
+        return reportFailure("shape");
     }
     terrain.handle = {b3StoreBodyId(terrain.bodyId)};
     const PhysicsTerrainHandle handle = terrain.handle;
@@ -4833,16 +4845,16 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
     return handle;
 }
 
-PhysicsTerrainHandle Box3DPhysicsBackend::replaceTerrain(
+std::optional<PhysicsTerrainHandle> Box3DPhysicsBackend::replaceTerrain(
     PhysicsTerrainHandle oldHandle,
     const PhysicsTerrainDescriptor& descriptor) {
     if (descriptor.vertices.empty() && descriptor.indices.empty() &&
         descriptor.hulls.empty()) {
         destroyTerrain(oldHandle);
-        return {};
+        return PhysicsTerrainHandle{};
     }
     const PhysicsTerrainHandle newHandle = createTerrain(descriptor);
-    if (!newHandle) return oldHandle;
+    if (!newHandle) return std::nullopt;
     destroyTerrain(oldHandle);
     return newHandle;
 }
