@@ -1824,3 +1824,9 @@
 - Box3D 内部の各生成段階の実際の割当失敗と Studio 実画面は未検証。次は統合レビューで API と再試行方針を確認する。
 - 未初期化 Workspace の CPU 専用公開を維持し、Physics の設定・切替時に所有者を追跡して衝突を再構築する。旧 owner の生存中は旧世界で解放し、破棄後は古い handle を破棄する。新世界の衝突ができるまで描画を空 revision にする。
 - 所有者の初期化・切替・破棄と新世界での失敗時非表示を --terrain-rebuild-regression に追加。最新の MSVC Release ビルドと上記 4 対象回帰が成功。
+
+## 2026-12-29 Issue #15 / #19 / #20 dev 統合
+
+- 3 ブランチと手動確認シーンを dev に統合。ユーザーが地形の衝突と物理制約の更新を手動確認した。
+- 統合後 Windows/MSVC Release RecubinTest ビルド、--physics-creation-failure-regression、--terrain-rebuild-regression、--joint-creation-failure-regression、--physics-lifecycle-regression、--constraint-rebind-regression、--terrain-instance-regression、--motor-servo-regression が成功。
+- 統合レビューで新規の確定回帰は見つからなかった。既存の Weld compound 再構築時に native body / shape 生成が失敗すると論理 handle が残り自動回復しない経路は今回の対象外として残る。Workspace に外部 Physics の dangling pointer が残る既存の寿命前提も未解決。
