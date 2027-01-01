@@ -426,34 +426,40 @@ void EditorSettings::saveEditorPreferences(EditorManager* ed, User* user) {
 
 bool readSceneCameraCFrame(const YAML::Node& entry, CFrame& out, const std::string& scenePath)
 {
-    if (!entry["Pos"] || !entry["Pos"].IsSequence() || entry["Pos"].size() != 3 ||
-        !entry["Rot"] || !entry["Rot"].IsSequence() || entry["Rot"].size() != 4) {
-        RCBN_ERROR("Invalid scene camera CFrame in editor settings for " << scenePath);
+    try {
+        if (!entry["Pos"] || !entry["Pos"].IsSequence() || entry["Pos"].size() != 3 ||
+            !entry["Rot"] || !entry["Rot"].IsSequence() || entry["Rot"].size() != 4) {
+            RCBN_ERROR("Invalid scene camera CFrame in editor settings for " << scenePath);
+            return false;
+        }
+
+        const Vector3 pos(
+            entry["Pos"][0].as<float>(),
+            entry["Pos"][1].as<float>(),
+            entry["Pos"][2].as<float>());
+        if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z)) {
+            RCBN_ERROR("Non-finite scene camera position in editor settings for " << scenePath);
+            return false;
+        }
+
+        Quaternion rot;
+        if (!Quaternion::tryFromComponents(
+                entry["Rot"][3].as<float>(),
+                entry["Rot"][0].as<float>(),
+                entry["Rot"][1].as<float>(),
+                entry["Rot"][2].as<float>(),
+                rot)) {
+            RCBN_ERROR("Invalid scene camera rotation in editor settings for " << scenePath);
+            return false;
+        }
+
+        out = CFrame(pos, rot);
+        return true;
+    } catch (const std::exception& error) {
+        RCBN_ERROR("Invalid scene camera CFrame in editor settings for " << scenePath
+                   << ": " << error.what());
         return false;
     }
-
-    const Vector3 pos(
-        entry["Pos"][0].as<float>(),
-        entry["Pos"][1].as<float>(),
-        entry["Pos"][2].as<float>());
-    if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z)) {
-        RCBN_ERROR("Non-finite scene camera position in editor settings for " << scenePath);
-        return false;
-    }
-
-    Quaternion rot;
-    if (!Quaternion::tryFromComponents(
-            entry["Rot"][3].as<float>(),
-            entry["Rot"][0].as<float>(),
-            entry["Rot"][1].as<float>(),
-            entry["Rot"][2].as<float>(),
-            rot)) {
-        RCBN_ERROR("Invalid scene camera rotation in editor settings for " << scenePath);
-        return false;
-    }
-
-    out = CFrame(pos, rot);
-    return true;
 }
 
 YAML::Node writeSceneCameraCFrame(const CFrame& cameraCFrame)
@@ -595,7 +601,13 @@ EditorSettings::SceneCameraRestoreResult EditorSettings::restoreSceneCamera(
             }
             result.restoredCFrame = true;
         }
+    } catch (const std::exception& error) {
+        m_loadFailed = true;
+        RCBN_ERROR("Invalid scene camera CFrame in editor settings for " << scenePath
+                   << ": " << error.what());
+    }
 
+    try {
         if (!entry["Workspace"] || !entry["Workspace"].IsScalar()) {
             RCBN_ERROR("Invalid scene camera Workspace in editor settings for " << scenePath);
         } else {
@@ -606,9 +618,8 @@ EditorSettings::SceneCameraRestoreResult EditorSettings::restoreSceneCamera(
         }
     } catch (const std::exception& error) {
         m_loadFailed = true;
-        RCBN_ERROR("Invalid scene camera entry in editor settings for " << scenePath
+        RCBN_ERROR("Invalid scene camera Workspace in editor settings for " << scenePath
                    << ": " << error.what());
-        return result;
     }
     return result;
 }
