@@ -310,6 +310,9 @@ void EditorSettings::loadEditorPreferences(EditorManager* ed, User* user) {
     if (p["CollisionFit"])     ed->viewportPanel->collisionFit     = p["CollisionFit"].as<bool>();
     if (p["SurfaceDrag"])      ed->viewportPanel->surfaceDrag      = p["SurfaceDrag"].as<bool>();
     if (p["GizmoSize"])        user->gizmoSize = std::clamp(p["GizmoSize"].as<float>(), 0.05f, 0.50f);
+    if (p["CopySceneCameraSpeeds"]) {
+        user->setCopySceneCameraSpeedsEnabled(p["CopySceneCameraSpeeds"].as<bool>());
+    }
 
     if (p["GizmoOp"]) {
         int op = p["GizmoOp"].as<int>();
@@ -385,6 +388,7 @@ void EditorSettings::saveEditorPreferences(EditorManager* ed, User* user) {
     p["CollisionFit"]     = ed->viewportPanel->collisionFit;
     p["SurfaceDrag"]      = ed->viewportPanel->surfaceDrag;
     p["GizmoSize"]        = std::clamp(user->gizmoSize, 0.05f, 0.50f);
+    p["CopySceneCameraSpeeds"] = user->copySceneCameraSpeedsEnabled();
 
     p["GizmoOp"]     = static_cast<int>(ed->viewportPanel->gizmoOp);
     p["GizmoMode"]   = static_cast<int>(ed->viewportPanel->gizmoMode);
@@ -1003,12 +1007,14 @@ private:
             if (!restoreResult.restoredCFrame) {
                 m_settings.applyFirstOpenCameraFallback(m_user.get(), false);
             }
-            return;
+        } else {
+            m_settings.applyFirstOpenCameraFallback(m_user.get(), true);
+            if (!m_editor->scenePath.empty()) {
+                m_settings.saveSceneCamera(m_editor->scenePath, m_user.get());
+            }
         }
-        m_settings.applyFirstOpenCameraFallback(m_user.get(), true);
-        if (!m_editor->scenePath.empty()) {
-            m_settings.saveSceneCamera(m_editor->scenePath, m_user.get());
-        }
+        // CFrame 復元のあと、トグルがオンならシーン Camera の速度だけを載せる。
+        m_user->copySceneCameraSpeedsToFreeCameraIfEnabled();
     }
 
     bool loadPendingScene()
@@ -1078,6 +1084,7 @@ private:
             SceneRuntime::loadAndBind(SNAPSHOT_PATH, m_system, m_user, *m_luau, false),
             m_snapshotDirty);
         m_editor->setSceneMetadata(m_originalSceneMetadata);
+        m_user->copySceneCameraSpeedsToFreeCameraIfEnabled();
     }
 
     void runLoop()

@@ -16,6 +16,7 @@ enum class LocKey {
 
     // ---- Settingsメニュー ----
     MenuSettings, LanguageJapanese, LanguageEnglish, SettingsVSync,
+    SettingsCopySceneCameraSpeeds,
     SettingsTheme, ThemeClassic, ThemeFrutiger,
 
     // ---- EditorManager: メニューバー / パネルタイトル ----

@@ -14,12 +14,28 @@ const bool s_cameraRegistered = [] {
     workspaceRef.set = [](Instance* obj, const PropValue& value) {
         static_cast<Camera*>(obj)->setWorkspaceReference(std::get<std::string>(value));
     };
+    auto speedField = [](PropertyDesc desc) {
+        const auto originalSet = desc.set;
+        desc.set = [originalSet](Instance* obj, const PropValue& value) {
+            if (!originalSet) {
+                RCBN_ERROR("Camera speed property setter is unset");
+                return;
+            }
+            originalSet(obj, value);
+            User* user = User::getInstance();
+            if (!user) {
+                return;
+            }
+            user->notifySceneCameraSpeedChanged(static_cast<Camera*>(obj));
+        };
+        return desc;
+    };
     registerClass("Camera", "Spatial", {
-        field<&Camera::rotationSpeed>("RotationSpeed", 0.0f, 10.0f, 0.01f),
-        field<&Camera::mouseRotationSpeed>("MouseRotationSpeed", 0.0f, 2.0f, 0.01f),
+        speedField(field<&Camera::rotationSpeed>("RotationSpeed", 0.0f, 10.0f, 0.01f)),
+        speedField(field<&Camera::mouseRotationSpeed>("MouseRotationSpeed", 0.0f, 2.0f, 0.01f)),
         field<&Camera::cameraDistance>("CameraDistance", 1.0f, 50.0f, 0.1f),
-        field<&Camera::zoomSpeed>("ZoomSpeed", 0.0f, 1.0f, 0.01f),
-        field<&Camera::mouseZoomSpeed>("MouseZoomSpeed", 0.0f, 10.0f, 0.1f),
+        speedField(field<&Camera::zoomSpeed>("ZoomSpeed", 0.0f, 1.0f, 0.01f)),
+        speedField(field<&Camera::mouseZoomSpeed>("MouseZoomSpeed", 0.0f, 10.0f, 0.1f)),
         field<&Camera::firstPersonThreshold>("FirstPersonThreshold", 0.0f, 50.0f, 0.1f),
         field<&Camera::minCameraDistance>("MinCameraDistance", 0.0f, 50.0f, 0.1f),
         field<&Camera::ctrlLockOffsetDistance>("CtrlLockOffsetDistance", 0.0f, 50.0f, 0.1f),
