@@ -103,7 +103,8 @@ TerrainChunkGeometry buildTerrainChunkGeometry(const Chunk& chunk,
 
 // チャンクの物理形状を（再）生成する。
 // ジオメトリ生成の後に呼ぶこと（physVerts/physIndices を参照するため）。
-void buildChunkPhysics(Chunk& chunk, Physics& physics, Instance* userData = nullptr);
+// 置換に失敗した場合は旧 handle を維持して false を返す。
+bool buildChunkPhysics(Chunk& chunk, Physics& physics, Instance* userData = nullptr);
 
 #include <Instances/Instance.hpp>
 #include <memory>

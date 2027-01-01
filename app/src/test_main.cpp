@@ -8509,6 +8509,53 @@ int runTerrainInstanceRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+int runTerrainRebuildRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[TerrainRebuild] " << (condition ? "PASS: " : "FAIL: ")
+                  << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto workspace = std::make_shared<Workspace>();
+    workspace->Name = "TerrainRebuildWorkspace";
+    workspace->Gravity = {};
+    workspace->initPhysics();
+    Physics* physics = workspace->getPhysicsEngine();
+    auto owner = std::make_shared<Instance>("TerrainRebuildOwner");
+
+    Chunk chunk;
+    chunk.cx = 0;
+    chunk.cy = 0;
+    chunk.cz = 0;
+    setChunkPhysicsQuad(chunk, 0.0f);
+    expect(buildChunkPhysics(chunk, *physics, owner.get()) && chunk.physicsHandle,
+           "valid chunk physics builds a collision handle");
+    const PhysicsTerrainHandle original = chunk.physicsHandle;
+
+    chunk.physIndices = {0, 1, 99};
+    expect(!buildChunkPhysics(chunk, *physics, owner.get()) &&
+               chunk.physicsHandle == original,
+           "failed chunk physics replacement keeps the previous handle");
+    RaycastHit retainedHit;
+    expect(physics->raycast({2.0f, 10.0f, 2.0f}, {0, -1, 0}, 20.0f, retainedHit) &&
+               retainedHit.instance == owner.get(),
+           "failed replacement leaves the previous terrain collision in place");
+
+    setChunkPhysicsQuad(chunk, 4.0f);
+    expect(buildChunkPhysics(chunk, *physics, owner.get()) &&
+               chunk.physicsHandle && chunk.physicsHandle != original,
+           "a later valid rebuild replaces the retained collision handle");
+
+    chunk.physVerts.clear();
+    chunk.physIndices.clear();
+    chunk.physConvexBlocks.clear();
+    expect(buildChunkPhysics(chunk, *physics, owner.get()) && !chunk.physicsHandle,
+           "empty chunk physics replacement succeeds without a handle");
+
+    return failures == 0 ? 0 : 1;
+}
+
 struct HumanoidFrameRateSample {
     float walkCycle = 0.0f;
     Vector3 currentMoveDir;
@@ -23118,6 +23165,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--physics-creation-failure-regression", runPhysicsCreationFailureRegression),
         REG("--constraint-rebind-regression", runConstraintRebindRegression),
         REG("--terrain-instance-regression", runTerrainInstanceRegression),
+        REG("--terrain-rebuild-regression", runTerrainRebuildRegression),
         REG("--luau-child-lifetime-regression", runLuauChildLifetimeRegression),
         REG("--luau-signal-until-regression", runLuauSignalUntilRegression),
         REG("--luau-signal-lifetime-regression", runLuauSignalLifetimeRegression),

@@ -3,6 +3,7 @@
 #include <include/Core/PropertyRegistry.hpp>
 #include <Instances/Workspace.hpp>
 #include <Util/AssetPath.hpp>
+#include <Util/Logger.hpp>
 #include <vector>
 #include <cstring>
 #include <cmath>
@@ -519,7 +520,7 @@ TerrainChunkGeometry buildTerrainChunkGeometry(const Chunk& chunk, const Terrain
 // ================================================================== //
 #include <include/Core/Physics.hpp>
 
-void buildChunkPhysics(Chunk& chunk, Physics& physics, Instance* userData)
+bool buildChunkPhysics(Chunk& chunk, Physics& physics, Instance* userData)
 {
     PhysicsTerrainDescriptor descriptor;
     descriptor.origin = Vector3(
@@ -551,7 +552,18 @@ void buildChunkPhysics(Chunk& chunk, Physics& physics, Instance* userData)
         descriptor.hulls.push_back(std::move(hull));
     }
 
-    chunk.physicsHandle = physics.replaceTerrain(chunk.physicsHandle, descriptor);
+    const PhysicsTerrainHandle oldHandle = chunk.physicsHandle;
+    const bool empty = descriptor.vertices.empty() && descriptor.indices.empty() &&
+        descriptor.hulls.empty();
+    chunk.physicsHandle = physics.replaceTerrain(oldHandle, descriptor);
+    if (empty) return !chunk.physicsHandle;
+    if (!chunk.physicsHandle || (oldHandle && chunk.physicsHandle == oldHandle)) {
+        RCBN_ERROR("Terrain chunk physics replacement failed at origin ("
+                   << descriptor.origin.x << ", " << descriptor.origin.y << ", "
+                   << descriptor.origin.z << "); old collision retained");
+        return false;
+    }
+    return true;
 }
 
 // ================================================================== //

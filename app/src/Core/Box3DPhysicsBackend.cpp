@@ -4765,7 +4765,10 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
         meshDefinition.identifyEdges = true;
         meshDefinition.weldTolerance = B3_LINEAR_SLOP;
         b3MeshData* mesh = b3CreateMesh(&meshDefinition, nullptr, 0);
-        if (!mesh) return {};
+        if (!mesh) {
+            RCBN_ERROR("Box3D terrain mesh creation failed");
+            return {};
+        }
         terrain.meshes.push_back(mesh);
         meshMaterials.push_back(b3DefaultSurfaceMaterial());
         meshMaterials.back().friction = descriptor.dynamicFriction;
@@ -4784,6 +4787,7 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
         const SafeHullResult safeHull =
             createSafeHull(source.vertices, Vector3(1.0f, 1.0f, 1.0f));
         if (!safeHull.hull) {
+            RCBN_ERROR("Box3D terrain hull creation failed");
             for (b3MeshData* mesh : terrain.meshes) b3DestroyMesh(mesh);
             for (b3HullData* oldHull : terrain.hulls) b3DestroyHull(oldHull);
             return {};
@@ -4798,7 +4802,10 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
         compoundHulls.push_back(child);
     }
 
-    if (compoundMeshes.empty() && compoundHulls.empty()) return {};
+    if (compoundMeshes.empty() && compoundHulls.empty()) {
+        RCBN_ERROR("Box3D terrain creation failed: descriptor produced no collision shapes");
+        return {};
+    }
     // vector growth may move materials, so repair pointers immediately before cloning.
     for (std::size_t index = 0; index < compoundMeshes.size(); ++index)
         compoundMeshes[index].materials = &meshMaterials[index];
@@ -4809,6 +4816,7 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
     compoundDefinition.hullCount = static_cast<int>(compoundHulls.size());
     terrain.compound = b3CreateCompound(&compoundDefinition);
     if (!terrain.compound) {
+        RCBN_ERROR("Box3D terrain compound creation failed");
         for (b3MeshData* mesh : terrain.meshes) b3DestroyMesh(mesh);
         for (b3HullData* hull : terrain.hulls) b3DestroyHull(hull);
         return {};
@@ -4820,6 +4828,7 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
     bodyDefinition.userData = descriptor.userData;
     terrain.bodyId = b3CreateBody(m_worldId, &bodyDefinition);
     if (B3_IS_NULL(terrain.bodyId)) {
+        RCBN_ERROR("Box3D terrain body creation failed");
         b3DestroyCompound(terrain.compound);
         for (b3MeshData* mesh : terrain.meshes) b3DestroyMesh(mesh);
         for (b3HullData* hull : terrain.hulls) b3DestroyHull(hull);
@@ -4831,6 +4840,7 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
     terrain.shapeId = b3CreateCompoundShape(
         terrain.bodyId, &shapeDefinition, terrain.compound);
     if (B3_IS_NULL(terrain.shapeId)) {
+        RCBN_ERROR("Box3D terrain shape creation failed");
         b3DestroyBody(terrain.bodyId);
         b3DestroyCompound(terrain.compound);
         for (b3MeshData* mesh : terrain.meshes) b3DestroyMesh(mesh);
@@ -4852,7 +4862,10 @@ PhysicsTerrainHandle Box3DPhysicsBackend::replaceTerrain(
         return {};
     }
     const PhysicsTerrainHandle newHandle = createTerrain(descriptor);
-    if (!newHandle) return oldHandle;
+    if (!newHandle) {
+        RCBN_ERROR("Box3D terrain replacement failed; old handle retained");
+        return oldHandle;
+    }
     destroyTerrain(oldHandle);
     return newHandle;
 }

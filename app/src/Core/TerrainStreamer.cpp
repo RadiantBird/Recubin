@@ -4,6 +4,7 @@
 #include <Core/Physics.hpp>
 #include <Util/AssetPath.hpp>
 #include <Util/AtomicFile.hpp>
+#include <Util/Logger.hpp>
 #include <regex>
 #include <include/Instances/PathfindingService.hpp>
 #include <yaml-cpp/yaml.h>
@@ -372,14 +373,18 @@ void TerrainStreamer::rebuildIfDirty(ChunkEntry& entry)
     entry.cpuGeometry->vertices = std::move(geometry.vertices);
     entry.cpuGeometry->indices = std::move(geometry.indices);
     entry.geometryRevision = ++m_geometryRevisionCounter;
-    entry.chunk.mesh.dirty = false;
     entry.chunk.physVerts = std::move(geometry.physVerts);
     entry.chunk.physIndices = std::move(geometry.physIndices);
     entry.chunk.physConvexBlocks = std::move(geometry.physConvexBlocks);
     Physics* phys = getPhysics();
-    if (phys) {
-        buildChunkPhysics(entry.chunk, *phys, m_owner);
+    if (phys && !buildChunkPhysics(entry.chunk, *phys, m_owner)) {
+        entry.chunk.mesh.dirty = true;
+        RCBN_ERROR("Terrain chunk physics rebuild failed for chunk ("
+                   << entry.chunk.cx << ", " << entry.chunk.cy << ", "
+                   << entry.chunk.cz << "); retrying on the next update");
+        return;
     }
+    entry.chunk.mesh.dirty = false;
 }
 
 void TerrainStreamer::markAdjacentChunksDirty(int32_t cx, int32_t cy, int32_t cz)
