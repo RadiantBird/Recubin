@@ -1839,3 +1839,9 @@
 - `RecubinTest` がビルドできるよう、`NetworkManagerTestAccess` を匿名名前空間の外へ出した。これは NAT 回帰の既存不具合で、ギズモ本体の変更ではない。
 - Windows/MSVC Release の Recubin / RecubinEngine / RecubinTest ビルド、`--gizmo-regression`、`--viewport-helper-regression`、`--gui-viewport-edit-regression`、`--studio-editor-camera-regression`、`git diff --check` が成功。
 - Studio 実画面での見た目、複数選択、Model、Attachment、SurfaceMark、Undo、副ビューポートは未確認。全回帰は未実施。
+
+## 2027-01-02 Localization YAML
+
+- エディター UI 文字列を `assets/editor/localization.yaml` へ移し、`Loc::LocKey` は X-macro で列挙名と対応させた。欠落ファイル、壊れた YAML、欠落キー、空の `ja`/`en` はパスまたはキー名付きでログし、表示はキー名を返す。
+- Windows/MSVC Release の `xmake build Recubin RecubinTest`、`--localization-regression`、`git diff --check` が成功。`build/windows/x64/release/assets/editor/localization.yaml` のコピーも確認した。
+- GCC 構文検査は Windows/MSVC 依存のため省略。全回帰は未実施。

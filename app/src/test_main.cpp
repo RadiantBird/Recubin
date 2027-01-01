@@ -129,6 +129,7 @@
 #include <Editor/RotateGizmo.hpp>
 #include <Editor/ViewportGeometry.hpp>
 #include <Editor/ViewportSceneQueries.hpp>
+#include <Editor/Localization.hpp>
 #include <Instances/ObjectValue.hpp>
 #include <Instances/NumberValue.hpp>
 #include <Network/ByteStream.hpp>
@@ -10929,6 +10930,143 @@ int runViewportHelperRegression() {
     std::cout << "[ViewportHelperRegression] "
               << (failures == 0 ? "PASS" : "FAIL") << '\n';
     return failures == 0 ? 0 : 1;
+}
+
+int runLocalizationRegression() {
+    int failures = 0;
+    auto expect = [&failures](bool condition, const char* name) {
+        std::cout << "[LocalizationRegression] "
+                  << (condition ? "PASS" : "FAIL") << ": " << name << '\n';
+        if (!condition) {
+            ++failures;
+        }
+    };
+
+    const Loc::Lang previousLanguage = Loc::getLanguage();
+    namespace fs = std::filesystem;
+    const fs::path localizationPath = fs::path("assets") / "editor" / "localization.yaml";
+    expect(Loc::loadFromFile(localizationPath),
+           "loading assets/editor/localization.yaml succeeds");
+    Loc::setLanguage(Loc::Lang::JA);
+    expect(std::string(Loc::t(Loc::LocKey::SettingsVSync)) == "垂直同期",
+           "SettingsVSync is Japanese after a successful load");
+    Loc::setLanguage(Loc::Lang::EN);
+    expect(std::string(Loc::t(Loc::LocKey::SettingsVSync)) == "Vertical Sync",
+           "SettingsVSync is English after a successful load");
+
+    const fs::path tempRoot = fs::temp_directory_path() / "recubin_localization_regression";
+    std::error_code tempError;
+    fs::create_directories(tempRoot, tempError);
+    if (tempError) {
+        expect(false, "temporary localization directory can be created");
+        Loc::setLanguage(previousLanguage);
+        return 1;
+    }
+
+    const fs::path missingKeyPath = tempRoot / "missing_key.yaml";
+    {
+        std::ifstream input(localizationPath);
+        std::ofstream output(missingKeyPath);
+        std::string line;
+        bool skipping = false;
+        while (std::getline(input, line)) {
+            if (line == "SettingsVSync:") {
+                skipping = true;
+                continue;
+            }
+            if (skipping) {
+                if (!line.empty() && line[0] != ' ' && line.back() == ':') {
+                    skipping = false;
+                }
+                else {
+                    continue;
+                }
+            }
+            output << line << '\n';
+        }
+    }
+    expect(Loc::loadFromFile(missingKeyPath) == false,
+           "YAML missing one key reports a load problem");
+    Loc::setLanguage(Loc::Lang::JA);
+    expect(std::string(Loc::t(Loc::LocKey::SettingsVSync)) == "SettingsVSync",
+           "missing key returns the key name");
+
+    const fs::path brokenPath = tempRoot / "broken.yaml";
+    {
+        std::ofstream output(brokenPath);
+        output << "SettingsVSync: [\n";
+    }
+    expect(!Loc::loadFromFile(brokenPath),
+           "broken YAML fails to load");
+    expect(std::string(Loc::t(Loc::LocKey::SettingsVSync)) == "SettingsVSync",
+           "broken YAML makes t() return the key name");
+
+    const fs::path emptyJaPath = tempRoot / "empty_ja.yaml";
+    {
+        std::ifstream input(localizationPath);
+        std::ofstream output(emptyJaPath);
+        std::string line;
+        bool inVsync = false;
+        while (std::getline(input, line)) {
+            if (line == "SettingsVSync:") {
+                inVsync = true;
+                output << line << '\n';
+                continue;
+            }
+            if (inVsync && line.rfind("  ja:", 0) == 0) {
+                output << "  ja: \"\"\n";
+                continue;
+            }
+            if (inVsync && !line.empty() && line[0] != ' ') {
+                inVsync = false;
+            }
+            output << line << '\n';
+        }
+    }
+    expect(Loc::loadFromFile(emptyJaPath) == false,
+           "empty ja is treated as a load problem");
+    Loc::setLanguage(Loc::Lang::JA);
+    expect(std::string(Loc::t(Loc::LocKey::SettingsVSync)) == "SettingsVSync",
+           "empty ja returns the key name");
+
+    const fs::path emptyEnPath = tempRoot / "empty_en.yaml";
+    {
+        std::ifstream input(localizationPath);
+        std::ofstream output(emptyEnPath);
+        std::string line;
+        bool inVsync = false;
+        while (std::getline(input, line)) {
+            if (line == "SettingsVSync:") {
+                inVsync = true;
+                output << line << '\n';
+                continue;
+            }
+            if (inVsync && line.rfind("  en:", 0) == 0) {
+                output << "  en: \"\"\n";
+                continue;
+            }
+            if (inVsync && !line.empty() && line[0] != ' ') {
+                inVsync = false;
+            }
+            output << line << '\n';
+        }
+    }
+    expect(Loc::loadFromFile(emptyEnPath) == false,
+           "empty en is treated as a load problem");
+    Loc::setLanguage(Loc::Lang::EN);
+    expect(std::string(Loc::t(Loc::LocKey::SettingsVSync)) == "SettingsVSync",
+           "empty en returns the key name");
+
+    Loc::loadFromFile(localizationPath);
+    Loc::setLanguage(previousLanguage);
+    fs::remove_all(tempRoot, tempError);
+
+    std::cout << "[LocalizationRegression] "
+              << (failures == 0 ? "PASS" : "FAIL") << '\n';
+    if (failures == 0) {
+        return 0;
+    }
+    return 1;
 }
 
 int runAutosaveRegression() {
@@ -24993,6 +25131,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--user-character-smoothing-regression", runUserCharacterSmoothingRegression),
         REG("--user-input-controls-regression", runUserInputControlsRegression),
         REG("--viewport-helper-regression", runViewportHelperRegression),
+        REG("--localization-regression", runLocalizationRegression),
         REG("--gizmo-regression", runGizmoRegression),
         REG("--autosave-regression", runAutosaveRegression),
         REG("--asset-path-regression", runAssetPathRegression),

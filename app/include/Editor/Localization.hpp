@@ -1,5 +1,7 @@
 #pragma once
 
+#include <filesystem>
+
 // ===================================================
 //  Localization  — エディターUI文字列のローカライズテーブル
 //  プロパティ欄のラベル・クラス名は対象外（英語固定）。
@@ -10,160 +12,153 @@ namespace Loc {
 
 enum class Lang { JA, EN };
 
+#define RCBN_LOC_KEYS(X) \
+    /* ---- 共通 ---- */ \
+    X(Cancel) X(Browse) X(OK) \
+    /* ---- Settingsメニュー ---- */ \
+    X(MenuSettings) X(LanguageJapanese) X(LanguageEnglish) X(SettingsVSync) \
+    X(SettingsCopySceneCameraSpeeds) \
+    X(SettingsVSyncTooltip) X(SettingsCopySceneCameraSpeedsTooltip) \
+    X(SettingsTabGeneral) X(SettingsTabCamera) X(SettingsTabGizmo) X(SettingsTabEditor) \
+    X(SettingsGizmoSize) X(SettingsCollisionFitPassStuds) \
+    X(SettingsCodeFontSize) X(SettingsCodeIndentSize) X(SettingsCodeUseSpaces) \
+    X(SettingsTheme) X(ThemeClassic) X(ThemeFrutiger) \
+    /* ---- EditorManager: メニューバー / パネルタイトル ---- */ \
+    X(MenuFile) X(MenuSaveScene) X(MenuSaveSceneAs) X(MenuOpenScene) X(MenuNewScene) X(MenuPackageGame) X(MenuQuit) \
+    X(MenuRestoreDefaultR6Animations) \
+    X(MenuView) \
+    X(PanelExplorer) X(PanelProperties) X(PanelViewport) X(PanelContentBrowser) \
+    X(PanelConsole) X(PanelAnimation) X(AnimationEditorWindowTitle) \
+    X(MenuPhysicsDebug) X(MenuRenderingDebug) \
+    X(PanelProfiler) X(ProfilerRendering) X(ProfilerPhysics) X(ProfilerScripts) \
+    X(ProfilerFrameRate) X(ProfilerAverageFrameTime) \
+    X(ProfilerCurrent) X(ProfilerAverage) X(ProfilerPeak) X(ProfilerNoSamples) \
+    X(ProfilerUnavailable) X(ProfilerGpuTiming) X(ProfilerGpuTimingHint) \
+    X(ProfilerGpuTotal) \
+    X(ProfilerRenderingBreakdown) X(ProfilerDrawCounters) X(ProfilerNestedHint) \
+    X(ProfilerSection) X(ProfilerShadow) X(ProfilerMainGeometry) X(ProfilerSurfaceMarks) \
+    X(ProfilerExtras) X(ProfilerHighlights) X(ProfilerConstraints) X(ProfilerRenderDebug) \
+    X(ProfilerTerrain) X(ProfilerWeather) X(ProfilerParticles) X(ProfilerSelectionOutline) \
+    X(ProfilerPostEffects) X(ProfilerSurfaceGuiBakeTime) X(ProfilerEditorUi) X(ProfilerSwap) \
+    X(ProfilerCubesDrawn) X(ProfilerCubesCulled) X(ProfilerInstanced) \
+    X(ProfilerShadowCubes) X(ProfilerShadowCubesCulled) \
+    X(ProfilerSurfaceGuiBaked) X(ProfilerSurfaceGuiReused) \
+    /* ---- EditorManager: ダイアログ ---- */ \
+    X(PlayLoadTitle) X(PlayLoadLine1) X(PlayLoadLine2) X(PlayLoadConfirm) X(PlaySaveBlockedTitle) X(PlaySaveBlockedLine1) X(PlaySaveBlockedLine2) \
+    X(UnsavedTitle) X(UnsavedLine1) X(UnsavedLine2) \
+    X(UnsavedCodeTitle) X(UnsavedCodeLine1) X(UnsavedCodeLine2) X(UnsavedCodeCloseLine) \
+    X(SaveAndQuit) X(QuitWithoutSaving) \
+    X(PackageGameTitle) X(GameNameLabel) X(OutputDirLabel) X(PackageButton) \
+    X(CloseButton) X(ProcessingText) \
+    X(NavMeshBuildTitle) X(NavMeshBuildMessage) X(NavMeshBuildProgress) \
+    X(PlayStartErrorTitle) X(PlayStartErrorMessage) X(LocalServerRequiresNetwork) \
+    X(ProcessNetworkUnavailable) X(ProcessExecutionDisabled) \
+    X(ProcessMissingPathPrefix) X(ProcessMissingPathMiddle) X(ProcessMissingPathSuffix) \
+    X(ProcessCompilerRequired) X(ProcessCompilerFileFilter) X(ProcessCompilerUnsupported) \
+    X(SettingsSelectProcessCompiler) X(ProcessSdkUnavailable) X(ProcessStartFailed) \
+    X(SceneLoadErrorTitle) X(RestoreDefaultR6Title) X(RestoreDefaultR6Message) \
+    X(RestoreDefaultR6Button) X(RestoreDefaultR6Unavailable) \
+    X(CrashRecoveryTitle) X(CrashRecoveryMessage) X(CrashRecoveryRecover) \
+    X(CrashRecoveryOpenFolder) X(CrashRecoveryDiscard) \
+    X(InternalIoErrorTitle) X(InternalIoPermissionHint) \
+    X(InternalIoOperationLabel) X(InternalIoPathLabel) X(InternalIoReasonLabel) \
+    /* ---- EditorManager: ツールバー ---- */ \
+    X(PlayButton) X(PauseButton) X(StopButton) \
+    X(PlayModeLabel) X(PlayModeNormal) X(PlayModeHere) X(PlayModeLocalServer) \
+    X(NetworkClientCountLabel) X(NetworkClientCountFormat) X(NetworkClientStatus) \
+    X(SelectTool) X(MoveTool) X(ResizeTool) X(RotateTool) X(MultiResizeIndividual) X(MultiResizeGroupScale) \
+    X(SnapTranslate) X(SnapRotate) X(SnapScale) X(CollisionFit) X(SurfaceDrag) \
+    X(AddObjectDropdown) X(SaveButton) X(LoadButton) \
+    /* ---- SceneHierarchyPanel ---- */ \
+    X(NoWorkspace) X(NewScriptTitle) X(ScriptModeNew) X(ScriptModeExisting) \
+    X(ScriptNameLabel) X(ScriptPickHint) X(ScriptExtensionLabel) \
+    X(ScriptStorageLabel) X(ScriptStorageEmbedded) X(ScriptStorageExternal) \
+    X(ScriptImportHint) X(CodeEditorOpenExternal) \
+    X(CategoryCubes) X(CategoryCubesDesc) \
+    X(CategoryEffects) X(CategoryEffectsDesc) X(AudioServiceUnavailable) \
+    X(CategoryEnvironment) X(CategoryEnvironmentDesc) \
+    X(CategoryOther) X(CategoryOtherDesc) \
+    X(CategoryGui) X(CategoryGuiDesc) \
+    X(CategoryPhysicsConstraints) X(CategoryPhysicsConstraintsDesc) \
+    X(CategoryValue) X(CategoryValueDesc) \
+    X(CategoryContainer) X(CategoryContainerDesc) \
+    X(CategoryFile) X(CategoryFileDesc) \
+    X(CategoryScript) X(CategoryScriptDesc) \
+    X(SwitchToWorkspace) X(OpenInNewViewport) X(MoveViewToCamera) X(InsertObjectMenu) \
+    X(MenuDelete) X(MenuCopy) X(MenuPaste) X(MenuPasteAsChild) X(MenuSelectAllChildren) \
+    X(AssetWarningsContextMenu) X(AssetWarningsDialogTitle) \
+    X(AssetWarningsDialogHint) X(AssetWarningsInstanceHeader) \
+    X(AssetWarningsAcknowledge) X(AssetWarningsFileReferenceHint) \
+    X(MenuGroup) X(MenuRecalculateCoordinates) \
+    X(MenuMaterialPresets) X(PresetRoughPlastic) X(PresetWoodPlanks) X(PresetScratchedMetal) \
+    X(InstancePickerTitleInsert) X(InstancePickerTitleGroup) X(InstancePickerTitleReplace) \
+    X(InstancePickerSearch) X(InstancePickerNoResults) X(InstancePickerReferenceWarning) \
+    X(InstancePickerReplaceAndClear) X(InstancePickerCancel) \
+    X(InstancePickerIncompatibleCount) \
+    X(TextFileTitle) X(TextFileModeNew) X(TextFileModeExisting) X(TextFileNameLabel) \
+    X(TextFilePickHint) X(TextFileNameError) X(TextFileWriteError) \
+    /* ---- PropertiesPanel ---- */ \
+    X(RoundButton) X(RoundTooltip) X(OpenExternalEditor) X(ResetButton) \
+    X(TerrainRandomize) X(TerrainFlatCheckbox) X(TerrainRegenerateButton) \
+    X(TerrainRegenConfirmTitle) X(TerrainRegenConfirmLine1) X(TerrainRegenConfirmLine2) \
+    X(RegenerateConfirmButton) \
+    X(TerrainBrushEdit) X(TerrainBrushRadius) X(TerrainBrushMode) \
+    X(TerrainBrushModeLower) X(TerrainBrushModeSmooth) X(TerrainBrushModeRaise) \
+    X(TerrainBrushHint) \
+    X(TerrainBrushSculptTab) X(TerrainBrushPaintTab) X(TerrainBrushPaintColor) \
+    X(PickerPromptAttachment) X(PickerPromptCube) X(PickerPromptAny) \
+    X(ToolUnresolved) X(NothingSelected) \
+    /* ---- AnimationEditorPanel ---- */ \
+    X(SelectModelHint) X(TargetModelLabel) X(CreateAnimationButton) \
+    X(ExportButton) X(ImportButton) X(AddKeyButton) X(SelectCubeHint) X(PartLabel) \
+    X(StartEditButton) X(EndEditButton) X(StartEditHint) \
+    /* ---- ConsolePanel ---- */ \
+    X(TabSystem) X(TabLuau) X(ClearButton) X(FilterLabel) \
+    /* ---- ContentBrowserPanel ---- */ \
+    X(BackButton) X(AssetsFolderNotFound) \
+    X(CreateFileRef) X(CopyPath) \
+    /* ---- PropertiesPanel: MeshCube UV再生成 ---- */ \
+    X(RegenerateUVButton) X(RegenerateUVConfirmTitle) \
+    X(RegenerateUVConfirmLine1) X(RegenerateUVConfirmLine2) \
+    /* ---- EditorManager: ツールバー2段化(Cubes/Physics/Characterタブ) ---- */ \
+    X(ToolbarTabBasic) X(ToolbarTabCubes) X(ToolbarTabTerrain) X(ToolbarTabPhysics) X(ToolbarTabCharacter) \
+    X(NewScriptButton) X(AddHumanoidButton) X(RigBuilderButton) \
+    /* ---- EditorManager: ツールバーのGUIタブ ---- */ \
+    X(ToolbarTabGui) X(GuiResolutionLabel) X(GuiResolutionCustom) \
+    X(GuiAlignLeft) X(GuiAlignCenterX) X(GuiAlignRight) X(GuiAlignTop) X(GuiAlignCenterY) X(GuiAlignBottom) \
+    X(GuiAlignTooltip) X(GuiFitScreen) X(GuiFitScreenTooltip) X(GuiSnapToggle) X(GuiSnapTooltip) \
+    /* ---- ViewportPanel: ギズモ軸モード切替 ---- */ \
+    X(GizmoWorld) X(GizmoLocal) X(GizmoModeTooltip) \
+    /* ---- ViewportPanel: ギズモ数値ラベル ---- */ \
+    X(GizmoLabelSize) X(GizmoLabelScreen) \
+    /* ---- PropertiesPanel: 複数選択時の一括編集 ---- */ \
+    X(MixedValue) X(MultiSelectedCount) \
+    /* ---- WelcomePanel ---- */ \
+    X(PanelWelcome) X(WelcomeMessage) X(WelcomeBtnNew) X(WelcomeBtnContinue) X(WelcomeBtnOpen) \
+    /* ---- AssetDialogs (.rcaet) ---- */ \
+    X(AssetMenuExport) X(AssetMenuImport) X(AssetContentImport) X(AssetExportTitle) X(AssetNameLabel) \
+    X(AssetModeStructure) X(AssetModeEmbed) X(AssetDependenciesHeader) X(AssetNoDependencies) \
+    X(AssetStatusOk) X(AssetStatusMissing) X(AssetStatusAbsolute) X(AssetStatusExecutable) \
+    X(AssetStatusAutosave) X(AssetSelectAll) X(AssetClearAll) X(AssetTotalSize) X(AssetMaterialsLabel) \
+    X(AssetWarningsHeader) X(AssetExecutableHint) X(AssetExportButton) X(AssetNothingToExport) \
+    X(AssetImportErrorTitle) X(AssetExecutableTitle) X(AssetExecutableMessage) X(AssetExecutableExclude) \
+    X(AssetExecutableExtract) X(AssetImportDoneTitle) \
+    /* ---- AudioDebugPanel ---- */ \
+    X(PanelAudioDebug) \
+    X(PanelCollisionGroups)
+
 enum class LocKey {
-    // ---- 共通 ----
-    Cancel, Browse, OK,
-
-    // ---- Settingsメニュー ----
-    MenuSettings, LanguageJapanese, LanguageEnglish, SettingsVSync,
-    SettingsCopySceneCameraSpeeds,
-    SettingsTheme, ThemeClassic, ThemeFrutiger,
-
-    // ---- EditorManager: メニューバー / パネルタイトル ----
-    MenuFile, MenuSaveScene, MenuSaveSceneAs, MenuOpenScene, MenuNewScene, MenuPackageGame, MenuQuit,
-    MenuRestoreDefaultR6Animations,
-    MenuView,
-    PanelExplorer, PanelProperties, PanelViewport, PanelContentBrowser,
-    PanelConsole, PanelAnimation, AnimationEditorWindowTitle,
-    MenuPhysicsDebug, MenuRenderingDebug,
-    PanelProfiler, ProfilerRendering, ProfilerPhysics, ProfilerScripts,
-    ProfilerFrameRate, ProfilerAverageFrameTime,
-    ProfilerCurrent, ProfilerAverage, ProfilerPeak, ProfilerNoSamples,
-    ProfilerUnavailable, ProfilerGpuTiming, ProfilerGpuTimingHint,
-    ProfilerGpuTotal,
-    ProfilerRenderingBreakdown, ProfilerDrawCounters, ProfilerNestedHint,
-    ProfilerSection, ProfilerShadow, ProfilerMainGeometry, ProfilerSurfaceMarks,
-    ProfilerExtras, ProfilerHighlights, ProfilerConstraints, ProfilerRenderDebug,
-    ProfilerTerrain, ProfilerWeather, ProfilerParticles, ProfilerSelectionOutline,
-    ProfilerPostEffects, ProfilerSurfaceGuiBakeTime, ProfilerEditorUi, ProfilerSwap,
-    ProfilerCubesDrawn, ProfilerCubesCulled, ProfilerInstanced,
-    ProfilerShadowCubes, ProfilerShadowCubesCulled,
-    ProfilerSurfaceGuiBaked, ProfilerSurfaceGuiReused,
-
-    // ---- EditorManager: ダイアログ ----
-    PlayLoadTitle, PlayLoadLine1, PlayLoadLine2, PlayLoadConfirm, PlaySaveBlockedTitle, PlaySaveBlockedLine1, PlaySaveBlockedLine2,
-    UnsavedTitle, UnsavedLine1, UnsavedLine2,
-    UnsavedCodeTitle, UnsavedCodeLine1, UnsavedCodeLine2, UnsavedCodeCloseLine,
-    SaveAndQuit, QuitWithoutSaving,
-    PackageGameTitle, GameNameLabel, OutputDirLabel, PackageButton,
-    CloseButton, ProcessingText,
-    NavMeshBuildTitle, NavMeshBuildMessage, NavMeshBuildProgress,
-    PlayStartErrorTitle, PlayStartErrorMessage, LocalServerRequiresNetwork,
-    ProcessNetworkUnavailable, ProcessExecutionDisabled,
-    ProcessMissingPathPrefix, ProcessMissingPathMiddle, ProcessMissingPathSuffix,
-    ProcessCompilerRequired, ProcessCompilerFileFilter, ProcessCompilerUnsupported,
-    SettingsSelectProcessCompiler, ProcessSdkUnavailable, ProcessStartFailed,
-    SceneLoadErrorTitle, RestoreDefaultR6Title, RestoreDefaultR6Message,
-    RestoreDefaultR6Button, RestoreDefaultR6Unavailable,
-    CrashRecoveryTitle, CrashRecoveryMessage, CrashRecoveryRecover,
-    CrashRecoveryOpenFolder, CrashRecoveryDiscard,
-    InternalIoErrorTitle, InternalIoPermissionHint,
-    InternalIoOperationLabel, InternalIoPathLabel, InternalIoReasonLabel,
-
-    // ---- EditorManager: ツールバー ----
-    PlayButton, PauseButton, StopButton,
-    PlayModeLabel, PlayModeNormal, PlayModeHere, PlayModeLocalServer,
-    NetworkClientCountLabel, NetworkClientCountFormat, NetworkClientStatus,
-    SelectTool, MoveTool, ResizeTool, RotateTool, MultiResizeIndividual, MultiResizeGroupScale,
-    SnapTranslate, SnapRotate, SnapScale, CollisionFit, SurfaceDrag,
-    AddObjectDropdown, SaveButton, LoadButton,
-
-    // ---- SceneHierarchyPanel ----
-    NoWorkspace, NewScriptTitle, ScriptModeNew, ScriptModeExisting,
-    ScriptNameLabel, ScriptPickHint, ScriptExtensionLabel,
-    ScriptStorageLabel, ScriptStorageEmbedded, ScriptStorageExternal,
-    ScriptImportHint, CodeEditorOpenExternal,
-    CategoryCubes, CategoryCubesDesc,
-    CategoryEffects, CategoryEffectsDesc, AudioServiceUnavailable,
-    CategoryEnvironment, CategoryEnvironmentDesc,
-    CategoryOther, CategoryOtherDesc,
-    CategoryGui, CategoryGuiDesc,
-    CategoryPhysicsConstraints, CategoryPhysicsConstraintsDesc,
-    CategoryValue, CategoryValueDesc,
-    CategoryContainer, CategoryContainerDesc,
-    CategoryFile, CategoryFileDesc,
-    CategoryScript, CategoryScriptDesc,
-    SwitchToWorkspace, OpenInNewViewport, MoveViewToCamera, InsertObjectMenu,
-    MenuDelete, MenuCopy, MenuPaste, MenuPasteAsChild, MenuSelectAllChildren,
-    AssetWarningsContextMenu, AssetWarningsDialogTitle,
-    AssetWarningsDialogHint, AssetWarningsInstanceHeader,
-    AssetWarningsAcknowledge, AssetWarningsFileReferenceHint,
-    MenuGroup, MenuRecalculateCoordinates,
-    MenuMaterialPresets, PresetRoughPlastic, PresetWoodPlanks, PresetScratchedMetal,
-    InstancePickerTitleInsert, InstancePickerTitleGroup, InstancePickerTitleReplace,
-    InstancePickerSearch, InstancePickerNoResults, InstancePickerReferenceWarning,
-    InstancePickerReplaceAndClear, InstancePickerCancel,
-    InstancePickerIncompatibleCount,
-    TextFileTitle, TextFileModeNew, TextFileModeExisting, TextFileNameLabel,
-    TextFilePickHint, TextFileNameError, TextFileWriteError,
-
-    // ---- PropertiesPanel ----
-    RoundButton, RoundTooltip, OpenExternalEditor, ResetButton,
-    TerrainRandomize, TerrainFlatCheckbox, TerrainRegenerateButton,
-    TerrainRegenConfirmTitle, TerrainRegenConfirmLine1, TerrainRegenConfirmLine2,
-    RegenerateConfirmButton,
-    TerrainBrushEdit, TerrainBrushRadius, TerrainBrushMode,
-    TerrainBrushModeLower, TerrainBrushModeSmooth, TerrainBrushModeRaise,
-    TerrainBrushHint,
-    TerrainBrushSculptTab, TerrainBrushPaintTab, TerrainBrushPaintColor,
-    PickerPromptAttachment, PickerPromptCube, PickerPromptAny,
-    ToolUnresolved, NothingSelected,
-
-    // ---- AnimationEditorPanel ----
-    SelectModelHint, TargetModelLabel, CreateAnimationButton,
-    ExportButton, ImportButton, AddKeyButton, SelectCubeHint, PartLabel,
-    StartEditButton, EndEditButton, StartEditHint,
-
-    // ---- ConsolePanel ----
-    TabSystem, TabLuau, ClearButton, FilterLabel,
-
-    // ---- ContentBrowserPanel ----
-    BackButton, AssetsFolderNotFound,
-    CreateFileRef, CopyPath,
-
-    // ---- PropertiesPanel: MeshCube UV再生成 ----
-    RegenerateUVButton, RegenerateUVConfirmTitle,
-    RegenerateUVConfirmLine1, RegenerateUVConfirmLine2,
-
-    // ---- EditorManager: ツールバー2段化(Cubes/Physics/Characterタブ) ----
-    ToolbarTabBasic, ToolbarTabCubes, ToolbarTabTerrain, ToolbarTabPhysics, ToolbarTabCharacter,
-    NewScriptButton, AddHumanoidButton, RigBuilderButton,
-
-    // ---- EditorManager: ツールバーのGUIタブ ----
-    ToolbarTabGui, GuiResolutionLabel, GuiResolutionCustom,
-    GuiAlignLeft, GuiAlignCenterX, GuiAlignRight, GuiAlignTop, GuiAlignCenterY, GuiAlignBottom,
-    GuiAlignTooltip, GuiFitScreen, GuiFitScreenTooltip, GuiSnapToggle, GuiSnapTooltip,
-
-    // ---- ViewportPanel: ギズモ軸モード切替 ----
-    GizmoWorld, GizmoLocal, GizmoModeTooltip,
-
-    // ---- ViewportPanel: ギズモ数値ラベル ----
-    GizmoLabelSize, GizmoLabelScreen,
-
-    // ---- PropertiesPanel: 複数選択時の一括編集 ----
-    MixedValue, MultiSelectedCount,
-
-    // ---- WelcomePanel ----
-    PanelWelcome, WelcomeMessage, WelcomeBtnNew, WelcomeBtnContinue, WelcomeBtnOpen,
-
-    // ---- AssetDialogs (.rcaet) ----
-    AssetMenuExport, AssetMenuImport, AssetContentImport, AssetExportTitle, AssetNameLabel,
-    AssetModeStructure, AssetModeEmbed, AssetDependenciesHeader, AssetNoDependencies,
-    AssetStatusOk, AssetStatusMissing, AssetStatusAbsolute, AssetStatusExecutable,
-    AssetStatusAutosave, AssetSelectAll, AssetClearAll, AssetTotalSize, AssetMaterialsLabel,
-    AssetWarningsHeader, AssetExecutableHint, AssetExportButton, AssetNothingToExport,
-    AssetImportErrorTitle, AssetExecutableTitle, AssetExecutableMessage, AssetExecutableExclude,
-    AssetExecutableExtract, AssetImportDoneTitle,
-
-    // ---- AudioDebugPanel ----
-    PanelAudioDebug,
-    PanelCollisionGroups,
-
+#define RCBN_LOC_KEY_ENUM(name) name,
+    RCBN_LOC_KEYS(RCBN_LOC_KEY_ENUM)
+#undef RCBN_LOC_KEY_ENUM
     Count
 };
 
 void        setLanguage(Lang lang);
 Lang        getLanguage();
 const char* t(LocKey key);
+const char* keyName(LocKey key);
+bool        loadFromFile(const std::filesystem::path& path);
+bool        isLoaded();
 
 } // namespace Loc

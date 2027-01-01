@@ -763,6 +763,7 @@ default back framebufferをphysical pixel sizeでRGBA PNGとして保存する�
 - エディターのテーマは`Preferences.Theme`(`Classic` / `Frutiger`)に保存し、設定メニューから
   即時切替する。未指定はClassic。Classicは紺色、Frutigerは淡い空色のガラス調（アクティブタブ・
   タイトルバーは青、非アクティブは灰色）。ボタンの光沢は`EditorUi::GlassPalette`で切り替える。
+- エディター UI 文字列は `assets/editor/localization.yaml` から読み込む。キーは `Loc::LocKey` の列挙名で、文言変更に再ビルドは不要。キー追加はコード変更が必要。ファイル欠落、壊れた YAML、欠落キー、空の `ja` / `en` はキー名またはパスをログへ出し、表示にはキー名を使う。
 
 ## Scene Autosave / Crash Recovery
 

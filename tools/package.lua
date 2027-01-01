@@ -156,6 +156,7 @@ function main(config, output_root)
     local shaders_source = path.join(root, "shaders")
     local fonts_source = path.join(root, "assets", "fonts")
     local logo_source = path.join(root, "assets", "image", "rcbnstudio.png")
+    local localization_source = path.join(root, "assets", "editor", "localization.yaml")
     local luah_source = path.join(root, "RCBN.luah")
     local layout_source = path.join(root, "imgui.ini")
     if not os.isdir(shaders_source) or #os.files(path.join(shaders_source, "**")) == 0 then
@@ -165,6 +166,7 @@ function main(config, output_root)
         raise("font directory is missing or empty: " .. fonts_source)
     end
     require_file(logo_source, "Studio logo")
+    require_file(localization_source, "Studio localization file")
     require_file(luah_source, "Studio Luau definition file")
     require_file(layout_source, "Studio layout file")
 
@@ -191,6 +193,7 @@ function main(config, output_root)
         mkdir(path.join(package_dir, "assets", directory))
     end
     copy_file(logo_source, path.join(package_dir, "assets", "image", "rcbnstudio.png"))
+    copy_file(localization_source, path.join(package_dir, "assets", "editor", "localization.yaml"))
     copy_file(luah_source, path.join(package_dir, "RCBN.luah"))
     copy_optional(path.join(root, "imgui.ini"), path.join(package_dir, "imgui.ini"))
     copy_file(layout_source, path.join(package_dir, "imgui.ini"))

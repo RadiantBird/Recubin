@@ -1,399 +1,240 @@
 #include <Editor/Localization.hpp>
+
+#include <Util/Logger.hpp>
+
+#include <yaml-cpp/yaml.h>
+
 #include <array>
 #include <cstddef>
+#include <fstream>
+#include <string>
+#include <unordered_set>
 
 namespace Loc {
 
 namespace {
 
-struct Entry { const char* ja; const char* en; };
+struct Entry {
+    std::string ja;
+    std::string en;
+};
 
-// LocKey の宣言順と1対1で対応させること（インデックスアクセスのため）。
-constexpr std::array<Entry, static_cast<size_t>(LocKey::Count)> kTable = { {
-    // ---- 共通 ----
-    { "キャンセル",        "Cancel" },
-    { "参照...",           "Browse..." },
-    { "OK",                "OK" },
+constexpr size_t KEY_COUNT = static_cast<size_t>(LocKey::Count);
 
-    // ---- Settingsメニュー ----
-    { "設定",              "Settings" },
-    { "日本語",            "Japanese" },
-    { "English",           "English" },
-    { "垂直同期（診断用）", "Vertical Sync (diagnostic)" },
-    { "内部カメラの回転・ズーム速度をシーンの Camera に合わせる（CFrame は合わせない）",
-      "Match internal camera rotation and zoom speeds to the scene Camera (do not match CFrame)" },
-    { "テーマ",            "Theme" },
-    { "Classic",           "Classic" },
-    { "Frutiger",          "Frutiger" },
-
-    // ---- EditorManager: メニューバー / パネルタイトル ----
-    { "ファイル",           "File" },
-    { "シーンを保存",        "Save Scene" },
-    { "シーンを別名で保存...", "Save Scene As..." },
-    { "シーンを開く",        "Open Scene" },
-    { "シーンの新規作成", "New Scene" },
-    { "ゲームをパッケージ化...", "Package Game..." },
-    { "終了",               "Quit" },
-    { "既定R6アニメーションに戻す...", "Restore Default R6 Animations..." },
-    { "表示",               "View" },
-    { "エクスプローラー",     "Explorer" },
-    { "プロパティ",          "Properties" },
-    { "ビューポート",        "Viewport" },
-    { "コンテンツブラウザ",   "Content Browser" },
-    { "コンソール",          "Console" },
-    { "アニメーション",       "Animation" },
-    { "アニメーションエディター", "Animation Editor" },
-    { "物理デバッグ表示",     "Physics Debug" },
-    { "描画デバッグ表示",     "Rendering Debug" },
-    { "プロファイラー",       "Profiler" },
-    { "描画",                 "Rendering" },
-    { "物理計算",             "Physics" },
-    { "スクリプト実行",       "Scripts" },
-    { "フレームレート",       "Frame Rate" },
-    { "平均フレーム時間",     "Average Frame Time" },
-    { "現在",                 "Current" },
-    { "平均",                 "Average" },
-    { "最大",                 "Peak" },
-    { "計測データなし",       "No samples" },
-    { "利用不可",             "Unavailable" },
-    { "GPU時間",              "GPU Timing" },
-    { "結果は非同期に数フレーム遅れて反映されます。VSync／present待機は含みません。", "Results arrive asynchronously several frames later and exclude VSync/present wait." },
-    { "GPU描画全体",          "Total GPU Rendering" },
-    { "描画処理の内訳",       "Rendering Breakdown" },
-    { "描画数",               "Draw Counters" },
-    { "親区間と子区間は重複するため、各行を合算しないでください。", "Parent and child sections overlap; do not add the rows together." },
-    { "区間",                 "Section" },
-    { "シャドウ",             "Shadows" },
-    { "メインジオメトリ",     "Main Geometry" },
-    { "サーフェスマーク",     "Surface Marks" },
-    { "追加描画全体",         "Extra Passes Total" },
-    { "ハイライト",           "Highlights" },
-    { "制約表示",             "Constraints" },
-    { "デバッグ表示",         "Debug Rendering" },
-    { "地形",                 "Terrain" },
-    { "天候",                 "Weather" },
-    { "パーティクル",         "Particles" },
-    { "選択アウトライン",     "Selection Outline" },
-    { "ポストエフェクト",     "Post Effects" },
-    { "SurfaceGuiベイク",     "SurfaceGui Bakes" },
-    { "エディターUI",         "Editor UI" },
-    { "Swap / VSync",         "Swap / VSync" },
-    { "描画Cube数",           "Cubes Drawn" },
-    { "カリングCube数",       "Cubes Culled" },
-    { "インスタンス描画数",   "Instanced Cubes" },
-    { "シャドウCube数",       "Shadow Cubes" },
-    { "シャドウカリング数",   "Shadow Cubes Culled" },
-    { "SurfaceGuiベイク数",   "SurfaceGui Baked" },
-    { "SurfaceGui再利用数",   "SurfaceGui Reused" },
-
-    // ---- EditorManager: ダイアログ ----
-    { "テストプレイ中のシーン読込", "Load Scene During Play" },
-    { "テストプレイ中です。",       "You are currently in Play mode." },
-    { "終了してこのシーンを読み込みますか？", "Stop and load this scene?" },
-    { "終了して読み込む",           "Stop and Load" },
-    { "テストプレイ中は保存できません", "Cannot Save During Play" },
-    { "テストプレイ中のシーンは保存できません。", "The scene cannot be saved while in Play mode." },
-    { "停止してから保存してください。", "Stop playing, then save the scene." },
-    { "未保存の変更",               "Unsaved Changes" },
-    { "シーンに未保存の変更があります。", "The scene has unsaved changes." },
-    { "終了する前に保存しますか？",   "Save before exiting?" },
-    { "コードに未保存の変更",       "Unsaved Code Changes" },
-    { "スクリプトまたはテキストファイルに未保存の変更があります。",
-      "There are unsaved changes in a script or text file." },
-    { "終了する前にコードを保存しますか？", "Save the code before exiting?" },
-    { "エディタを閉じる前に保存しますか？", "Save changes before closing this editor?" },
-    { "保存「して」終了",            "Save && Quit" },
-    { "保存「せず」終了",            "Quit Without Saving" },
-    { "ゲームをパッケージ化",        "Package Game" },
-    { "ゲーム名:",                  "Game Name:" },
-    { "出力先フォルダ:",             "Output Directory:" },
-    { "パッケージ化",                "Package" },
-    { "閉じる",                     "Close" },
-    { "処理中...",                  "Processing..." },
-    { "ナビメッシュを構築中",         "Building Navigation Mesh" },
-    { "ナビメッシュの計算中です…",     "Calculating the navigation mesh..." },
-    { "進捗",                       "Progress" },
-    { "テストプレイ開始エラー",       "Play Test Start Error" },
-    { "テストプレイを開始できませんでした。", "The play test could not be started." },
-    { "ローカルサーバーテストには System.UseNetwork=true が必要です。", "Local server testing requires System.UseNetwork=true." },
-    { "System.UseNetwork が有効なため Process を実行できません。Process はローカルでのみ実行できます。", "Process cannot run while System.UseNetwork is enabled. Process execution is available only locally." },
-    { "Process の実行が無効です。再生する前に System の General にある EnableExecutingProcess を有効にしてください。", "Process execution is disabled. Enable System.General.EnableExecutingProcess before starting Play." },
-    { "Process「", "Process '" },
-    { "」に設定されていません: ", "' has no " },
-    { "。再生する前にソースと DLL のパスを設定してください。", ". Set the source and DLL paths before starting Play." },
-    { "再生する前に C++ コンパイラ（cl.exe、clang-cl.exe、g++.exe、gcc.exe）を選択してください。\nProcess DLL の自動ビルドに失敗した場合は、手動でビルドしてから再試行できます。", "Select a C++ compiler (cl.exe, clang-cl.exe, g++.exe, or gcc.exe) before starting Play.\nIf automatic Process DLL build fails, build it manually and retry Play." },
-    { "C++ コンパイラ（cl.exe / clang-cl.exe / g++.exe / gcc.exe）", "C++ compiler (cl.exe / clang-cl.exe / g++.exe / gcc.exe)" },
-    { "選択した実行ファイルは未対応の C++ コンパイラです。cl.exe、clang-cl.exe、g++.exe、gcc.exe を選択してください。", "The selected executable is not a supported C++ compiler. Select cl.exe, clang-cl.exe, g++.exe, or gcc.exe." },
-    { "Process 用コンパイラを選択...", "Select Process Compiler..." },
-    { "Studio の実行ファイル付近にもソースツリーにも Process SDK のヘッダーが見つかりません。", "Process SDK headers are unavailable near the Studio executable or source tree." },
-    { "Process を開始できませんでした。DLL を手動でビルドしてから再試行してください。\n\n詳細:\n", "Process could not be started. Build the DLL manually and retry Play.\n\nDetails:\n" },
-    { "シーン読込エラー", "Scene Load Error" },
-    { "既定R6アニメーションに戻す", "Restore Default R6 Animations" },
-    { "HumanoidのWalkAnimationを標準R6 Walkへ戻します。今回はWalkのみが対象です。ファイルの生成や上書きは行いません。", "Set the Humanoid WalkAnimation reference to the standard R6 Walk. Only Walk is handled for now; no files will be created or overwritten." },
-    { "標準Walkへ戻す", "Restore Standard Walk" },
-    { "対象のStarterCharacterは有効なR6リグではありません。", "The target StarterCharacter is not an eligible R6 rig." },
-    { "前回の終了が正常に完了しませんでした", "The previous session did not exit normally" },
-    { "復旧可能なシーンの自動保存が見つかりました。復旧しますか？", "A recoverable scene autosave was found. Recover it?" },
-    { "復旧", "Recover" },
-    { "自動保存フォルダーを開く", "Open Autosave Folder" },
-    { "破棄", "Discard" },
-    { "内部ファイルの読み書きエラー", "Internal File I/O Error" },
-    { "保存先フォルダーへのアクセス権限を確認してください。", "Check your access permissions for the storage folder." },
-    { "操作", "Operation" },
-    { "パス", "Path" },
-    { "理由", "Reason" },
-
-    // ---- EditorManager: ツールバー ----
-    { "  再生  ",           "  Play  " },
-    { " 一時停止 ",          " Pause " },
-    { "  停止  ",           "  Stop  " },
-    { "起動方式",            "Play Mode" },
-    { "通常プレイ",          "Normal Play" },
-    { "ここでプレイ",        "Play Here" },
-    { "ローカルサーバー",     "Local Server" },
-    { "クライアント数",       "Clients" },
-    { "%d クライアント",      "%d Clients" },
-    { "%d / %d 接続",        "%d / %d Connected" },
-    { "選択",               "Select" },
-    { "移動",               "Move" },
-    { "リサイズ",            "Resize" },
-    { "回転",               "Rotate" },
-    { "個別リサイズ",         "Individual Resize" },
-    { "グループスケール",     "Group Scale" },
-    { "移動スナップ",         "Move Snap" },
-    { "回転スナップ",         "Rotate Snap" },
-    { "リサイズスナップ",      "Resize Snap" },
-    { "衝突フィット",         "Collision Fit" },
-    { "面ドラッグ",           "Surface Drag" },
-    { "オブジェクト追加 v",   "Add Object v" },
-    { "保存",               "Save" },
-    { "読込",               "Load" },
-
-    // ---- SceneHierarchyPanel ----
-    { "(ワークスペースなし)", "(No workspace)" },
-    { "新規スクリプト",       "New Script" },
-    { "新規作成",            "Create New" },
-    { "既存ファイルを選択",   "Select Existing File" },
-    { "スクリプト名:",        "Script name:" },
-    { "ファイルピッカーで .luau/.lua/.luar を選択します", "Select a .luau/.lua/.luar file using the file picker" },
-    { "拡張子:",            "Extension:" },
-    { "保存方法:", "Script storage:" },
-    { "シーンにソースを埋め込む", "Embed source in scene" },
-    { "外部ファイルを使用", "Use external file" },
-    { "選択したソースファイルをシーンへ取り込みます。", "The selected source file will be imported into the scene." },
-    { "外部エディターで開く", "Open in External Editor" },
-    { "Cube系",             "Basic Shapes" },
-    { "Workspace内で描画される基本的なクラス。", "Basic classes rendered within the Workspace." },
-    { "効果",               "Effects" },
-    { "世界を彩りましょう。", "Add color and flair to your world." },
-    { "AudioService が利用できません", "AudioService is unavailable" },
-    { "環境",               "Environment" },
-    { "7日で宇宙を創るように。", "Like creating a universe in seven days." },
-    { "その他",              "Other" },
-    { "分類するには少ない...でも重要。", "Too few to categorize... but important." },
-    { "GUI",                "GUI" },
-    { "画面にテキストや画像を表示します。", "Displays text or images on screen." },
-    { "物理制約",            "Physics Constraints" },
-    { "物理挙動に影響を与えます。", "Affects physical behavior." },
-    { "値",                  "Value" },
-    { "単一の値を保持する軽量なインスタンス群です。", "Lightweight instances that each hold a single value." },
-    { "コンテナ", "Container" },
-    { "子要素をまとめるコンテナです。", "Containers for child instances." },
-    { "ファイル", "File" },
-    { "ファイルを表すインスタンスです。", "Instances representing files." },
-    { "スクリプト", "Script" },
-    { "実行可能なスクリプトです。", "Executable script instances." },
-    { "このworkspaceに切り替える", "Switch to this Workspace" },
-    { "新しいビューポートで開く", "Open in New Viewport" },
-    { "このカメラの視点へ移動", "Move View to Camera" },
-    { "オブジェクトを挿入",    "Insert Object" },
-    { "削除",               "Delete" },
-    { "コピー",              "Copy" },
-    { "貼り付け",            "Paste" },
-    { "子として貼り付け",     "Paste as Child" },
-    { "子をすべて選択",       "Select All Children" },
-    { "警告の詳細を表示...", "View warning details..." },
-    { "インスタンスの警告", "Instance warnings" },
-    { "警告が長いため、右クリックメニューから詳細を開いてください。", "This warning is too long to show here. Open its details from the right-click menu." },
-    { "%s の警告", "%s warnings" },
-    { "変換警告を確認済みにする", "Mark conversion warnings as reviewed" },
-    { "ファイル参照の警告は、有効な参照に直すと解除されます", "File-reference warnings clear when the reference points to a valid asset." },
-    { "グループ化",            "Group" },
-    { "座標を再計算",          "Recalculate Coordinates" },
-    { "マテリアルプリセットを追加", "Add Material Preset" },
-    { "ざらついたプラスチック", "Rough Plastic" },
-    { "木の板", "Wooden Planks" },
-    { "傷のある金属", "Scratched Metal" },
-    { "オブジェクトを挿入", "Insert Object" },
-    { "インスタンスをグループ化", "Group Instances" },
-    { "インスタンスを置換", "Replace Instance" },
-    { "検索", "Search" },
-    { "該当するインスタンスがありません", "No matching instances" },
-    { "互換性のない参照は置換時に解除されます", "Incompatible references will be cleared during replacement" },
-    { "置換して解除", "Replace and clear" },
-    { "キャンセル", "Cancel" },
-    { "互換性のない参照 %d 件を解除します", "Clear %d incompatible reference(s)" },
-    { "TextFileを挿入", "Insert TextFile" },
-    { "新規.txtを作成", "Create new .txt" },
-    { "既存.txtを選択", "Select existing .txt" },
-    { "ファイル名:", "File name:" },
-    { ".txtファイルを選択します", "Select a .txt file" },
-    { "ファイル名が不正です。", "The file name is invalid." },
-    { "TextFileを作成できませんでした。", "The TextFile could not be created." },
-
-    // ---- PropertiesPanel ----
-    { "丸",                 "Round" },
-    { "整数に丸める",         "Round to nearest integer" },
-    { "外部エディタで開く",   "Open in External Editor" },
-    { "リセット",            "Reset" },
-    { "乱数化",              "Randomize" },
-    { "Flat（平坦生成）",     "Flat (Generate Flat)" },
-    { "再生成",              "Regenerate" },
-    { "Terrain再生成の確認",  "Confirm Terrain Regeneration" },
-    { "DataPath の地形（ブラシ編集を含む）を破棄して、", "This discards the terrain at DataPath (including brush edits)" },
-    { "現在の Seed / Flat 設定で作り直します。よろしいですか？", "and regenerates it using the current Seed/Flat settings. Continue?" },
-    { "再生成する",          "Regenerate" },
-    { "ブラシで編集",         "Edit with Brush" },
-    { "半径",               "Radius" },
-    { "モード",              "Mode" },
-    { "Lower（削る）",       "Lower (Carve)" },
-    { "Smooth（滑らかに）",   "Smooth" },
-    { "Raise（盛る）",       "Raise (Build)" },
-    { "ビューポート上で左クリック長押しで適用", "Hold left-click in the viewport to apply" },
-    { "彫刻",                "Sculpt" },
-    { "塗装",                "Paint" },
-    { "塗る色",              "Paint Color" },
-    { "Viewport またはヒエラルキーで Attachment をクリックして指定", "Click an Attachment in the Viewport or Hierarchy to assign" },
-    { "Viewport またはヒエラルキーでキューブをクリックして指定", "Click a cube in the Viewport or Hierarchy to assign" },
-    { "ビューポートまたはエクスプローラーからインスタンスを選択", "Select an instance from the Viewport or Explorer" },
-    { "(未解決)",            "(unresolved)" },
-    { "選択されていません",   "Nothing selected" },
-
-    // ---- AnimationEditorPanel ----
-    { "HierarchyでキャラクターのModelまたはその子Cubeを選択してください。", "Select a character's Model or one of its child Cubes in the Hierarchy." },
-    { "対象Model: %s",       "Target Model: %s" },
-    { "アニメーションを作成", "Create Animation" },
-    { "エクスポート...",     "Export..." },
-    { "インポート...",       "Import..." },
-    { "キーを追加",          "Add Key" },
-    { "Cube(Model直下)を選択するとキーを追加できます", "Select a Cube directly under the Model to add a key" },
-    { "パーツ: %s",          "part: %s" },
-    { "編集開始",            "Start Editing" },
-    { "編集終了",            "End Editing" },
-    { "編集開始を押すとポーズ編集・プレビューができます", "Press Start Editing to pose parts and preview" },
-
-    // ---- ConsolePanel ----
-    { "システム",            "System" },
-    { "Luau",               "Luau" },
-    { "クリア",              "Clear" },
-    { "フィルタ",            "Filter" },
-
-    // ---- ContentBrowserPanel ----
-    { "<- 戻る",             "<- Back" },
-    { "(assetsフォルダが見つかりません)", "(assets/ folder not found)" },
-    { "FileRefを生成",      "Create FileRef" },
-    { "パスをコピー",        "Copy Path" },
-
-    // ---- PropertiesPanel: MeshCube UV再生成 ----
-    { "UV再生成",            "Regenerate UV" },
-    { "UV再生成の確認",       "Confirm UV Regeneration" },
-    { "現在のUVを破棄して、", "This discards the current UV," },
-    { "xatlasで自動生成し直します。よろしいですか？", "and regenerates it automatically with xatlas. Continue?" },
-
-    // ---- EditorManager: ツールバー2段化(Cubes/Physics/Characterタブ) ----
-    { "ベーシック",   "Basic" },
-    { "キューブ",     "Cubes" },
-    { "地形",         "Terrain" },
-    { "物理",         "Physics" },
-    { "キャラクター", "Character" },
-    { "新規スクリプト", "New Script" },
-    { "Humanoid追加", "Add Humanoid" },
-    { "リグビルダー", "Rig Builder" },
-
-    // ---- EditorManager: ツールバーのGUIタブ ----
-    { "GUI",          "GUI" },
-    { "基準解像度",   "Base Resolution" },
-    { "カスタム",     "Custom" },
-    { "左揃え",       "Align Left" },
-    { "左右中央",     "Center H" },
-    { "右揃え",       "Align Right" },
-    { "上揃え",       "Align Top" },
-    { "上下中央",     "Center V" },
-    { "下揃え",       "Align Bottom" },
-    { "1つ選択中は画面に、複数選択中は選択全体の範囲に揃えます（Lockedは対象外）",
-      "Aligns to the screen for one selection, or to the selection bounds for several (Locked is skipped)" },
-    { "全画面化",     "Fill Screen" },
-    { "選択中のGUIを画面いっぱいにします（Lockedは対象外）",
-      "Makes the selected GUI fill the screen (Locked is skipped)" },
-    { "吸着",         "Snap" },
-    { "ドラッグ時に他のGUIや画面の端・中央へ吸着します（Alt押下中は一時的に無効）",
-      "Snaps to other GUI and screen edges/centers while dragging (hold Alt to bypass)" },
-
-    // ---- ViewportPanel: ギズモ軸モード切替 ----
-    { "ワールド",            "World" },
-    { "ローカル",            "Local" },
-    { "ギズモの軸: ワールド/ローカル切替 (Ctrl+L)", "Gizmo axis: toggle World/Local (Ctrl+L)" },
-
-    // ---- ViewportPanel: ギズモ数値ラベル ----
-    { "サイズ", "Size" },
-    { "画面",   "Screen" },
-
-    // ---- PropertiesPanel: 複数選択時の一括編集 ----
-    { "(不明)",              "(Unknown)" },
-    { "%d 個を選択中",         "%d items selected" },
-
-    // ---- WelcomePanel ----
-    { "ようこそ", "Welcome" },
-    { "Recubinへようこそ！", "Welcome to Recubin!" },
-    { "シーンを新規作成", "Create New Scene" },
-    { "前回の続きから", "Continue Last Session" },
-    { "シーンを読み込み", "Open a Scene" },
-
-    // ---- AssetDialogs (.rcaet) ----
-    { "アセットを書き出し...", "Export Asset..." },
-    { "アセットを読み込み...", "Import Asset..." },
-    { "アセットとして読み込み", "Import as Asset" },
-    { "アセットを書き出し", "Export Asset" },
-    { "アセット名", "Asset name" },
-    { "構造のみ（依存ファイルは参照のまま）", "Structure only (dependencies stay references)" },
-    { "依存ファイルを埋め込む", "Embed dependency files" },
-    { "依存ファイル", "Dependencies" },
-    { "依存ファイルはありません。", "No dependency files." },
-    { "OK", "OK" },
-    { "見つからない", "Missing" },
-    { "絶対パス", "Absolute path" },
-    { "実行形式", "Executable" },
-    { "復旧データ", "Autosave data" },
-    { "すべて選択", "Select all" },
-    { "すべて解除", "Clear all" },
-    { "埋め込み合計", "Embedded total" },
-    { "同梱するMaterial", "Bundled Materials" },
-    { "警告", "Warnings" },
-    { "実行形式は既定では埋め込まれません。チェックすると、取り込み先へ実行ファイルが渡ります。", "Executables are not embedded by default. Checking one hands the executable to whoever imports the asset." },
-    { "書き出し...", "Export..." },
-    { "書き出せるInstanceがありません。", "There is nothing exportable in the selection." },
-    { "アセットの読み込みに失敗", "Asset import failed" },
-    { "実行形式を含むアセット", "Asset contains executables" },
-    { "このアセットには実行形式のファイルが埋め込まれています。マルウェア（サイドローディング）の恐れがあるため、信頼できる提供元のものだけ展開してください。", "This asset embeds executable files. They may be malware (side-loading), so only extract them if you trust the source." },
-    { "実行形式を除外して読み込む", "Import without executables" },
-    { "実行形式も展開して読み込む", "Extract executables too" },
-    { "アセットを読み込みました", "Asset imported" },
-
-    // ---- AudioDebugPanel ----
-    { "音声デバッグ", "Audio Debug" },
-    { "コリジョングループ", "Collision Groups" },
-} };
-
+std::array<Entry, KEY_COUNT> g_table{};
+std::array<bool, KEY_COUNT> g_warnedMissingKey{};
 Lang g_lang = Lang::JA;
+bool g_loaded = false;
+bool g_warnedNotLoaded = false;
+
+void resetLoadWarnings() {
+    g_warnedNotLoaded = false;
+    g_warnedMissingKey.fill(false);
+}
+
+const char* keyNameAt(size_t index) {
+    switch (static_cast<LocKey>(index)) {
+#define RCBN_LOC_KEY_NAME_CASE(name) \
+    case LocKey::name: \
+        return #name;
+        RCBN_LOC_KEYS(RCBN_LOC_KEY_NAME_CASE)
+#undef RCBN_LOC_KEY_NAME_CASE
+    case LocKey::Count:
+        break;
+    }
+    return "UnknownLocKey";
+}
+
+void clearTable() {
+    for (Entry& entry : g_table) {
+        entry.ja.clear();
+        entry.en.clear();
+    }
+    g_loaded = false;
+    resetLoadWarnings();
+}
+
+bool readLanguageString(
+    const YAML::Node& entry,
+    const char* languageKey,
+    const std::filesystem::path& path,
+    const char* locKeyName,
+    std::string& out)
+{
+    const YAML::Node value = entry[languageKey];
+    if (!value) {
+        RCBN_ERROR("Localization: missing '" << languageKey << "' for key '"
+                   << locKeyName << "' in " << path.string());
+        return false;
+    }
+    if (!value.IsScalar()) {
+        RCBN_ERROR("Localization: '" << languageKey << "' for key '"
+                   << locKeyName << "' is not a string in " << path.string());
+        return false;
+    }
+    std::string text;
+    try {
+        text = value.as<std::string>();
+    }
+    catch (const std::exception& error) {
+        RCBN_ERROR("Localization: failed to read '" << languageKey << "' for key '"
+                   << locKeyName << "' in " << path.string() << ": " << error.what());
+        return false;
+    }
+    if (text.empty()) {
+        RCBN_ERROR("Localization: empty '" << languageKey << "' for key '"
+                   << locKeyName << "' in " << path.string());
+        return false;
+    }
+    out = std::move(text);
+    return true;
+}
 
 } // namespace
 
-void setLanguage(Lang lang) { g_lang = lang; }
-Lang getLanguage() { return g_lang; }
+void setLanguage(Lang lang) {
+    g_lang = lang;
+}
+
+Lang getLanguage() {
+    return g_lang;
+}
+
+const char* keyName(LocKey key) {
+    const size_t index = static_cast<size_t>(key);
+    if (index >= KEY_COUNT) {
+        RCBN_WARN("Localization: keyName received an invalid LocKey index " << index);
+        return "UnknownLocKey";
+    }
+    return keyNameAt(index);
+}
+
+bool isLoaded() {
+    return g_loaded;
+}
 
 const char* t(LocKey key) {
-    const Entry& e = kTable[static_cast<size_t>(key)];
-    return (g_lang == Lang::JA) ? e.ja : e.en;
+    const char* name = keyName(key);
+    const size_t index = static_cast<size_t>(key);
+    if (index >= KEY_COUNT) {
+        RCBN_WARN("Localization: t() received an invalid LocKey; returning key name");
+        return name;
+    }
+    if (!g_loaded) {
+        if (!g_warnedNotLoaded) {
+            RCBN_WARN("Localization: t(" << name
+                      << ") called before a successful load; returning key name");
+            g_warnedNotLoaded = true;
+        }
+        return name;
+    }
+    const Entry& entry = g_table[index];
+    const std::string* text = &entry.en;
+    if (g_lang == Lang::JA) {
+        text = &entry.ja;
+    }
+    if (text->empty()) {
+        if (!g_warnedMissingKey[index]) {
+            RCBN_WARN("Localization: missing or empty string for key '" << name
+                      << "'; returning key name");
+            g_warnedMissingKey[index] = true;
+        }
+        return name;
+    }
+    return text->c_str();
+}
+
+bool loadFromFile(const std::filesystem::path& path) {
+    std::error_code existsError;
+    if (!std::filesystem::exists(path, existsError) || existsError) {
+        RCBN_ERROR("Localization: file is missing: " << path.string());
+        clearTable();
+        return false;
+    }
+    if (!std::filesystem::is_regular_file(path, existsError) || existsError) {
+        RCBN_ERROR("Localization: path is not a readable file: " << path.string());
+        clearTable();
+        return false;
+    }
+
+    std::ifstream input(path);
+    if (!input) {
+        RCBN_ERROR("Localization: file is unreadable: " << path.string());
+        clearTable();
+        return false;
+    }
+
+    YAML::Node root;
+    try {
+        root = YAML::Load(input);
+    }
+    catch (const std::exception& error) {
+        RCBN_ERROR("Localization: YAML parse error in " << path.string()
+                   << ": " << error.what());
+        clearTable();
+        return false;
+    }
+
+    if (!root || !root.IsMap()) {
+        RCBN_ERROR("Localization: root is not a map in " << path.string());
+        clearTable();
+        return false;
+    }
+
+    std::unordered_set<std::string> knownKeys;
+    knownKeys.reserve(KEY_COUNT);
+    for (size_t i = 0; i < KEY_COUNT; ++i) {
+        knownKeys.insert(keyNameAt(i));
+    }
+
+    for (const auto& item : root) {
+        std::string yamlKey;
+        try {
+            yamlKey = item.first.as<std::string>();
+        }
+        catch (const std::exception& error) {
+            RCBN_WARN("Localization: non-string key in " << path.string()
+                      << ": " << error.what());
+            continue;
+        }
+        if (knownKeys.find(yamlKey) == knownKeys.end()) {
+            RCBN_WARN("Localization: unknown extra key '" << yamlKey
+                      << "' in " << path.string());
+        }
+    }
+
+    std::array<Entry, KEY_COUNT> loaded{};
+    bool complete = true;
+    for (size_t i = 0; i < KEY_COUNT; ++i) {
+        const char* name = keyNameAt(i);
+        const YAML::Node entry = root[name];
+        if (!entry) {
+            RCBN_ERROR("Localization: missing key '" << name << "' in " << path.string());
+            complete = false;
+            continue;
+        }
+        if (!entry.IsMap()) {
+            RCBN_ERROR("Localization: entry for key '" << name
+                       << "' is not a map in " << path.string());
+            complete = false;
+            continue;
+        }
+        if (!readLanguageString(entry, "ja", path, name, loaded[i].ja)) {
+            complete = false;
+        }
+        if (!readLanguageString(entry, "en", path, name, loaded[i].en)) {
+            complete = false;
+        }
+    }
+
+    g_table = std::move(loaded);
+    g_loaded = true;
+    resetLoadWarnings();
+    if (!complete) {
+        RCBN_WARN("Localization: loaded " << path.string()
+                  << " with missing or invalid entries");
+    }
+    return complete;
 }
 
 } // namespace Loc

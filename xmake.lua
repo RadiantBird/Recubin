@@ -374,6 +374,14 @@ rule("recubin.studio_runtime_assets")
         batchcmds:mkdir(image_dir)
         batchcmds:cp(logo_source, path.join(image_dir, "rcbnstudio.png"))
 
+        local localization_source = path.join(project_dir, "assets", "editor", "localization.yaml")
+        if not os.isfile(localization_source) then
+            raise("Studio localization file is missing: " .. localization_source)
+        end
+        local editor_asset_dir = path.join(target_dir, "assets", "editor")
+        batchcmds:mkdir(editor_asset_dir)
+        batchcmds:cp(localization_source, path.join(editor_asset_dir, "localization.yaml"))
+
         -- Process compilation runs from the Studio output directory, so keep
         -- its public SDK headers beside the executable instead of relying on
         -- the source tree as the current working directory.

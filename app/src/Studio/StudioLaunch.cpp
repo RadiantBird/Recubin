@@ -253,6 +253,16 @@ static std::filesystem::path resolveMacEditorExecutablePath(int argc, char* argv
 }
 #endif
 
+void loadStudioLocalization()
+{
+    const std::filesystem::path localizationPath =
+        std::filesystem::path("assets") / "editor" / "localization.yaml";
+    if (!Loc::loadFromFile(localizationPath)) {
+        RCBN_ERROR("Failed to load editor localization from "
+                   << AssetPath::toStored(localizationPath));
+    }
+}
+
 void startWatcher(const std::filesystem::path& executablePath)
 {
 #ifdef _WIN32
@@ -348,6 +358,7 @@ std::variant<int, LaunchOptions> prepareLaunch(int argc, char* argv[])
     const auto location = resolveEditorExecutableLocation(argc, argv);
     options.executablePath = location.executablePath;
     options.autosaveRoot = location.storageRoot;
+    loadStudioLocalization();
     startWatcher(options.executablePath);
 #elif defined(__APPLE__)
     std::error_code launchError;
@@ -366,12 +377,16 @@ std::variant<int, LaunchOptions> prepareLaunch(int argc, char* argv[])
         if (changeError) {
             RCBN_ERROR("Failed to switch to the portable Studio root "
                        << AssetPath::toStored(selectedRoot.root) << ": " << changeError.message());
+            loadStudioLocalization();
             showInternalIoFailure(
                 "Use portable Studio folder", selectedRoot.root, changeError.message());
             options.autosaveRoot = launchRoot;
         } else if (!hasAutomationScene) {
             options.settingsPath = (selectedRoot.root / "editor_settings.yaml").lexically_normal();
         }
+    }
+    if (!Loc::isLoaded()) {
+        loadStudioLocalization();
     }
 #else
     std::error_code rootError;
@@ -385,6 +400,7 @@ std::variant<int, LaunchOptions> prepareLaunch(int argc, char* argv[])
     options.executablePath = (argc > 0 && argv[0])
         ? std::filesystem::absolute(argv[0], executableError)
         : std::filesystem::path();
+    loadStudioLocalization();
 #endif
 
     for (int i = 1; i < argc; ++i) {

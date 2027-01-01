@@ -755,6 +755,14 @@ private:
 
     bool initializeSdl()
     {
+        if (!Loc::isLoaded()) {
+            const std::filesystem::path localizationPath =
+                std::filesystem::path("assets") / "editor" / "localization.yaml";
+            if (!Loc::loadFromFile(localizationPath)) {
+                RCBN_ERROR("Failed to load editor localization from "
+                           << AssetPath::toStored(localizationPath));
+            }
+        }
         SdlGpuWindowConfig config;
         config.title = "Recubin Studio";
         config.width = 1600;

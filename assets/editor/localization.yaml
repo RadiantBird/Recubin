@@ -1,0 +1,1026 @@
+# Recubin Studio UI strings. Keys match Loc::LocKey enumerator names.
+# Changing wording here does not require a rebuild.
+
+Cancel:
+  ja: キャンセル
+  en: Cancel
+Browse:
+  ja: 参照...
+  en: Browse...
+OK:
+  ja: OK
+  en: OK
+MenuSettings:
+  ja: 設定
+  en: Settings
+LanguageJapanese:
+  ja: 日本語
+  en: Japanese
+LanguageEnglish:
+  ja: English
+  en: English
+SettingsVSync:
+  ja: 垂直同期
+  en: Vertical Sync
+SettingsCopySceneCameraSpeeds:
+  ja: シーンのカメラの回転・ズーム速度に合わせる
+  en: Match the scene camera rotation and zoom speeds
+SettingsVSyncTooltip:
+  ja: 画面の更新をディスプレイの垂直同期に合わせます。
+  en: Match display updates to the monitor vertical sync.
+SettingsCopySceneCameraSpeedsTooltip:
+  ja: 内部カメラの回転・ズーム速度をシーンの Camera に合わせます。CFrame は合わせません。
+  en: Copies the scene Camera rotation and zoom speeds to the internal camera. Does not copy CFrame.
+SettingsTabGeneral:
+  ja: 一般
+  en: General
+SettingsTabCamera:
+  ja: カメラ
+  en: Camera
+SettingsTabGizmo:
+  ja: ギズモ
+  en: Gizmo
+SettingsTabEditor:
+  ja: エディター
+  en: Editor
+SettingsGizmoSize:
+  ja: ギズモの大きさ
+  en: Gizmo Size
+SettingsCollisionFitPassStuds:
+  ja: 反対側へ出るまでの距離
+  en: Distance Before Passing Through
+SettingsCodeFontSize:
+  ja: 文字サイズ
+  en: Font Size
+SettingsCodeIndentSize:
+  ja: インデント幅
+  en: Indent Size
+SettingsCodeUseSpaces:
+  ja: スペースでインデント
+  en: Indent with Spaces
+SettingsTheme:
+  ja: テーマ
+  en: Theme
+ThemeClassic:
+  ja: Classic
+  en: Classic
+ThemeFrutiger:
+  ja: Frutiger
+  en: Frutiger
+MenuFile:
+  ja: ファイル
+  en: File
+MenuSaveScene:
+  ja: シーンを保存
+  en: Save Scene
+MenuSaveSceneAs:
+  ja: シーンを別名で保存...
+  en: Save Scene As...
+MenuOpenScene:
+  ja: シーンを開く
+  en: Open Scene
+MenuNewScene:
+  ja: シーンの新規作成
+  en: New Scene
+MenuPackageGame:
+  ja: ゲームをパッケージ化...
+  en: Package Game...
+MenuQuit:
+  ja: 終了
+  en: Quit
+MenuRestoreDefaultR6Animations:
+  ja: 既定R6アニメーションに戻す...
+  en: Restore Default R6 Animations...
+MenuView:
+  ja: 表示
+  en: View
+PanelExplorer:
+  ja: エクスプローラー
+  en: Explorer
+PanelProperties:
+  ja: プロパティ
+  en: Properties
+PanelViewport:
+  ja: ビューポート
+  en: Viewport
+PanelContentBrowser:
+  ja: コンテンツブラウザ
+  en: Content Browser
+PanelConsole:
+  ja: コンソール
+  en: Console
+PanelAnimation:
+  ja: アニメーション
+  en: Animation
+AnimationEditorWindowTitle:
+  ja: アニメーションエディター
+  en: Animation Editor
+MenuPhysicsDebug:
+  ja: 物理デバッグ表示
+  en: Physics Debug
+MenuRenderingDebug:
+  ja: 描画デバッグ表示
+  en: Rendering Debug
+PanelProfiler:
+  ja: プロファイラー
+  en: Profiler
+ProfilerRendering:
+  ja: 描画
+  en: Rendering
+ProfilerPhysics:
+  ja: 物理計算
+  en: Physics
+ProfilerScripts:
+  ja: スクリプト実行
+  en: Scripts
+ProfilerFrameRate:
+  ja: フレームレート
+  en: Frame Rate
+ProfilerAverageFrameTime:
+  ja: 平均フレーム時間
+  en: Average Frame Time
+ProfilerCurrent:
+  ja: 現在
+  en: Current
+ProfilerAverage:
+  ja: 平均
+  en: Average
+ProfilerPeak:
+  ja: 最大
+  en: Peak
+ProfilerNoSamples:
+  ja: 計測データなし
+  en: No samples
+ProfilerUnavailable:
+  ja: 利用不可
+  en: Unavailable
+ProfilerGpuTiming:
+  ja: GPU時間
+  en: GPU Timing
+ProfilerGpuTimingHint:
+  ja: 結果は非同期に数フレーム遅れて反映されます。VSync／present待機は含みません。
+  en: Results arrive asynchronously several frames later and exclude VSync/present wait.
+ProfilerGpuTotal:
+  ja: GPU描画全体
+  en: Total GPU Rendering
+ProfilerRenderingBreakdown:
+  ja: 描画処理の内訳
+  en: Rendering Breakdown
+ProfilerDrawCounters:
+  ja: 描画数
+  en: Draw Counters
+ProfilerNestedHint:
+  ja: 親区間と子区間は重複するため、各行を合算しないでください。
+  en: Parent and child sections overlap; do not add the rows together.
+ProfilerSection:
+  ja: 区間
+  en: Section
+ProfilerShadow:
+  ja: シャドウ
+  en: Shadows
+ProfilerMainGeometry:
+  ja: メインジオメトリ
+  en: Main Geometry
+ProfilerSurfaceMarks:
+  ja: サーフェスマーク
+  en: Surface Marks
+ProfilerExtras:
+  ja: 追加描画全体
+  en: Extra Passes Total
+ProfilerHighlights:
+  ja: ハイライト
+  en: Highlights
+ProfilerConstraints:
+  ja: 制約表示
+  en: Constraints
+ProfilerRenderDebug:
+  ja: デバッグ表示
+  en: Debug Rendering
+ProfilerTerrain:
+  ja: 地形
+  en: Terrain
+ProfilerWeather:
+  ja: 天候
+  en: Weather
+ProfilerParticles:
+  ja: パーティクル
+  en: Particles
+ProfilerSelectionOutline:
+  ja: 選択アウトライン
+  en: Selection Outline
+ProfilerPostEffects:
+  ja: ポストエフェクト
+  en: Post Effects
+ProfilerSurfaceGuiBakeTime:
+  ja: SurfaceGuiベイク
+  en: SurfaceGui Bakes
+ProfilerEditorUi:
+  ja: エディターUI
+  en: Editor UI
+ProfilerSwap:
+  ja: Swap / VSync
+  en: Swap / VSync
+ProfilerCubesDrawn:
+  ja: 描画Cube数
+  en: Cubes Drawn
+ProfilerCubesCulled:
+  ja: カリングCube数
+  en: Cubes Culled
+ProfilerInstanced:
+  ja: インスタンス描画数
+  en: Instanced Cubes
+ProfilerShadowCubes:
+  ja: シャドウCube数
+  en: Shadow Cubes
+ProfilerShadowCubesCulled:
+  ja: シャドウカリング数
+  en: Shadow Cubes Culled
+ProfilerSurfaceGuiBaked:
+  ja: SurfaceGuiベイク数
+  en: SurfaceGui Baked
+ProfilerSurfaceGuiReused:
+  ja: SurfaceGui再利用数
+  en: SurfaceGui Reused
+PlayLoadTitle:
+  ja: テストプレイ中のシーン読込
+  en: Load Scene During Play
+PlayLoadLine1:
+  ja: テストプレイ中です。
+  en: You are currently in Play mode.
+PlayLoadLine2:
+  ja: 終了してこのシーンを読み込みますか？
+  en: Stop and load this scene?
+PlayLoadConfirm:
+  ja: 終了して読み込む
+  en: Stop and Load
+PlaySaveBlockedTitle:
+  ja: テストプレイ中は保存できません
+  en: Cannot Save During Play
+PlaySaveBlockedLine1:
+  ja: テストプレイ中のシーンは保存できません。
+  en: The scene cannot be saved while in Play mode.
+PlaySaveBlockedLine2:
+  ja: 停止してから保存してください。
+  en: "Stop playing, then save the scene."
+UnsavedTitle:
+  ja: 未保存の変更
+  en: Unsaved Changes
+UnsavedLine1:
+  ja: シーンに未保存の変更があります。
+  en: The scene has unsaved changes.
+UnsavedLine2:
+  ja: 終了する前に保存しますか？
+  en: Save before exiting?
+UnsavedCodeTitle:
+  ja: コードに未保存の変更
+  en: Unsaved Code Changes
+UnsavedCodeLine1:
+  ja: スクリプトまたはテキストファイルに未保存の変更があります。
+  en: There are unsaved changes in a script or text file.
+UnsavedCodeLine2:
+  ja: 終了する前にコードを保存しますか？
+  en: Save the code before exiting?
+UnsavedCodeCloseLine:
+  ja: エディタを閉じる前に保存しますか？
+  en: Save changes before closing this editor?
+SaveAndQuit:
+  ja: 保存「して」終了
+  en: "Save && Quit"
+QuitWithoutSaving:
+  ja: 保存「せず」終了
+  en: Quit Without Saving
+PackageGameTitle:
+  ja: ゲームをパッケージ化
+  en: Package Game
+GameNameLabel:
+  ja: "ゲーム名:"
+  en: "Game Name:"
+OutputDirLabel:
+  ja: "出力先フォルダ:"
+  en: "Output Directory:"
+PackageButton:
+  ja: パッケージ化
+  en: Package
+CloseButton:
+  ja: 閉じる
+  en: Close
+ProcessingText:
+  ja: 処理中...
+  en: Processing...
+NavMeshBuildTitle:
+  ja: ナビメッシュを構築中
+  en: Building Navigation Mesh
+NavMeshBuildMessage:
+  ja: ナビメッシュの計算中です…
+  en: Calculating the navigation mesh...
+NavMeshBuildProgress:
+  ja: 進捗
+  en: Progress
+PlayStartErrorTitle:
+  ja: テストプレイ開始エラー
+  en: Play Test Start Error
+PlayStartErrorMessage:
+  ja: テストプレイを開始できませんでした。
+  en: The play test could not be started.
+LocalServerRequiresNetwork:
+  ja: ローカルサーバーテストには System.UseNetwork=true が必要です。
+  en: Local server testing requires System.UseNetwork=true.
+ProcessNetworkUnavailable:
+  ja: System.UseNetwork が有効なため Process を実行できません。Process はローカルでのみ実行できます。
+  en: Process cannot run while System.UseNetwork is enabled. Process execution is available only locally.
+ProcessExecutionDisabled:
+  ja: Process の実行が無効です。再生する前に System の General にある EnableExecutingProcess を有効にしてください。
+  en: Process execution is disabled. Enable System.General.EnableExecutingProcess before starting Play.
+ProcessMissingPathPrefix:
+  ja: Process「
+  en: "Process '"
+ProcessMissingPathMiddle:
+  ja: "」に設定されていません: "
+  en: "' has no "
+ProcessMissingPathSuffix:
+  ja: 。再生する前にソースと DLL のパスを設定してください。
+  en: . Set the source and DLL paths before starting Play.
+ProcessCompilerRequired:
+  ja: "再生する前に C++ コンパイラ（cl.exe、clang-cl.exe、g++.exe、gcc.exe）を選択してください。\nProcess DLL の自動ビルドに失敗した場合は、手動でビルドしてから再試行できます。"
+  en: "Select a C++ compiler (cl.exe, clang-cl.exe, g++.exe, or gcc.exe) before starting Play.\nIf automatic Process DLL build fails, build it manually and retry Play."
+ProcessCompilerFileFilter:
+  ja: C++ コンパイラ（cl.exe / clang-cl.exe / g++.exe / gcc.exe）
+  en: C++ compiler (cl.exe / clang-cl.exe / g++.exe / gcc.exe)
+ProcessCompilerUnsupported:
+  ja: 選択した実行ファイルは未対応の C++ コンパイラです。cl.exe、clang-cl.exe、g++.exe、gcc.exe を選択してください。
+  en: "The selected executable is not a supported C++ compiler. Select cl.exe, clang-cl.exe, g++.exe, or gcc.exe."
+SettingsSelectProcessCompiler:
+  ja: Process 用コンパイラを選択...
+  en: Select Process Compiler...
+ProcessSdkUnavailable:
+  ja: Studio の実行ファイル付近にもソースツリーにも Process SDK のヘッダーが見つかりません。
+  en: Process SDK headers are unavailable near the Studio executable or source tree.
+ProcessStartFailed:
+  ja: "Process を開始できませんでした。DLL を手動でビルドしてから再試行してください。\n\n詳細:\n"
+  en: "Process could not be started. Build the DLL manually and retry Play.\n\nDetails:\n"
+SceneLoadErrorTitle:
+  ja: シーン読込エラー
+  en: Scene Load Error
+RestoreDefaultR6Title:
+  ja: 既定R6アニメーションに戻す
+  en: Restore Default R6 Animations
+RestoreDefaultR6Message:
+  ja: HumanoidのWalkAnimationを標準R6 Walkへ戻します。今回はWalkのみが対象です。ファイルの生成や上書きは行いません。
+  en: Set the Humanoid WalkAnimation reference to the standard R6 Walk. Only Walk is handled for now; no files will be created or overwritten.
+RestoreDefaultR6Button:
+  ja: 標準Walkへ戻す
+  en: Restore Standard Walk
+RestoreDefaultR6Unavailable:
+  ja: 対象のStarterCharacterは有効なR6リグではありません。
+  en: The target StarterCharacter is not an eligible R6 rig.
+CrashRecoveryTitle:
+  ja: 前回の終了が正常に完了しませんでした
+  en: The previous session did not exit normally
+CrashRecoveryMessage:
+  ja: 復旧可能なシーンの自動保存が見つかりました。復旧しますか？
+  en: A recoverable scene autosave was found. Recover it?
+CrashRecoveryRecover:
+  ja: 復旧
+  en: Recover
+CrashRecoveryOpenFolder:
+  ja: 自動保存フォルダーを開く
+  en: Open Autosave Folder
+CrashRecoveryDiscard:
+  ja: 破棄
+  en: Discard
+InternalIoErrorTitle:
+  ja: 内部ファイルの読み書きエラー
+  en: Internal File I/O Error
+InternalIoPermissionHint:
+  ja: 保存先フォルダーへのアクセス権限を確認してください。
+  en: Check your access permissions for the storage folder.
+InternalIoOperationLabel:
+  ja: 操作
+  en: Operation
+InternalIoPathLabel:
+  ja: パス
+  en: Path
+InternalIoReasonLabel:
+  ja: 理由
+  en: Reason
+PlayButton:
+  ja: "  再生  "
+  en: "  Play  "
+PauseButton:
+  ja: " 一時停止 "
+  en: " Pause "
+StopButton:
+  ja: "  停止  "
+  en: "  Stop  "
+PlayModeLabel:
+  ja: 起動方式
+  en: Play Mode
+PlayModeNormal:
+  ja: 通常プレイ
+  en: Normal Play
+PlayModeHere:
+  ja: ここでプレイ
+  en: Play Here
+PlayModeLocalServer:
+  ja: ローカルサーバー
+  en: Local Server
+NetworkClientCountLabel:
+  ja: クライアント数
+  en: Clients
+NetworkClientCountFormat:
+  ja: "%d クライアント"
+  en: "%d Clients"
+NetworkClientStatus:
+  ja: "%d / %d 接続"
+  en: "%d / %d Connected"
+SelectTool:
+  ja: 選択
+  en: Select
+MoveTool:
+  ja: 移動
+  en: Move
+ResizeTool:
+  ja: リサイズ
+  en: Resize
+RotateTool:
+  ja: 回転
+  en: Rotate
+MultiResizeIndividual:
+  ja: 個別リサイズ
+  en: Individual Resize
+MultiResizeGroupScale:
+  ja: グループスケール
+  en: Group Scale
+SnapTranslate:
+  ja: 移動スナップ
+  en: Move Snap
+SnapRotate:
+  ja: 回転スナップ
+  en: Rotate Snap
+SnapScale:
+  ja: リサイズスナップ
+  en: Resize Snap
+CollisionFit:
+  ja: 衝突フィット
+  en: Collision Fit
+SurfaceDrag:
+  ja: 面ドラッグ
+  en: Surface Drag
+AddObjectDropdown:
+  ja: オブジェクト追加 v
+  en: Add Object v
+SaveButton:
+  ja: 保存
+  en: Save
+LoadButton:
+  ja: 読込
+  en: Load
+NoWorkspace:
+  ja: (ワークスペースなし)
+  en: (No workspace)
+NewScriptTitle:
+  ja: 新規スクリプト
+  en: New Script
+ScriptModeNew:
+  ja: 新規作成
+  en: Create New
+ScriptModeExisting:
+  ja: 既存ファイルを選択
+  en: Select Existing File
+ScriptNameLabel:
+  ja: "スクリプト名:"
+  en: "Script name:"
+ScriptPickHint:
+  ja: ファイルピッカーで .luau/.lua/.luar を選択します
+  en: Select a .luau/.lua/.luar file using the file picker
+ScriptExtensionLabel:
+  ja: "拡張子:"
+  en: "Extension:"
+ScriptStorageLabel:
+  ja: "保存方法:"
+  en: "Script storage:"
+ScriptStorageEmbedded:
+  ja: シーンにソースを埋め込む
+  en: Embed source in scene
+ScriptStorageExternal:
+  ja: 外部ファイルを使用
+  en: Use external file
+ScriptImportHint:
+  ja: 選択したソースファイルをシーンへ取り込みます。
+  en: The selected source file will be imported into the scene.
+CodeEditorOpenExternal:
+  ja: 外部エディターで開く
+  en: Open in External Editor
+CategoryCubes:
+  ja: Cube系
+  en: Basic Shapes
+CategoryCubesDesc:
+  ja: Workspace内で描画される基本的なクラス。
+  en: Basic classes rendered within the Workspace.
+CategoryEffects:
+  ja: 効果
+  en: Effects
+CategoryEffectsDesc:
+  ja: 世界を彩りましょう。
+  en: Add color and flair to your world.
+AudioServiceUnavailable:
+  ja: AudioService が利用できません
+  en: AudioService is unavailable
+CategoryEnvironment:
+  ja: 環境
+  en: Environment
+CategoryEnvironmentDesc:
+  ja: 7日で宇宙を創るように。
+  en: Like creating a universe in seven days.
+CategoryOther:
+  ja: その他
+  en: Other
+CategoryOtherDesc:
+  ja: 分類するには少ない...でも重要。
+  en: Too few to categorize... but important.
+CategoryGui:
+  ja: GUI
+  en: GUI
+CategoryGuiDesc:
+  ja: 画面にテキストや画像を表示します。
+  en: Displays text or images on screen.
+CategoryPhysicsConstraints:
+  ja: 物理制約
+  en: Physics Constraints
+CategoryPhysicsConstraintsDesc:
+  ja: 物理挙動に影響を与えます。
+  en: Affects physical behavior.
+CategoryValue:
+  ja: 値
+  en: Value
+CategoryValueDesc:
+  ja: 単一の値を保持する軽量なインスタンス群です。
+  en: Lightweight instances that each hold a single value.
+CategoryContainer:
+  ja: コンテナ
+  en: Container
+CategoryContainerDesc:
+  ja: 子要素をまとめるコンテナです。
+  en: Containers for child instances.
+CategoryFile:
+  ja: ファイル
+  en: File
+CategoryFileDesc:
+  ja: ファイルを表すインスタンスです。
+  en: Instances representing files.
+CategoryScript:
+  ja: スクリプト
+  en: Script
+CategoryScriptDesc:
+  ja: 実行可能なスクリプトです。
+  en: Executable script instances.
+SwitchToWorkspace:
+  ja: このworkspaceに切り替える
+  en: Switch to this Workspace
+OpenInNewViewport:
+  ja: 新しいビューポートで開く
+  en: Open in New Viewport
+MoveViewToCamera:
+  ja: このカメラの視点へ移動
+  en: Move View to Camera
+InsertObjectMenu:
+  ja: オブジェクトを挿入
+  en: Insert Object
+MenuDelete:
+  ja: 削除
+  en: Delete
+MenuCopy:
+  ja: コピー
+  en: Copy
+MenuPaste:
+  ja: 貼り付け
+  en: Paste
+MenuPasteAsChild:
+  ja: 子として貼り付け
+  en: Paste as Child
+MenuSelectAllChildren:
+  ja: 子をすべて選択
+  en: Select All Children
+AssetWarningsContextMenu:
+  ja: 警告の詳細を表示...
+  en: View warning details...
+AssetWarningsDialogTitle:
+  ja: インスタンスの警告
+  en: Instance warnings
+AssetWarningsDialogHint:
+  ja: 警告が長いため、右クリックメニューから詳細を開いてください。
+  en: This warning is too long to show here. Open its details from the right-click menu.
+AssetWarningsInstanceHeader:
+  ja: "%s の警告"
+  en: "%s warnings"
+AssetWarningsAcknowledge:
+  ja: 変換警告を確認済みにする
+  en: Mark conversion warnings as reviewed
+AssetWarningsFileReferenceHint:
+  ja: ファイル参照の警告は、有効な参照に直すと解除されます
+  en: File-reference warnings clear when the reference points to a valid asset.
+MenuGroup:
+  ja: グループ化
+  en: Group
+MenuRecalculateCoordinates:
+  ja: 座標を再計算
+  en: Recalculate Coordinates
+MenuMaterialPresets:
+  ja: マテリアルプリセットを追加
+  en: Add Material Preset
+PresetRoughPlastic:
+  ja: ざらついたプラスチック
+  en: Rough Plastic
+PresetWoodPlanks:
+  ja: 木の板
+  en: Wooden Planks
+PresetScratchedMetal:
+  ja: 傷のある金属
+  en: Scratched Metal
+InstancePickerTitleInsert:
+  ja: オブジェクトを挿入
+  en: Insert Object
+InstancePickerTitleGroup:
+  ja: インスタンスをグループ化
+  en: Group Instances
+InstancePickerTitleReplace:
+  ja: インスタンスを置換
+  en: Replace Instance
+InstancePickerSearch:
+  ja: 検索
+  en: Search
+InstancePickerNoResults:
+  ja: 該当するインスタンスがありません
+  en: No matching instances
+InstancePickerReferenceWarning:
+  ja: 互換性のない参照は置換時に解除されます
+  en: Incompatible references will be cleared during replacement
+InstancePickerReplaceAndClear:
+  ja: 置換して解除
+  en: Replace and clear
+InstancePickerCancel:
+  ja: キャンセル
+  en: Cancel
+InstancePickerIncompatibleCount:
+  ja: "互換性のない参照 %d 件を解除します"
+  en: "Clear %d incompatible reference(s)"
+TextFileTitle:
+  ja: TextFileを挿入
+  en: Insert TextFile
+TextFileModeNew:
+  ja: 新規.txtを作成
+  en: Create new .txt
+TextFileModeExisting:
+  ja: 既存.txtを選択
+  en: Select existing .txt
+TextFileNameLabel:
+  ja: "ファイル名:"
+  en: "File name:"
+TextFilePickHint:
+  ja: .txtファイルを選択します
+  en: Select a .txt file
+TextFileNameError:
+  ja: ファイル名が不正です。
+  en: The file name is invalid.
+TextFileWriteError:
+  ja: TextFileを作成できませんでした。
+  en: The TextFile could not be created.
+RoundButton:
+  ja: 丸
+  en: Round
+RoundTooltip:
+  ja: 整数に丸める
+  en: Round to nearest integer
+OpenExternalEditor:
+  ja: 外部エディタで開く
+  en: Open in External Editor
+ResetButton:
+  ja: リセット
+  en: Reset
+TerrainRandomize:
+  ja: 乱数化
+  en: Randomize
+TerrainFlatCheckbox:
+  ja: Flat（平坦生成）
+  en: Flat (Generate Flat)
+TerrainRegenerateButton:
+  ja: 再生成
+  en: Regenerate
+TerrainRegenConfirmTitle:
+  ja: Terrain再生成の確認
+  en: Confirm Terrain Regeneration
+TerrainRegenConfirmLine1:
+  ja: DataPath の地形（ブラシ編集を含む）を破棄して、
+  en: This discards the terrain at DataPath (including brush edits)
+TerrainRegenConfirmLine2:
+  ja: 現在の Seed / Flat 設定で作り直します。よろしいですか？
+  en: and regenerates it using the current Seed/Flat settings. Continue?
+RegenerateConfirmButton:
+  ja: 再生成する
+  en: Regenerate
+TerrainBrushEdit:
+  ja: ブラシで編集
+  en: Edit with Brush
+TerrainBrushRadius:
+  ja: 半径
+  en: Radius
+TerrainBrushMode:
+  ja: モード
+  en: Mode
+TerrainBrushModeLower:
+  ja: Lower（削る）
+  en: Lower (Carve)
+TerrainBrushModeSmooth:
+  ja: Smooth（滑らかに）
+  en: Smooth
+TerrainBrushModeRaise:
+  ja: Raise（盛る）
+  en: Raise (Build)
+TerrainBrushHint:
+  ja: ビューポート上で左クリック長押しで適用
+  en: Hold left-click in the viewport to apply
+TerrainBrushSculptTab:
+  ja: 彫刻
+  en: Sculpt
+TerrainBrushPaintTab:
+  ja: 塗装
+  en: Paint
+TerrainBrushPaintColor:
+  ja: 塗る色
+  en: Paint Color
+PickerPromptAttachment:
+  ja: Viewport またはヒエラルキーで Attachment をクリックして指定
+  en: Click an Attachment in the Viewport or Hierarchy to assign
+PickerPromptCube:
+  ja: Viewport またはヒエラルキーでキューブをクリックして指定
+  en: Click a cube in the Viewport or Hierarchy to assign
+PickerPromptAny:
+  ja: ビューポートまたはエクスプローラーからインスタンスを選択
+  en: Select an instance from the Viewport or Explorer
+ToolUnresolved:
+  ja: (未解決)
+  en: (unresolved)
+NothingSelected:
+  ja: 選択されていません
+  en: Nothing selected
+SelectModelHint:
+  ja: HierarchyでキャラクターのModelまたはその子Cubeを選択してください。
+  en: "Select a character's Model or one of its child Cubes in the Hierarchy."
+TargetModelLabel:
+  ja: "対象Model: %s"
+  en: "Target Model: %s"
+CreateAnimationButton:
+  ja: アニメーションを作成
+  en: Create Animation
+ExportButton:
+  ja: エクスポート...
+  en: Export...
+ImportButton:
+  ja: インポート...
+  en: Import...
+AddKeyButton:
+  ja: キーを追加
+  en: Add Key
+SelectCubeHint:
+  ja: Cube(Model直下)を選択するとキーを追加できます
+  en: Select a Cube directly under the Model to add a key
+PartLabel:
+  ja: "パーツ: %s"
+  en: "part: %s"
+StartEditButton:
+  ja: 編集開始
+  en: Start Editing
+EndEditButton:
+  ja: 編集終了
+  en: End Editing
+StartEditHint:
+  ja: 編集開始を押すとポーズ編集・プレビューができます
+  en: Press Start Editing to pose parts and preview
+TabSystem:
+  ja: システム
+  en: System
+TabLuau:
+  ja: Luau
+  en: Luau
+ClearButton:
+  ja: クリア
+  en: Clear
+FilterLabel:
+  ja: フィルタ
+  en: Filter
+BackButton:
+  ja: <- 戻る
+  en: <- Back
+AssetsFolderNotFound:
+  ja: (assetsフォルダが見つかりません)
+  en: (assets/ folder not found)
+CreateFileRef:
+  ja: FileRefを生成
+  en: Create FileRef
+CopyPath:
+  ja: パスをコピー
+  en: Copy Path
+RegenerateUVButton:
+  ja: UV再生成
+  en: Regenerate UV
+RegenerateUVConfirmTitle:
+  ja: UV再生成の確認
+  en: Confirm UV Regeneration
+RegenerateUVConfirmLine1:
+  ja: 現在のUVを破棄して、
+  en: "This discards the current UV,"
+RegenerateUVConfirmLine2:
+  ja: xatlasで自動生成し直します。よろしいですか？
+  en: and regenerates it automatically with xatlas. Continue?
+ToolbarTabBasic:
+  ja: ベーシック
+  en: Basic
+ToolbarTabCubes:
+  ja: キューブ
+  en: Cubes
+ToolbarTabTerrain:
+  ja: 地形
+  en: Terrain
+ToolbarTabPhysics:
+  ja: 物理
+  en: Physics
+ToolbarTabCharacter:
+  ja: キャラクター
+  en: Character
+NewScriptButton:
+  ja: 新規スクリプト
+  en: New Script
+AddHumanoidButton:
+  ja: Humanoid追加
+  en: Add Humanoid
+RigBuilderButton:
+  ja: リグビルダー
+  en: Rig Builder
+ToolbarTabGui:
+  ja: GUI
+  en: GUI
+GuiResolutionLabel:
+  ja: 基準解像度
+  en: Base Resolution
+GuiResolutionCustom:
+  ja: カスタム
+  en: Custom
+GuiAlignLeft:
+  ja: 左揃え
+  en: Align Left
+GuiAlignCenterX:
+  ja: 左右中央
+  en: Center H
+GuiAlignRight:
+  ja: 右揃え
+  en: Align Right
+GuiAlignTop:
+  ja: 上揃え
+  en: Align Top
+GuiAlignCenterY:
+  ja: 上下中央
+  en: Center V
+GuiAlignBottom:
+  ja: 下揃え
+  en: Align Bottom
+GuiAlignTooltip:
+  ja: 1つ選択中は画面に、複数選択中は選択全体の範囲に揃えます（Lockedは対象外）
+  en: "Aligns to the screen for one selection, or to the selection bounds for several (Locked is skipped)"
+GuiFitScreen:
+  ja: 全画面化
+  en: Fill Screen
+GuiFitScreenTooltip:
+  ja: 選択中のGUIを画面いっぱいにします（Lockedは対象外）
+  en: Makes the selected GUI fill the screen (Locked is skipped)
+GuiSnapToggle:
+  ja: 吸着
+  en: Snap
+GuiSnapTooltip:
+  ja: ドラッグ時に他のGUIや画面の端・中央へ吸着します（Alt押下中は一時的に無効）
+  en: Snaps to other GUI and screen edges/centers while dragging (hold Alt to bypass)
+GizmoWorld:
+  ja: ワールド
+  en: World
+GizmoLocal:
+  ja: ローカル
+  en: Local
+GizmoModeTooltip:
+  ja: "ギズモの軸: ワールド/ローカル切替 (Ctrl+L)"
+  en: "Gizmo axis: toggle World/Local (Ctrl+L)"
+GizmoLabelSize:
+  ja: サイズ
+  en: Size
+GizmoLabelScreen:
+  ja: 画面
+  en: Screen
+MixedValue:
+  ja: (不明)
+  en: (Unknown)
+MultiSelectedCount:
+  ja: "%d 個を選択中"
+  en: "%d items selected"
+PanelWelcome:
+  ja: ようこそ
+  en: Welcome
+WelcomeMessage:
+  ja: Recubinへようこそ！
+  en: "Welcome to Recubin!"
+WelcomeBtnNew:
+  ja: シーンを新規作成
+  en: Create New Scene
+WelcomeBtnContinue:
+  ja: 前回の続きから
+  en: Continue Last Session
+WelcomeBtnOpen:
+  ja: シーンを読み込み
+  en: Open a Scene
+AssetMenuExport:
+  ja: アセットを書き出し...
+  en: Export Asset...
+AssetMenuImport:
+  ja: アセットを読み込み...
+  en: Import Asset...
+AssetContentImport:
+  ja: アセットとして読み込み
+  en: Import as Asset
+AssetExportTitle:
+  ja: アセットを書き出し
+  en: Export Asset
+AssetNameLabel:
+  ja: アセット名
+  en: Asset name
+AssetModeStructure:
+  ja: 構造のみ（依存ファイルは参照のまま）
+  en: Structure only (dependencies stay references)
+AssetModeEmbed:
+  ja: 依存ファイルを埋め込む
+  en: Embed dependency files
+AssetDependenciesHeader:
+  ja: 依存ファイル
+  en: Dependencies
+AssetNoDependencies:
+  ja: 依存ファイルはありません。
+  en: No dependency files.
+AssetStatusOk:
+  ja: OK
+  en: OK
+AssetStatusMissing:
+  ja: 見つからない
+  en: Missing
+AssetStatusAbsolute:
+  ja: 絶対パス
+  en: Absolute path
+AssetStatusExecutable:
+  ja: 実行形式
+  en: Executable
+AssetStatusAutosave:
+  ja: 復旧データ
+  en: Autosave data
+AssetSelectAll:
+  ja: すべて選択
+  en: Select all
+AssetClearAll:
+  ja: すべて解除
+  en: Clear all
+AssetTotalSize:
+  ja: 埋め込み合計
+  en: Embedded total
+AssetMaterialsLabel:
+  ja: 同梱するMaterial
+  en: Bundled Materials
+AssetWarningsHeader:
+  ja: 警告
+  en: Warnings
+AssetExecutableHint:
+  ja: 実行形式は既定では埋め込まれません。チェックすると、取り込み先へ実行ファイルが渡ります。
+  en: Executables are not embedded by default. Checking one hands the executable to whoever imports the asset.
+AssetExportButton:
+  ja: 書き出し...
+  en: Export...
+AssetNothingToExport:
+  ja: 書き出せるInstanceがありません。
+  en: There is nothing exportable in the selection.
+AssetImportErrorTitle:
+  ja: アセットの読み込みに失敗
+  en: Asset import failed
+AssetExecutableTitle:
+  ja: 実行形式を含むアセット
+  en: Asset contains executables
+AssetExecutableMessage:
+  ja: このアセットには実行形式のファイルが埋め込まれています。マルウェア（サイドローディング）の恐れがあるため、信頼できる提供元のものだけ展開してください。
+  en: "This asset embeds executable files. They may be malware (side-loading), so only extract them if you trust the source."
+AssetExecutableExclude:
+  ja: 実行形式を除外して読み込む
+  en: Import without executables
+AssetExecutableExtract:
+  ja: 実行形式も展開して読み込む
+  en: Extract executables too
+AssetImportDoneTitle:
+  ja: アセットを読み込みました
+  en: Asset imported
+PanelAudioDebug:
+  ja: 音声デバッグ
+  en: Audio Debug
+PanelCollisionGroups:
+  ja: コリジョングループ
+  en: Collision Groups
