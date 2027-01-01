@@ -317,6 +317,20 @@ struct ReplicationTestAccess {
         replication.hostRescanWorld();
     }
 
+    static std::vector<std::uint8_t> encodeWorldMapping(ReplicationManager& replication) {
+        return replication.encodeWorldMapping();
+    }
+
+    static void clientApplyWorldMapping(
+        ReplicationManager& replication, const std::vector<std::uint8_t>& payload) {
+        if (payload.empty()) return;
+        replication.clientApplyWorldMapping(payload.data() + 1, payload.size() - 1);
+    }
+
+    static bool clientHasObject(ReplicationManager& replication, std::uint32_t netId) {
+        return replication.m_clientObjects.contains(netId);
+    }
+
     static void ensurePreStepCallback(ReplicationManager& replication) {
         replication.ensurePreStepCallback();
     }
@@ -7725,6 +7739,83 @@ int runNetworkCoreRegression() {
 
     std::cout << "[NetworkCore] failures=" << failures
               << " result=" << (failures == 0 ? "PASS" : "FAIL") << '\n';
+    return failures == 0 ? 0 : 1;
+}
+
+int runWorldMappingPathRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[WorldMappingPath] " << (condition ? "PASS: " : "FAIL: ")
+                  << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto workspace = std::make_shared<Workspace>();
+    workspace->Name = "WorldMappingWorkspace";
+    auto user = std::make_shared<User>(std::make_unique<NullInputBackend>());
+    ReplicationManager replication(workspace, user, nullptr);
+
+    auto normal = std::make_shared<Cube>(Vector3(0, 2, 0), Vector3(2, 2, 2));
+    normal->Name = "MappedCube";
+    normal->Anchored = false;
+    normal->CanCollide = true;
+    workspace->addChild(normal);
+
+    auto overlong = std::make_shared<Cube>(Vector3(4, 2, 0), Vector3(2, 2, 2));
+    overlong->Name = std::string(
+        static_cast<std::size_t>(std::numeric_limits<std::uint16_t>::max()) + 1,
+        'A');
+    overlong->Anchored = false;
+    overlong->CanCollide = true;
+    workspace->addChild(overlong);
+
+    int overlongErrors = 0;
+    const auto previousLogHook = g_logHook;
+    g_logHook = [&](const std::string& message) {
+        if (message.find("WorldMapping path longer than") != std::string::npos)
+            ++overlongErrors;
+        if (previousLogHook) previousLogHook(message);
+    };
+
+    ReplicationTestAccess::hostRescanWorld(replication);
+    const std::vector<std::uint8_t> payload =
+        ReplicationTestAccess::encodeWorldMapping(replication);
+    g_logHook = previousLogHook;
+
+    expect(overlongErrors >= 1,
+           "over-long WorldMapping paths are rejected with an error");
+    expect(payload.size() > 5, "WorldMapping payload contains the type and count");
+
+    ByteReader reader{payload.data() + 1, payload.size() - 1};
+    uint32_t count = 0;
+    expect(reader.readU32(count) && count == 1,
+           "encoded WorldMapping count excludes the over-long path");
+
+    uint32_t id = 0;
+    uint16_t pathLen = 0;
+    std::string path;
+    const bool entryOk = reader.readU32(id) && reader.readU16(pathLen) &&
+        reader.remaining >= pathLen;
+    if (entryOk) {
+        path.assign(reinterpret_cast<const char*>(reader.p), pathLen);
+        reader.p += pathLen;
+        reader.remaining -= pathLen;
+    }
+    expect(entryOk && path == "MappedCube" && reader.remaining == 0,
+           "encoded WorldMapping stays aligned after skipping the over-long path");
+
+    auto clientWorkspace = std::make_shared<Workspace>();
+    clientWorkspace->Name = "WorldMappingClient";
+    auto clientCube = std::make_shared<Cube>(Vector3(0, 2, 0), Vector3(2, 2, 2));
+    clientCube->Name = "MappedCube";
+    clientCube->Anchored = false;
+    clientWorkspace->addChild(clientCube);
+    ReplicationManager clientReplication(clientWorkspace, user, nullptr);
+    ReplicationTestAccess::clientApplyWorldMapping(clientReplication, payload);
+    expect(ReplicationTestAccess::clientHasObject(clientReplication, id) &&
+               clientCube->Anchored,
+           "client applies the remaining aligned WorldMapping entry");
+
     return failures == 0 ? 0 : 1;
 }
 
@@ -22993,6 +23084,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--fixed-step-force-regression", runFixedStepForceRegression),
         REG("--contact-reentry-regression", runContactReentryRegression),
         REG("--network-core-regression", runNetworkCoreRegression),
+        REG("--world-mapping-path-regression", runWorldMappingPathRegression),
         REG("--multi-workspace-regression", runMultiWorkspaceRegression),
         REG("--physics-rollback-regression", runPhysicsRollbackRegression),
         REG("--box3d-hull-regression", runBox3DHullRegression),
