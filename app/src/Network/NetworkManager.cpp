@@ -1243,13 +1243,11 @@ void NetworkManager::handleEvent(const ENetEvent& event) {
                             enet_peer_disconnect_now(event.peer, 0);
                             m_pendingAdmissions.erase(event.peer);
                             m_peers.erase(std::remove(m_peers.begin(), m_peers.end(), event.peer), m_peers.end());
-                            if (previousPeerId != 0) {
-                                dropUnadmittedPeer(static_cast<PeerId>(previousPeerId));
-                            } else {
-                                const PeerId rejectedId = findUnadmittedPeerByAddress(
-                                    event.peer->address.host, event.peer->address.port);
-                                if (rejectedId != 0) dropUnadmittedPeer(rejectedId);
-                            }
+                            // previousPeerId は未認証の申告値なので、拒否時の掃除には使わない。
+                            // この ENet 接続の送信元に結び付いた参加候補だけを落とす。
+                            const PeerId rejectedId = findUnadmittedPeerByAddress(
+                                event.peer->address.host, event.peer->address.port);
+                            if (rejectedId != 0) dropUnadmittedPeer(rejectedId);
                             enet_packet_destroy(event.packet);
                             break;
                         }
