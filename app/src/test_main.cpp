@@ -10120,6 +10120,207 @@ int runViewportHelperRegression() {
     expect(positionDistance(rotatedOrigin, Vector3(3.0f, 0.0f, -1.0f)) <= 0.001f,
            "individual resize keeps the grabbed face fixed after rotation");
 
+    const Vector3 centeredFactor(0.0f, 0.0f, 0.0f);
+    const Vector3 handleOrigin(1.0f, 2.0f, 3.0f);
+    const Vector3 handleSize(2.0f, 4.0f, 6.0f);
+    bool localFaceCentersMatch = true;
+    const float faceSigns[2] = {1.0f, -1.0f};
+    for (int axis = 0; axis < 3; ++axis) {
+        for (float sign : faceSigns) {
+            const ViewportGeometry::FaceHandlePosition handle =
+                ViewportGeometry::localFaceHandlePosition(
+                    handleOrigin, identityRotation, handleSize, axis, sign, centeredFactor);
+            Vector3 expected = handleOrigin;
+            if (axis == 0) expected.x += sign * handleSize.x * 0.5f;
+            if (axis == 1) expected.y += sign * handleSize.y * 0.5f;
+            if (axis == 2) expected.z += sign * handleSize.z * 0.5f;
+            if (!handle.valid || positionDistance(handle.position, expected) > 0.001f) {
+                localFaceCentersMatch = false;
+            }
+        }
+    }
+    expect(localFaceCentersMatch,
+           "local face handles sit at the six unrotated volume face centers");
+
+    const Vector3 surfaceFactor(0.0f, 0.0f, -0.5f);
+    const ViewportGeometry::FaceHandlePosition surfaceNearHandle =
+        ViewportGeometry::localFaceHandlePosition(
+            Vector3(0.0f, 0.0f, 0.0f), identityRotation, Vector3(4.0f, 4.0f, 4.0f),
+            2, 1.0f, surfaceFactor);
+    const ViewportGeometry::FaceHandlePosition surfaceFarHandle =
+        ViewportGeometry::localFaceHandlePosition(
+            Vector3(0.0f, 0.0f, 0.0f), identityRotation, Vector3(4.0f, 4.0f, 4.0f),
+            2, -1.0f, surfaceFactor);
+    expect(surfaceNearHandle.valid && surfaceFarHandle.valid
+               && near(surfaceNearHandle.position.z, 0.0f)
+               && near(surfaceFarHandle.position.z, -4.0f),
+           "SurfaceMark local face handles use the near-plane origin");
+
+    const ViewportGeometry::FaceHandlePosition rotatedPlusXHandle =
+        ViewportGeometry::localFaceHandlePosition(
+            Vector3(3.0f, 0.0f, 0.0f), quarterTurn, Vector3(2.0f, 2.0f, 2.0f),
+            0, 1.0f, centeredFactor);
+    expect(rotatedPlusXHandle.valid
+               && positionDistance(rotatedPlusXHandle.position, Vector3(3.0f, 0.0f, -1.0f)) <= 0.001f,
+           "rotated local +X face handle follows world rotation");
+
+    ViewportGeometry::WorldAabb unrotatedHandleAabb;
+    ViewportGeometry::accumulateWorldAabb(
+        unrotatedHandleAabb, CFrame(handleOrigin, identityRotation), handleSize);
+    const ViewportGeometry::FaceHandlePosition unrotatedAabbPlusX =
+        ViewportGeometry::worldAabbFaceHandlePosition(unrotatedHandleAabb, 0, 1.0f);
+    const ViewportGeometry::FaceHandlePosition unrotatedLocalPlusX =
+        ViewportGeometry::localFaceHandlePosition(
+            handleOrigin, identityRotation, handleSize, 0, 1.0f, centeredFactor);
+    expect(unrotatedAabbPlusX.valid && unrotatedLocalPlusX.valid
+               && positionDistance(unrotatedAabbPlusX.position, unrotatedLocalPlusX.position) <= 0.001f,
+           "unrotated WORLD AABB face handles match LOCAL face centers");
+
+    ViewportGeometry::WorldAabb rotatedHandleAabb;
+    ViewportGeometry::accumulateWorldAabb(
+        rotatedHandleAabb, CFrame(Vector3(0.0f, 0.0f, 0.0f), quarterTurn),
+        Vector3(2.0f, 4.0f, 6.0f));
+    const ViewportGeometry::FaceHandlePosition rotatedAabbPlusZ =
+        ViewportGeometry::worldAabbFaceHandlePosition(rotatedHandleAabb, 2, 1.0f);
+    const ViewportGeometry::FaceHandlePosition rotatedAabbMinusZ =
+        ViewportGeometry::worldAabbFaceHandlePosition(rotatedHandleAabb, 2, -1.0f);
+    expect(rotatedAabbPlusZ.valid && rotatedAabbMinusZ.valid
+               && near(rotatedAabbPlusZ.position.x, 0.0f)
+               && near(rotatedAabbPlusZ.position.y, 0.0f)
+               && near(rotatedAabbPlusZ.position.z, rotatedHandleAabb.maximum.z)
+               && near(rotatedAabbMinusZ.position.z, rotatedHandleAabb.minimum.z),
+           "WORLD AABB face handles sit on the world bounds");
+
+    ViewportGeometry::Ray dragStartRay;
+    dragStartRay.origin = Vector3(0.0f, 0.0f, 10.0f);
+    dragStartRay.direction = Vector3(0.0f, 0.0f, -1.0f);
+    ViewportGeometry::Ray dragCurrentRay = dragStartRay;
+    dragCurrentRay.origin = Vector3(2.0f, 0.0f, 10.0f);
+    const ViewportGeometry::AxisDragAmount axisDrag =
+        ViewportGeometry::axisDragAmount(
+            dragStartRay, dragCurrentRay, Vector3(0.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+    expect(axisDrag.valid && near(axisDrag.amount, 2.0f),
+           "axis drag amount reports studs along the grabbed axis");
+
+    ViewportGeometry::Ray alongAxisRay;
+    alongAxisRay.origin = Vector3(10.0f, 0.0f, 0.0f);
+    alongAxisRay.direction = Vector3(-1.0f, 0.0f, 0.0f);
+    const ViewportGeometry::AxisDragAmount degenerateDrag =
+        ViewportGeometry::axisDragAmount(
+            alongAxisRay, alongAxisRay, Vector3(0.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+    expect(!degenerateDrag.valid,
+           "axis drag amount rejects a start ray that looks along the axis");
+
+    const ViewportGeometry::LocalAxisMapping identityMapX =
+        ViewportGeometry::mapWorldAxisToLocalAxis(identityRotation, 0);
+    const ViewportGeometry::LocalAxisMapping identityMapY =
+        ViewportGeometry::mapWorldAxisToLocalAxis(identityRotation, 1);
+    const ViewportGeometry::LocalAxisMapping identityMapZ =
+        ViewportGeometry::mapWorldAxisToLocalAxis(identityRotation, 2);
+    expect(identityMapX.valid && identityMapX.localAxis == 0 && identityMapX.localSign == 1.0f
+               && identityMapY.valid && identityMapY.localAxis == 1 && identityMapY.localSign == 1.0f
+               && identityMapZ.valid && identityMapZ.localAxis == 2 && identityMapZ.localSign == 1.0f,
+           "unrotated WORLD axes map to the matching local axes");
+
+    const Vector3 yawLocalX = quarterTurn.rotate(Vector3(1.0f, 0.0f, 0.0f));
+    const ViewportGeometry::LocalAxisMapping yawMapZ =
+        ViewportGeometry::mapWorldAxisToLocalAxis(quarterTurn, 2);
+    expect(yawMapZ.valid && yawMapZ.localAxis == 0
+               && near(yawLocalX.z, -1.0f) && yawMapZ.localSign == -1.0f,
+           "WORLD Z maps to local X with the opposite sign after a 90 degree yaw");
+
+    const Quaternion yaw45 = Quaternion::fromEuler(Vector3(0.0f, 45.0f, 0.0f));
+    const float yaw45ScoreX = std::abs(Vector3::Dot(
+        yaw45.rotate(Vector3(1.0f, 0.0f, 0.0f)), Vector3(1.0f, 0.0f, 0.0f)));
+    const float yaw45ScoreZ = std::abs(Vector3::Dot(
+        yaw45.rotate(Vector3(0.0f, 0.0f, 1.0f)), Vector3(1.0f, 0.0f, 0.0f)));
+    const ViewportGeometry::LocalAxisMapping yaw45MapX =
+        ViewportGeometry::mapWorldAxisToLocalAxis(yaw45, 0);
+    expect(near(yaw45ScoreX, yaw45ScoreZ) && yaw45MapX.valid && yaw45MapX.localAxis == 0,
+           "WORLD axis mapping prefers X when local X and Z are equally parallel");
+
+    const Quaternion pitch45 = Quaternion::fromEuler(Vector3(45.0f, 0.0f, 0.0f));
+    const float pitch45ScoreY = std::abs(Vector3::Dot(
+        pitch45.rotate(Vector3(0.0f, 1.0f, 0.0f)), Vector3(0.0f, 1.0f, 0.0f)));
+    const float pitch45ScoreZ = std::abs(Vector3::Dot(
+        pitch45.rotate(Vector3(0.0f, 0.0f, 1.0f)), Vector3(0.0f, 1.0f, 0.0f)));
+    const ViewportGeometry::LocalAxisMapping pitch45MapY =
+        ViewportGeometry::mapWorldAxisToLocalAxis(pitch45, 1);
+    expect(near(pitch45ScoreY, pitch45ScoreZ) && pitch45MapY.valid && pitch45MapY.localAxis == 1,
+           "WORLD axis mapping prefers Y over Z when those local axes are equally parallel");
+
+    const Vector3 localResizeStartSize(2.0f, 2.0f, 2.0f);
+    const Vector3 localResizeStartOrigin(0.0f, 0.0f, 0.0f);
+    const ViewportGeometry::FaceHandlePosition localOppositeBefore =
+        ViewportGeometry::localFaceHandlePosition(
+            localResizeStartOrigin, identityRotation, localResizeStartSize,
+            0, -1.0f, centeredFactor);
+    const Vector3 localResizedSize = ViewportGeometry::additiveAxisResize(
+        localResizeStartSize, 0, axisDrag.amount, false, 1.0f);
+    const Vector3 localResizedOrigin = ViewportGeometry::fixedFaceResizeOrigin(
+        localResizeStartOrigin, identityRotation, localResizeStartSize, localResizedSize,
+        Vector3(1.0f, 0.0f, 0.0f), centeredFactor);
+    const ViewportGeometry::FaceHandlePosition localOppositeAfter =
+        ViewportGeometry::localFaceHandlePosition(
+            localResizedOrigin, identityRotation, localResizedSize,
+            0, -1.0f, centeredFactor);
+    expect(near(localResizedSize.x, 4.0f) && localOppositeBefore.valid && localOppositeAfter.valid
+               && positionDistance(localOppositeBefore.position, localOppositeAfter.position) <= 0.001f,
+           "LOCAL axis resize keeps the opposite face fixed through fixedFaceResizeOrigin");
+
+    const Vector3 worldResizeStartSize(2.0f, 4.0f, 6.0f);
+    const Vector3 worldResizeStartOrigin(0.0f, 0.0f, 0.0f);
+    ViewportGeometry::Ray worldDragStart;
+    worldDragStart.origin = Vector3(0.0f, 10.0f, rotatedHandleAabb.maximum.z);
+    worldDragStart.direction = Vector3(0.0f, -1.0f, 0.0f);
+    ViewportGeometry::Ray worldDragCurrent = worldDragStart;
+    worldDragCurrent.origin = Vector3(0.0f, 10.0f, rotatedHandleAabb.maximum.z + 2.0f);
+    const ViewportGeometry::AxisDragAmount worldAxisDrag =
+        ViewportGeometry::axisDragAmount(
+            worldDragStart,
+            worldDragCurrent,
+            Vector3(0.0f, 0.0f, rotatedHandleAabb.maximum.z),
+            Vector3(0.0f, 0.0f, 1.0f));
+    Vector3 worldGrabSigns;
+    if (yawMapZ.localAxis == 0) worldGrabSigns.x = yawMapZ.localSign;
+    if (yawMapZ.localAxis == 1) worldGrabSigns.y = yawMapZ.localSign;
+    if (yawMapZ.localAxis == 2) worldGrabSigns.z = yawMapZ.localSign;
+    const ViewportGeometry::FaceHandlePosition worldOppositeBefore =
+        ViewportGeometry::localFaceHandlePosition(
+            worldResizeStartOrigin, quarterTurn, worldResizeStartSize,
+            yawMapZ.localAxis, -yawMapZ.localSign, centeredFactor);
+    const Vector3 worldResizedSize = ViewportGeometry::additiveAxisResize(
+        worldResizeStartSize, yawMapZ.localAxis, worldAxisDrag.amount, false, 1.0f);
+    const Vector3 worldResizedOrigin = ViewportGeometry::fixedFaceResizeOrigin(
+        worldResizeStartOrigin, quarterTurn, worldResizeStartSize, worldResizedSize,
+        worldGrabSigns, centeredFactor);
+    const ViewportGeometry::FaceHandlePosition worldOppositeAfter =
+        ViewportGeometry::localFaceHandlePosition(
+            worldResizedOrigin, quarterTurn, worldResizedSize,
+            yawMapZ.localAxis, -yawMapZ.localSign, centeredFactor);
+    float worldResizedAxis = worldResizedSize.z;
+    if (yawMapZ.localAxis == 0) worldResizedAxis = worldResizedSize.x;
+    if (yawMapZ.localAxis == 1) worldResizedAxis = worldResizedSize.y;
+    expect(worldAxisDrag.valid && near(worldAxisDrag.amount, 2.0f)
+               && near(worldResizedAxis, 4.0f)
+               && worldOppositeBefore.valid && worldOppositeAfter.valid
+               && positionDistance(worldOppositeBefore.position, worldOppositeAfter.position) <= 0.001f,
+           "WORLD axis resize maps to the local axis and keeps the opposite local face fixed");
+
+    const Vector3 minimumResized = ViewportGeometry::additiveAxisResize(
+        Vector3(1.0f, 2.0f, 3.0f), 0, -10.0f, false, 1.0f);
+    expect(near(minimumResized.x, 0.05f) && near(minimumResized.y, 2.0f)
+               && near(minimumResized.z, 3.0f),
+           "axis resize clamps the dragged axis to the minimum Size 0.05");
+
+    const Vector3 snappedAxisResize = ViewportGeometry::additiveAxisResize(
+        Vector3(2.2f, 2.0f, 0.1f), 0, 0.4f, true, 1.0f);
+    const Vector3 snappedMinimumResize = ViewportGeometry::additiveAxisResize(
+        Vector3(2.2f, 2.0f, 0.1f), 2, -1.0f, true, 1.0f);
+    expect(near(snappedAxisResize.x, 3.0f) && near(snappedAxisResize.y, 2.0f)
+               && near(snappedMinimumResize.z, 0.05f),
+           "axis resize snaps the absolute Size and keeps the minimum Size");
+
     auto zoomBackend = std::make_unique<FrameRateTestInputBackend>();
     FrameRateTestInputBackend* zoomInput = zoomBackend.get();
     auto zoomUser = std::make_shared<User>(std::move(zoomBackend));
