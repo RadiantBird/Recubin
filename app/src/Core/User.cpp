@@ -156,13 +156,11 @@ User::User(std::unique_ptr<IInputBackend> input, bool isRemoteUser)
 
 void User::setControlMode(ControlMode mode) {
     if (mode == m_controlMode) return;
-    if (mode == ControlMode::Free && FreeCamera && Camera) {
-        setFreeCameraFrom(*Camera);
-    } else if (mode == ControlMode::Character && m_controlMode == ControlMode::Free &&
-               FreeCamera && Camera) {
-        // Free の表示姿勢を Character カメラへ渡し、保存済みの遠い CameraDistance で
-        // 視点が飛ばないようにする。追従距離は現在の Free 視点と Root から取り直す。
-        Camera->setCFrame(FreeCamera->getCFrame());
+    // Free へ入るときは内部 FreeCamera の CFrame を User.Camera からコピーしない。
+    if (mode == ControlMode::Character && m_controlMode == ControlMode::Free &&
+        FreeCamera && Camera) {
+        // Free と Character の姿勢は分離する。内部 FreeCamera の CFrame は
+        // User.Camera へ書かない。追従距離は User.Camera の現在姿勢と Root から取り直す。
         Camera->rotationSpeed = FreeCamera->rotationSpeed;
         Camera->zoomSpeed = FreeCamera->zoomSpeed;
         Camera->mouseZoomSpeed = FreeCamera->mouseZoomSpeed;
@@ -182,7 +180,7 @@ void User::setControlMode(ControlMode mode) {
         if (humanoid) {
             if (humanoid->getRootPart()) {
                 const Vector3 pivot = humanoid->getRootWorldPosition() + Vector3(0.0f, 2.0f, 0.0f);
-                const float distance = (FreeCamera->getCFrame().Position - pivot).length();
+                const float distance = (Camera->getCFrame().Position - pivot).length();
                 if (!std::isfinite(distance)) {
                     RCBN_WARN("User::setControlMode: Free to Character camera distance is not finite");
                 } else if (distance < Camera->minCameraDistance) {

@@ -572,8 +572,9 @@ private:
     {
         const auto lastScenePath = m_settings.loadLastScenePath();
         updateWindowTitle(m_options.initialScenePath, false);
+        // Studio 編集 bind は内部 FreeCamera の姿勢を User.Camera から上書きしない。
         auto bound = SceneRuntime::loadAndBind(
-            m_options.initialScenePath, m_system, m_user, *m_luau);
+            m_options.initialScenePath, m_system, m_user, *m_luau, false);
         const auto metadata = bound.metadata;
         if (!installScene(std::move(bound), false)) {
             return false;
@@ -718,8 +719,9 @@ private:
         m_editor->pendingScene = {};
         m_editor->endAutosaveSessionNormally();
         clearSceneForReplacement();
+        // Studio 編集 bind は内部 FreeCamera の姿勢を保持する。
         if (!installScene(SceneRuntime::commitAndBind(
-                std::move(staged), m_system, m_user, *m_luau), false)) {
+                std::move(staged), m_system, m_user, *m_luau, false), false)) {
             return false;
         }
         if (!request.preserveWelcome && m_editor->welcomePanel) {
@@ -757,8 +759,9 @@ private:
         m_audio->stopAllSounds();
         m_user->despawnCharacter();
         clearSceneForReplacement();
+        // Play 停止のスナップショット復元でも内部 FreeCamera の姿勢を保持する。
         installScene(
-            SceneRuntime::loadAndBind(SNAPSHOT_PATH, m_system, m_user, *m_luau),
+            SceneRuntime::loadAndBind(SNAPSHOT_PATH, m_system, m_user, *m_luau, false),
             m_snapshotDirty);
         m_editor->setSceneMetadata(m_originalSceneMetadata);
     }

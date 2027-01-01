@@ -43,17 +43,21 @@ namespace SceneRuntime {
                                    const std::shared_ptr<User>& liveUser);
 
     // 成功済みStageをlive System/Userへ移植し、既定サービスとLuau globalsを構築する。
+    // copySceneCameraToFreeCamera が true のとき、内部 FreeCamera を User.Camera から初期化する。
+    // Studio の編集 bind は false を渡し、内部カメラの CFrame を保持する。
     Bound commitAndBind(StagedSceneLoad&& staged,
                         const std::shared_ptr<System>& system,
                         const std::shared_ptr<User>& user,
-                        LuauEngine& engine);
+                        LuauEngine& engine,
+                        bool copySceneCameraToFreeCamera = true);
 
     // stageSceneLoad → commitAndBind の起動用便利関数。
     // 物理初期化・Lighting移行・editor固有処理は呼び出し側に残すこと。
     Bound loadAndBind(const std::string& scenePath,
                       const std::shared_ptr<System>& system,
                       const std::shared_ptr<User>& user,
-                      LuauEngine& engine);
+                      LuauEngine& engine,
+                      bool copySceneCameraToFreeCamera = true);
 
     void applyDefaultCameraMode(const System& system, User& user);
 

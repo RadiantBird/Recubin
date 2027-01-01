@@ -278,7 +278,8 @@ void bindStandardGlobals(LuauEngine& engine,
 Bound loadAndBind(const std::string& scenePath,
                   const std::shared_ptr<System>& system,
                   const std::shared_ptr<User>& user,
-                  LuauEngine& engine) {
+                  LuauEngine& engine,
+                  bool copySceneCameraToFreeCamera) {
     auto staged = stageSceneLoad(scenePath, system, user);
     if (!staged) {
         Bound failed;
@@ -288,7 +289,8 @@ Bound loadAndBind(const std::string& scenePath,
         failed.loadMessage = staged.message;
         return failed;
     }
-    return commitAndBind(std::move(staged), system, user, engine);
+    return commitAndBind(std::move(staged), system, user, engine,
+                         copySceneCameraToFreeCamera);
 }
 
 StagedSceneLoad stageSceneLoad(const std::string& scenePath,
@@ -332,7 +334,8 @@ StagedSceneLoad stageSceneLoad(const std::string& scenePath,
 Bound commitAndBind(StagedSceneLoad&& staged,
                     const std::shared_ptr<System>& system,
                     const std::shared_ptr<User>& user,
-                    LuauEngine& engine) {
+                    LuauEngine& engine,
+                    bool copySceneCameraToFreeCamera) {
     if (!staged || !system || !user) {
         Bound failed;
         failed.metadata.version = staged.metadata.version;
@@ -436,7 +439,7 @@ Bound commitAndBind(StagedSceneLoad&& staged,
 
     // staged Userをlive Userへ置換し、既定サービスも揃った最終ツリーで参照を張り直す。
     SceneLoader::resolveConstraintRefs(system.get());
-    if (user->getCamera()) {
+    if (copySceneCameraToFreeCamera && user->getCamera()) {
         user->setFreeCameraFrom(*user->getCamera());
     }
 
