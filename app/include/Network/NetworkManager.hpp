@@ -12,6 +12,8 @@
 #include <unordered_map>
 #include <vector>
 
+struct NetworkManagerTestAccess;
+
 // v2.0 ネットワーク基盤(基盤tier)の中核クラス。
 // Host起動/Client接続/ENetポーリング/RELIABLE-UNRELIABLEチャンネル送受信のみを担う。
 // リソーススコア計測によるホスト自動選出・動的ロール切替の実処理はこのセッションのスコープ外
@@ -79,6 +81,8 @@ public:
     NetworkManager(const NetworkManager&) = delete;
     NetworkManager& operator=(const NetworkManager&) = delete;
 
+    friend struct NetworkManagerTestAccess;
+
     // 現状: 応用tierの3項目(リソース計測・ホスト自動選出・動的ロール切替)は実装済み。
     // 残タスク: NetworkEvent(Luau向けRemoteEvent相当)、NAT越え。ワールドレプリケーションはReplication.hppに実装。
 
@@ -128,6 +132,10 @@ private:
     void startPunching(const PeerEndpoint& endpoint, const AdmissionToken& token, PeerId peerId);
     bool connectToCandidate(const NetworkCandidate& candidate);
     void addCandidate(std::vector<NetworkCandidate>& candidates, const NetworkCandidate& candidate);
+    bool isAdmittedPeer(PeerId peerId) const;
+    PeerId findUnadmittedPeerByAddress(uint32_t host, uint16_t port) const;
+    void dropUnadmittedPeer(PeerId peerId);
+    void expireUnadmittedPunches(float dt);
 
     ENetHost* m_host = nullptr;
     ENetPeer* m_expectedPeer = nullptr;
@@ -167,6 +175,7 @@ private:
     PeerId m_punchPeerId = 0;
     uint64_t m_punchNonce = 0;
     std::unordered_map<PeerId, PeerEndpoint> m_pendingPunches;
+    std::unordered_map<PeerId, float> m_pendingPunchElapsed;
     float m_pendingPunchTimer = 0.0f;
     ENetAddress m_stunAddress{};
     ENetAddress m_rendezvousAddress{};
