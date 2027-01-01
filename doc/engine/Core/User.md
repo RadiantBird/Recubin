@@ -30,7 +30,10 @@ Programスクリプトは`User.Camera.CFrame`を読み書きする。
 
 視点の正本は active Camera である。Character/Programでは`User.Camera`、
 Freeでは保存対象外の内部`User.FreeCamera`を使用する。内部FreeCameraはLuauへ公開しない。
-Free へ入るとき、内部 FreeCamera の CFrame は `User.Camera` からコピーしない。
+Character カメラを解放して Free へ戻るときは、内部 FreeCamera をその Character カメラの
+CFrame から始める。描画先 Workspace もその Character カメラに合わせる。L、Luau の ControlMode、Character 破棄、Studio の Play 停止や編集復帰など、
+Character から Free へ戻る通常経路を含む。Program から Free へ入るとき、シーン bind、
+およびすでに Free のままの経路では `User.Camera` の CFrame をコピーしない。
 Free から Character へ入るときも、内部 FreeCamera の CFrame は `User.Camera` へ書かない。
 追従距離は切り替え直前の Free 視点と Root から取り直す。保存済みの遠い `User.Camera` や
 `CameraDistance` へ視点を飛ばさない。

@@ -194,6 +194,9 @@ Settings には速度コピーのトグルを置く。既定はオン。ラベ�
 開いている論理シーンパスをキーとして保存する。シーンファイルには書かない。
 シーン切替の直前、Studio 終了時、および Play 停止で編集へ戻ったあとに書く。
 そのシーンの項目があるときは内部 FreeCamera の CFrame と Workspace を設定から戻す。
+Play を Character のまま止めたときは、先に Character カメラ解放として内部 FreeCamera を
+その Character カメラの CFrame から始め、その姿勢をシーン別設定へ書く。Play を Free のまま
+止めたときは停止直前の内部 FreeCamera 姿勢を保持する。
 項目が無い初回は `Preferences.Camera`、それも無ければ Camera 既定姿勢 Position `(0, -2, 5)` で
 CFrame を初期化し、Workspace だけ `User.Camera` から一度継ぐ。`User.Camera` の CFrame はコピーしない。
 保存 CFrame が壊れているときは、CFrame の復元だけを止め、妥当な Workspace は戻す。

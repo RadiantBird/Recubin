@@ -148,6 +148,7 @@ public:
     };
 
     ControlMode getControlMode() const { return m_controlMode; }
+    // Character から Free へ戻るときは、内部 FreeCamera を User.Camera の CFrame から初期化する。
     void setControlMode(ControlMode mode);
 
     // ネットワークレプリケーション用: 直近のprocessCharacterMovement()で使われた移動入力
