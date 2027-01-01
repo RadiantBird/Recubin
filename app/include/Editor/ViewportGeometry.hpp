@@ -110,4 +110,60 @@ Vector3 fixedFaceResizeOrigin(
     const Vector3& grabSigns,
     const Vector3& localCenterFactor);
 
+struct FaceHandlePosition {
+    bool valid = false;
+    Vector3 position;
+};
+
+struct AxisDragAmount {
+    bool valid = false;
+    float amount = 0.0f;
+};
+
+struct LocalAxisMapping {
+    bool valid = false;
+    int localAxis = 0;
+    float localSign = 1.0f;
+};
+
+// LOCAL face-handle center on a volume.  axis is 0/1/2 and sign is +/-1.
+// SurfaceMark uses localCenterFactor (0,0,-0.5); centered volumes use zero.
+FaceHandlePosition localFaceHandlePosition(
+    const Vector3& origin,
+    const Quaternion& worldRotation,
+    const Vector3& size,
+    int axis,
+    float sign,
+    const Vector3& localCenterFactor);
+
+// WORLD face-handle center on a world AABB.  axis is 0/1/2 and sign is +/-1.
+FaceHandlePosition worldAabbFaceHandlePosition(
+    const WorldAabb& aabb,
+    int axis,
+    float sign);
+
+// Signed studs along axisDirection from the start ray to the current ray.
+// The drag plane contains the axis and faces the start ray as much as possible.
+AxisDragAmount axisDragAmount(
+    const Ray& startRay,
+    const Ray& currentRay,
+    const Vector3& axisOrigin,
+    const Vector3& axisDirection);
+
+// Map a world axis onto the most parallel local axis.  Ties prefer X, then Y,
+// then Z.  localSign is +1 when the local axis points along the world axis.
+LocalAxisMapping mapWorldAxisToLocalAxis(
+    const Quaternion& worldRotation,
+    int worldAxis);
+
+// Add a signed stud delta to one Size axis, then apply the same minimum size
+// and absolute snap as additiveResize.
+Vector3 additiveAxisResize(
+    const Vector3& initialSize,
+    int axis,
+    float sizeDelta,
+    bool snapEnabled,
+    float snapStep,
+    float minimumSize = 0.05f);
+
 } // namespace ViewportGeometry
