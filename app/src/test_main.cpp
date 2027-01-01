@@ -18465,6 +18465,255 @@ int runFreeCameraStopRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+int runFreeCameraSerializationRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[FreeCameraSerialization] " << (condition ? "PASS: " : "FAIL: ")
+                  << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    const auto yamlContainsInstanceName = [](const YAML::Node& document,
+                                             const std::string& name) {
+        std::function<bool(const YAML::Node&)> walk = [&](const YAML::Node& node) {
+            if (!node) return false;
+            if (node.IsSequence()) {
+                for (const auto& item : node) {
+                    if (walk(item)) return true;
+                }
+                return false;
+            }
+            if (!node.IsMap()) return false;
+            if (node["ClassName"] && node["Name"] && node["Name"].IsScalar() &&
+                node["Name"].as<std::string>() == name) {
+                return true;
+            }
+            if (node["Root"] && walk(node["Root"])) return true;
+            if (node["Children"] && walk(node["Children"])) return true;
+            return false;
+        };
+        return walk(document);
+    };
+
+    const auto yamlContainsPosition = [](const YAML::Node& document,
+                                         const Vector3& position) {
+        std::function<bool(const YAML::Node&)> walk = [&](const YAML::Node& node) {
+            if (!node) return false;
+            if (node.IsSequence()) {
+                for (const auto& item : node) {
+                    if (walk(item)) return true;
+                }
+                return false;
+            }
+            if (!node.IsMap()) return false;
+            const YAML::Node savedPosition = node["Properties"]["Position"];
+            if (savedPosition && savedPosition.IsSequence() && savedPosition.size() == 3 &&
+                savedPosition[0].as<float>() == position.x &&
+                savedPosition[1].as<float>() == position.y &&
+                savedPosition[2].as<float>() == position.z) {
+                return true;
+            }
+            if (node["Root"] && walk(node["Root"])) return true;
+            if (node["Children"] && walk(node["Children"])) return true;
+            return false;
+        };
+        return walk(document);
+    };
+
+    const auto findUserCameraNode = [](const YAML::Node& document) -> YAML::Node {
+        const YAML::Node rootChildren = document["Root"]["Children"];
+        if (!rootChildren || !rootChildren.IsSequence()) return {};
+        for (const YAML::Node& rootChild : rootChildren) {
+            if (!rootChild["ClassName"] || rootChild["ClassName"].as<std::string>() != "Users") {
+                continue;
+            }
+            const YAML::Node usersChildren = rootChild["Children"];
+            if (!usersChildren || !usersChildren.IsSequence()) return {};
+            for (const YAML::Node& userNode : usersChildren) {
+                if (!userNode["ClassName"] || userNode["ClassName"].as<std::string>() != "User") {
+                    continue;
+                }
+                const YAML::Node userChildren = userNode["Children"];
+                if (!userChildren || !userChildren.IsSequence()) return {};
+                for (const YAML::Node& userChild : userChildren) {
+                    if (userChild["ClassName"] &&
+                        userChild["ClassName"].as<std::string>() == "Camera" &&
+                        userChild["Name"] &&
+                        userChild["Name"].as<std::string>() == "Camera") {
+                        return userChild;
+                    }
+                }
+            }
+        }
+        return {};
+    };
+
+    const Vector3 savedCameraPosition(12.0f, -3.0f, 48.0f);
+    const Vector3 internalFreeCameraPosition(91.0f, 17.0f, -64.0f);
+    const auto yamlOmitsInternalFreeCamera = [&](const std::string& yaml,
+                                                 const std::string& label) {
+        try {
+            const YAML::Node document = YAML::Load(yaml);
+            const bool omittedName = !yamlContainsInstanceName(document, "FreeCamera");
+            const YAML::Node cameraNode = findUserCameraNode(document);
+            const YAML::Node position = cameraNode["Properties"]["Position"];
+            const bool cameraSaved = position && position.IsSequence() &&
+                position.size() == 3 &&
+                position[0].as<float>() == savedCameraPosition.x &&
+                position[1].as<float>() == savedCameraPosition.y &&
+                position[2].as<float>() == savedCameraPosition.z;
+            const bool leakedFreePose = yamlContainsPosition(
+                document, internalFreeCameraPosition);
+            expect(omittedName, (label + " omits a FreeCamera instance").c_str());
+            expect(cameraSaved, (label + " keeps User.Camera CFrame").c_str());
+            expect(!leakedFreePose, (label + " omits the internal FreeCamera pose").c_str());
+        } catch (const std::exception& error) {
+            const std::string message = label + " YAML parses: " + error.what();
+            expect(false, message.c_str());
+        }
+    };
+
+    auto system = std::make_shared<System>();
+    auto workspace = std::make_shared<Workspace>();
+    workspace->Name = "Workspace";
+    system->addChild(workspace);
+    auto users = std::make_shared<Users>();
+    system->addChild(users);
+    auto user = std::make_shared<User>(std::make_unique<NullInputBackend>());
+    users->addChild(user);
+    user->initializeInventory();
+    user->getCamera()->WorkspacePath = "Workspace";
+    user->getCamera()->markWorkspaceReferenceAssigned();
+    user->getCamera()->setCFrame(CFrame(savedCameraPosition));
+    user->getFreeCamera()->setCFrame(CFrame(internalFreeCameraPosition));
+
+    expect(user->getFreeCamera() != nullptr, "runtime FreeCamera exists");
+    expect(user->getFreeCamera()->Parent.expired(),
+           "runtime FreeCamera is not a scene child");
+    expect(user->getChild("FreeCamera") == nullptr,
+           "User children do not include FreeCamera");
+    expect(user->getChild("Camera") == user->getCamera().get(),
+           "User.Camera remains the serialized scene Camera");
+
+    const auto serialized = SceneLoader::serializeSceneResult(system.get());
+    expect(static_cast<bool>(serialized), "scene serialization succeeds");
+    if (serialized) yamlOmitsInternalFreeCamera(serialized.yaml, "scene serialization");
+
+    const auto tempRoot = std::filesystem::temp_directory_path() /
+        ("recubin_free_camera_serialization_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    std::filesystem::create_directories(tempRoot, ec);
+    expect(!ec, "temporary serialization directory is created");
+
+    const auto savePath = tempRoot / "scene.rcbn";
+    expect(SceneLoader::saveSceneResult(system.get(), savePath.string()),
+           "scene save succeeds");
+    yamlOmitsInternalFreeCamera(FileLoader::readText(savePath.string()), "scene save");
+
+    const auto snapshotPath = tempRoot / "_snapshot.rcbn";
+    expect(SceneLoader::saveSceneResult(system.get(), snapshotPath.string()),
+           "Play snapshot save succeeds");
+    yamlOmitsInternalFreeCamera(FileLoader::readText(snapshotPath.string()), "Play snapshot");
+
+    AutosaveManager::Config autosaveConfig;
+    autosaveConfig.recoveryDebounce = std::chrono::milliseconds(0);
+    autosaveConfig.snapshotInterval = std::chrono::seconds(0);
+    autosaveConfig.retryBackoff = std::chrono::seconds(0);
+    autosaveConfig.snapshotCount = 1;
+    std::filesystem::create_directories(tempRoot / "autosave-root", ec);
+    expect(!ec, "autosave storage directory is created");
+    AutosaveManager autosave(tempRoot / "autosave-root", autosaveConfig);
+    expect(autosave.beginSession(system.get(), tempRoot / "Main.rcbn"),
+           "autosave session starts");
+    autosave.markSceneChanged();
+    const auto autosaveNow = std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
+    expect(autosave.update(autosaveNow), "autosave writes recovery and snapshot");
+    const auto recoveryPath = autosave.autosaveDirectory() / "recovery.rcbn";
+    const auto autosaveSnapshotPath = autosave.autosaveDirectory() / "snapshot_0.rcbn";
+    expect(std::filesystem::exists(recoveryPath), "autosave recovery file exists");
+    expect(std::filesystem::exists(autosaveSnapshotPath), "autosave snapshot file exists");
+    if (std::filesystem::exists(recoveryPath)) {
+        yamlOmitsInternalFreeCamera(FileLoader::readText(recoveryPath.string()),
+                                    "autosave recovery");
+    }
+    if (std::filesystem::exists(autosaveSnapshotPath)) {
+        yamlOmitsInternalFreeCamera(FileLoader::readText(autosaveSnapshotPath.string()),
+                                    "autosave snapshot");
+    }
+    autosave.endSessionNormally();
+
+    const auto yamlChildPath = tempRoot / "yaml-freecamera-child.rcbn";
+    {
+        std::ofstream yamlChildOut(yamlChildPath, std::ios::binary);
+        yamlChildOut <<
+            "recubin:\n"
+            "  type: scene\n"
+            "  version: 0\n"
+            "Root:\n"
+            "  ClassName: System\n"
+            "  Name: System\n"
+            "  Children:\n"
+            "    - ClassName: Users\n"
+            "      Name: Users\n"
+            "      Children:\n"
+            "        - ClassName: User\n"
+            "          Name: User\n"
+            "          Children:\n"
+            "            - ClassName: Camera\n"
+            "              Name: Camera\n"
+            "              Properties:\n"
+            "                Position: [1, 2, 3]\n"
+            "                Rotation: [0, 0, 0, 1]\n"
+            "                Workspace: Workspace\n"
+            "            - ClassName: Camera\n"
+            "              Name: FreeCamera\n"
+            "              Properties:\n"
+            "                Position: [77, 66, 55]\n"
+            "                Rotation: [0, 0, 0, 1]\n"
+            "                Workspace: Workspace\n"
+            "    - ClassName: Workspace\n"
+            "      Name: Workspace\n";
+    }
+
+    auto liveSystem = std::make_shared<System>();
+    auto liveUser = std::make_shared<User>(std::make_unique<NullInputBackend>());
+    auto liveFreeCamera = liveUser->getFreeCamera();
+    liveFreeCamera->setCFrame(CFrame(Vector3(-8.0f, 4.0f, 2.0f)));
+    auto stagedYamlChild = SceneRuntime::stageSceneLoad(
+        yamlChildPath.string(), liveSystem, liveUser);
+    expect(static_cast<bool>(stagedYamlChild), "YAML FreeCamera child scene stages");
+    if (stagedYamlChild) {
+        LuauEngine engine;
+        const auto boundYamlChild = SceneRuntime::commitAndBind(
+            std::move(stagedYamlChild), liveSystem, liveUser, engine);
+        expect(static_cast<bool>(boundYamlChild.workspace),
+               "YAML FreeCamera child scene binds");
+        expect(liveUser->getFreeCamera() == liveFreeCamera,
+               "YAML FreeCamera child does not replace the runtime FreeCamera");
+        expect(liveUser->getFreeCamera() && liveUser->getFreeCamera()->Parent.expired(),
+               "runtime FreeCamera stays unparented after loading a YAML FreeCamera child");
+        expect(liveUser->getFreeCamera().get() != liveUser->getChild("FreeCamera"),
+               "YAML FreeCamera child is not adopted as the internal camera");
+        expect(liveUser->getCamera() &&
+                   liveUser->getCamera()->getPosition() == Vector3(1.0f, 2.0f, 3.0f),
+               "YAML User.Camera loads as the scene Camera");
+        expect(liveUser->getFreeCamera() &&
+                   liveUser->getFreeCamera()->getPosition() != Vector3(77.0f, 66.0f, 55.0f),
+               "internal FreeCamera does not take the YAML FreeCamera child pose");
+        if (Instance* yamlFreeCameraChild = liveUser->getChild("FreeCamera")) {
+            expect(yamlFreeCameraChild != liveUser->getFreeCamera().get(),
+                   "loaded YAML FreeCamera child stays a separate scene object");
+        }
+    }
+
+    std::filesystem::remove_all(tempRoot, ec);
+
+    std::cout << "[FreeCameraSerialization] failures=" << failures
+              << " result=" << (failures == 0 ? "PASS" : "FAIL") << '\n';
+    return failures == 0 ? 0 : 1;
+}
+
 int runCharacterHoverRegression() {
     int failures = 0;
     auto expect = [&](bool condition, const char* message) {
@@ -23774,6 +24023,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--inertia-scene-probe", runInertiaSceneProbe),
 #endif
         REG("--free-camera-stop-regression", runFreeCameraStopRegression),
+        REG("--free-camera-serialization-regression", runFreeCameraSerializationRegression),
         REG("--active-camera-regression", runActiveCameraRegression),
         REG("--character-cube-fling-probe", runCharacterCubeFlingProbe),
         REG("--character-cube-gap-regression", runCharacterCubeGapRegression),
