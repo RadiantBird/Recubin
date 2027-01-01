@@ -147,12 +147,16 @@ bool ResizeGizmo::configureLocal(
         RCBN_WARN("ResizeGizmo::configureLocal: world rotation is not normalized");
         if (!m_dragging) {
             clear();
+        } else {
+            hideHandles();
         }
         return false;
     }
     if (!storeViewport(viewProjection, viewportOrigin, viewportSize)) {
         if (!m_dragging) {
             clear();
+        } else {
+            hideHandles();
         }
         return false;
     }
@@ -168,6 +172,8 @@ bool ResizeGizmo::configureLocal(
                 RCBN_WARN("ResizeGizmo::configureLocal: local face handle is invalid");
                 if (!m_dragging) {
                     clear();
+                } else {
+                    hideHandles();
                 }
                 return false;
             }
@@ -187,6 +193,8 @@ bool ResizeGizmo::configureLocal(
     if (!projectHandles(viewProjection, viewportOrigin, viewportSize)) {
         if (!m_dragging) {
             clear();
+        } else {
+            hideHandles();
         }
         return false;
     }
@@ -204,12 +212,16 @@ bool ResizeGizmo::configureWorld(
         RCBN_WARN("ResizeGizmo::configureWorld: world rotation is not normalized");
         if (!m_dragging) {
             clear();
+        } else {
+            hideHandles();
         }
         return false;
     }
     if (!storeViewport(viewProjection, viewportOrigin, viewportSize)) {
         if (!m_dragging) {
             clear();
+        } else {
+            hideHandles();
         }
         return false;
     }
@@ -224,6 +236,8 @@ bool ResizeGizmo::configureWorld(
                 RCBN_WARN("ResizeGizmo::configureWorld: world AABB face handle is invalid");
                 if (!m_dragging) {
                     clear();
+                } else {
+                    hideHandles();
                 }
                 return false;
             }
@@ -243,6 +257,8 @@ bool ResizeGizmo::configureWorld(
     if (!projectHandles(viewProjection, viewportOrigin, viewportSize)) {
         if (!m_dragging) {
             clear();
+        } else {
+            hideHandles();
         }
         return false;
     }
@@ -261,6 +277,13 @@ void ResizeGizmo::clear() {
     m_viewportSize = Vector2();
     for (int index = 0; index < HANDLE_COUNT; ++index) {
         m_handles[index] = Handle();
+    }
+}
+
+void ResizeGizmo::hideHandles() {
+    for (int index = 0; index < HANDLE_COUNT; ++index) {
+        m_handles[index].visible = false;
+        m_handles[index].screenPosition = Vector2();
     }
 }
 

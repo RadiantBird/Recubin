@@ -72,6 +72,8 @@ public:
         const Vector2& viewportSize);
 
     void clear();
+    // ドラッグ状態は残したまま、古いハンドル描画だけを消す。
+    void hideHandles();
 
     bool isConfigured() const;
     Space space() const;

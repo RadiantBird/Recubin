@@ -122,6 +122,7 @@
 #include <Editor/EditorManager.hpp>
 #include <Editor/PropertyTextInput.hpp>
 #include <Editor/ViewportGeometry.hpp>
+#include <Editor/ResizeGizmo.hpp>
 #include <Editor/ViewportSceneQueries.hpp>
 #include <Instances/ObjectValue.hpp>
 #include <Instances/NumberValue.hpp>
@@ -10631,6 +10632,90 @@ int runViewportHelperRegression() {
     expect(near(snappedAxisResize.x, 3.0f) && near(snappedAxisResize.y, 2.0f)
                && near(snappedMinimumResize.z, 0.05f),
            "axis resize snaps the absolute Size and keeps the minimum Size");
+
+    auto resizeFitWorkspace = std::make_shared<Workspace>();
+    auto resizeFitObstacle = std::make_shared<BaseCube>(
+        Vector3(0.0f, 0.0f, 0.0f), Vector3(2.0f, 2.0f, 2.0f));
+    resizeFitObstacle->Name = "ResizeFitObstacle";
+    resizeFitWorkspace->addChild(resizeFitObstacle);
+    auto resizedCube = std::make_shared<BaseCube>(
+        Vector3(2.2f, 0.0f, 0.0f), Vector3(4.0f, 2.0f, 2.0f));
+    resizedCube->Name = "ResizedCube";
+    resizeFitWorkspace->addChild(resizedCube);
+    const ViewportSceneQueries::MovementBounds resizedBounds =
+        ViewportSceneQueries::computeMovementBounds(*resizedCube);
+    const Vector3 resizedFitted = ViewportSceneQueries::fitCollision(
+        *resizeFitWorkspace, resizedBounds.center, resizedBounds, *resizedCube);
+    expect(resizedBounds.valid && resizedFitted.x > resizedBounds.center.x + 0.1f,
+           "collision fit after resize overlap moves the cube out of the obstacle");
+
+    const Matrix4 resizeGizmoProjection = Matrix4::Perspective(45.0f, 2.0f, 0.1f, 100.0f);
+    const Matrix4 resizeGizmoView = Matrix4::LookAt(
+        Vector3(0.0f, 0.0f, 0.0f),
+        Vector3(0.0f, 0.0f, -1.0f),
+        Vector3(0.0f, 1.0f, 0.0f));
+    ResizeGizmo hideHandleGizmo;
+    const bool hideHandleConfigured = hideHandleGizmo.configureLocal(
+        Vector3(0.0f, 0.0f, -5.0f),
+        identity,
+        Vector3(2.0f, 2.0f, 2.0f),
+        Vector3(0.0f, 0.0f, 0.0f),
+        resizeGizmoProjection * resizeGizmoView,
+        Vector2(10.0f, 20.0f),
+        Vector2(200.0f, 100.0f));
+    bool anyHandleVisible = false;
+    for (int index = 0; index < ResizeGizmo::HANDLE_COUNT; ++index) {
+        if (hideHandleGizmo.handle(index).visible) {
+            anyHandleVisible = true;
+            break;
+        }
+    }
+    hideHandleGizmo.hideHandles();
+    bool hiddenHandlesStayHidden = true;
+    for (int index = 0; index < ResizeGizmo::HANDLE_COUNT; ++index) {
+        if (hideHandleGizmo.handle(index).visible) {
+            hiddenHandlesStayHidden = false;
+            break;
+        }
+    }
+    expect(hideHandleConfigured && anyHandleVisible && hiddenHandlesStayHidden
+               && hideHandleGizmo.isConfigured(),
+           "hideHandles clears stale resize handles without dropping configured state");
+
+    const bool reconfiguredForDrag = hideHandleGizmo.configureLocal(
+        Vector3(0.0f, 0.0f, -5.0f),
+        identity,
+        Vector3(2.0f, 2.0f, 2.0f),
+        Vector3(0.0f, 0.0f, 0.0f),
+        resizeGizmoProjection * resizeGizmoView,
+        Vector2(10.0f, 20.0f),
+        Vector2(200.0f, 100.0f));
+    ViewportGeometry::Ray hideHandleRay;
+    hideHandleRay.origin = Vector3(0.0f, 0.0f, 0.0f);
+    hideHandleRay.direction = Vector3(0.0f, 0.0f, -1.0f);
+    const bool hideHandleDragStarted = reconfiguredForDrag
+        && hideHandleGizmo.handle(4).visible
+        && hideHandleGizmo.beginDrag(hideHandleGizmo.handle(4).screenPosition, hideHandleRay);
+    const bool hiddenAfterFailedConfigure = hideHandleDragStarted
+        && !hideHandleGizmo.configureLocal(
+            Vector3(0.0f, 0.0f, 5.0f),
+            identity,
+            Vector3(2.0f, 2.0f, 2.0f),
+            Vector3(0.0f, 0.0f, 0.0f),
+            resizeGizmoProjection * resizeGizmoView,
+            Vector2(10.0f, 20.0f),
+            Vector2(200.0f, 100.0f));
+    bool failedConfigureHidHandles = hiddenAfterFailedConfigure;
+    for (int index = 0; index < ResizeGizmo::HANDLE_COUNT; ++index) {
+        if (hideHandleGizmo.handle(index).visible) {
+            failedConfigureHidHandles = false;
+            break;
+        }
+    }
+    expect(hideHandleDragStarted && hiddenAfterFailedConfigure
+               && failedConfigureHidHandles && hideHandleGizmo.isDragging(),
+           "failed configure during resize drag hides leftover handles and keeps the drag");
+    hideHandleGizmo.endDrag();
 
     auto zoomBackend = std::make_unique<FrameRateTestInputBackend>();
     FrameRateTestInputBackend* zoomInput = zoomBackend.get();

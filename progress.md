@@ -1830,3 +1830,9 @@
 - 3 ブランチと手動確認シーンを dev に統合。ユーザーが地形の衝突と物理制約の更新を手動確認した。
 - 統合後 Windows/MSVC Release RecubinTest ビルド、--physics-creation-failure-regression、--terrain-rebuild-regression、--joint-creation-failure-regression、--physics-lifecycle-regression、--constraint-rebind-regression、--terrain-instance-regression、--motor-servo-regression が成功。
 - 統合レビューで新規の確定回帰は見つからなかった。既存の Weld compound 再構築時に native body / shape 生成が失敗すると論理 handle が残り自動回復しない経路は今回の対象外として残る。Workspace に外部 Physics の dangling pointer が残る既存の寿命前提も未解決。
+
+## 2027-01-02 衝突リサイズ後のギズモ／ゴースト残留
+
+- 原因: Resize は Size 更新後に Collision Fit を適用せず、適用後も面ハンドルを置き直していなかった。シーン画像はギズモより先に描かれるため、フィットやリサイズでキューブが動いても選択アウトラインが旧位置に残る。ドラッグ中の configure 失敗では古いハンドルを残していた。
+- Resize 適用後に現行境界で `fitCollision` し、ハンドル再配置とシーン再描画を行う。configure 失敗時はドラッグを維持したままハンドルを隠す。Select の自由ドラッグ後もシーンを再描画する。
+- `--viewport-helper-regression` にリサイズ後フィットとハンドル非表示の試験を追加。MSVC / xmake がこの環境に無いため、製品ビルドと回帰実行は未実施。`git diff --check` は実施。
