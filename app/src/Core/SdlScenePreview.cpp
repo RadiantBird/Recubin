@@ -1374,7 +1374,7 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
                         SDL_GPUCommandBuffer& commandBuffer, unsigned width, unsigned height,
                         std::string& error, std::span<BaseCube* const> selected,
                         SdlSurfaceGuiLayers* surfaceLayers, bool renderRenderingDebug,
-                        bool renderPhysicsDebug) {
+                        bool renderPhysicsDebug, Camera* viewCamera) {
     m_state->viewProjection = viewProjection;
     m_state->effectTime = effectTime;
     m_state->frameSucceeded = false;
@@ -1765,7 +1765,12 @@ bool SdlLiveScene::draw(Workspace& workspace, const Matrix4& viewProjection,
             {0, 1}, {1, 3}, {3, 2}, {2, 0}, {4, 5}, {5, 7},
             {7, 6}, {6, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
         for (Camera* camera : cameras) {
-            if (!camera || camera->getReferencedWorkspace() != &workspace) continue;
+            if (!camera || camera->getReferencedWorkspace() != &workspace) {
+                continue;
+            }
+            if (viewCamera != nullptr && camera == viewCamera) {
+                continue;
+            }
             const CFrame frame = camera->getWorldCFrame();
             const Vector3 forward = frame.Rotation.getForward();
             const Vector3 right = frame.Rotation.getRight();

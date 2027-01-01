@@ -15,6 +15,7 @@ class User;
 class Workspace;
 class SdlBasicRenderer;
 class BaseCube;
+class Camera;
 struct Color4;
 
 inline constexpr float SDL_SCENE_FOV_Y_DEGREES = 45.0f;
@@ -40,7 +41,8 @@ public:
               std::string& error, std::span<BaseCube* const> selected = {},
               SdlSurfaceGuiLayers* surfaceLayers = nullptr,
               bool renderRenderingDebug = false,
-              bool renderPhysicsDebug = false);
+              bool renderPhysicsDebug = false,
+              Camera* viewCamera = nullptr);
     bool drawOutline(SDL_GPUCommandBuffer& commandBuffer,
                      std::span<BaseCube* const> targets,
                      const Color4& color, float thickness, std::string& error);

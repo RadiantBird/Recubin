@@ -297,6 +297,12 @@ ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
     sceneRequest.renderPhysicsDebug   = showPhysicsDebug;
     sceneRequest.renderRenderingDebug = showRenderingDebug;
     sceneRequest.isFocused            = isViewportFocused;
+    if (!m_useOwnCamera && user) {
+        const auto activeCamera = user->getActiveCamera();
+        if (activeCamera) {
+            sceneRequest.viewCamera = activeCamera.get();
+        }
+    }
     const ViewportImage image = m_noSignal ? ViewportImage{} : renderScene(sceneRequest);
 
     // パネルの画面座標原点（タイトルバー分を除いた正確な左上）

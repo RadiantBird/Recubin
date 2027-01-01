@@ -10,6 +10,7 @@ class Instance;
 class BaseCube;
 class User;
 class Workspace;
+class Camera;
 struct GameGuiRenderContext;
 struct Color4;
 struct Vector3;
@@ -27,6 +28,7 @@ struct ViewportRenderDesc {
     bool renderPhysicsDebug = false;
     bool renderRenderingDebug = false;
     bool isFocused = false;
+    Camera* viewCamera = nullptr;
 };
 
 // Host-owned viewport renderer.  No SDL/GPU types cross this editor boundary.

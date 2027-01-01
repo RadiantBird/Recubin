@@ -16,6 +16,10 @@ Play 停止でも `User.Camera` の CFrame を内部カメラへコピーしな�
 Free へ戻るときは、内部 FreeCamera をその Character カメラの CFrame から始める。
 F はフォーカス中 Viewport の表示カメラを選択 Spatial へ寄せる。Primary では active Camera、
 Secondary では独立カメラが対象である。Ctrl 押下中の F は実行しない。
+描画デバッグの Camera 錐台は、表示中 Workspace を参照する Camera を対象にする。
+そのビューを現在動かしているカメラは含めない。Primary の Free では内部 FreeCamera、
+Character / Program では `User.Camera` を除外する。Secondary の独立カメラはシーン Camera ではないので、
+参照が一致するシーン Camera はすべて描く。内部 FreeCamera はシーン木へ追加しない。
 `onRender()` は ImGui ウィンドウのスコープを所有するフレームオーケストレーターであり、
 個々の機能は private メソッドへ分割されている。表示領域は private 値型 `ViewportLayout` に
 まとめ、レターボックス後の画像原点とサイズをすべての投影・入力処理で共有する。カメラ値は

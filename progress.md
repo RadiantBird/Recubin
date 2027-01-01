@@ -1855,3 +1855,10 @@
 - Windows/MSVC Release の `xmake build Recubin RecubinTest`、`--viewport-helper-regression`、`git diff --check` が成功。
 - レビューで、Model 衝突フィット試験が子の local 位置を確定していなかったことを直し、対象回帰を再実行して成功した。
 - GCC 構文検査は Windows/MSVC 依存のため省略。Studio 実画面の Settings ウィンドウ、言語切替、衝突フィットの見た目、コードエディタの文字サイズは未確認。全回帰は未実施。ユーザーの `assets/scenes/test_scene.yaml` 変更は保持した。
+
+## 2027-01-02 Rendering debug camera frustum
+
+- 描画デバッグの Camera 錐台から、そのビューを現在動かしているカメラを除外する。Primary は `User::getActiveCamera()`、Secondary は独立カメラなのでシーン Camera を除外しない。内部 FreeCamera はシーン木に無いので収集されない。
+- 変更: `ViewportPanel.cpp`、`ViewportSceneRenderer.hpp`、`SdlStudioViewportRenderer.cpp`、`SdlScenePreview.hpp/.cpp`、`doc/engine/Editor/ViewportPanel.md`。
+- Windows/MSVC Release の `xmake build Recubin` と `git diff --check` が成功。GCC 構文検査は Windows/MSVC 依存のため省略。対応する回帰テストは無い。Studio 実画面は未確認。
+- 次の確認は Studio で描画デバッグをオンにし、Free では `User.Camera` の錐台が出ること、Character では視点カメラの錐台が出ないこと。

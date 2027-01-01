@@ -215,7 +215,7 @@ ImTextureRef SdlStudioViewportRenderer::renderViewport(const ViewportPanel& pane
                     request.cameraForward, request.cameraUp, SDL_SCENE_FOV_Y_DEGREES, m_elapsed, *m_commandBuffer,
                     static_cast<unsigned>(request.width), static_cast<unsigned>(request.height),
                     sceneError, selected, &m_surfaceGui->layers(), request.renderRenderingDebug,
-                    request.renderPhysicsDebug)) {
+                    request.renderPhysicsDebug, request.viewCamera)) {
         reportError("SDL Studio viewport renderer: " + sceneError);
         return ImTextureRef{};
     }
