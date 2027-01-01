@@ -190,6 +190,12 @@ public:
     std::shared_ptr<::Camera> getFreeCamera() const { return FreeCamera; }
     std::shared_ptr<::Camera> getActiveCamera() const;
     void setFreeCameraFrom(const ::Camera& camera);
+    // トグルがオンのときだけ、シーン User.Camera の回転・ズーム速度を内部 FreeCamera へコピーする。
+    // CFrame や距離設定はコピーしない。
+    void copySceneCameraSpeedsToFreeCameraIfEnabled();
+    void notifySceneCameraSpeedChanged(::Camera* camera);
+    bool copySceneCameraSpeedsEnabled() const { return m_copySceneCameraSpeeds; }
+    void setCopySceneCameraSpeedsEnabled(bool enabled);
     void recoverFreeCameraWorkspace();
     void followCameraWorkspaceReference(const std::string& previousPath);
     void followCharacterCameraWorkspace();
@@ -335,6 +341,7 @@ private:
     bool m_toolInputEnabled = true;
     ControlMode m_controlMode = ControlMode::Character;
     std::optional<ControlMode> m_lastProcessedControlMode;
+    bool m_copySceneCameraSpeeds = true;
 
     // CtrlLock(Roblox ShiftLock相当)
     bool ctrlLockEnabled = false;

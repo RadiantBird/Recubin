@@ -20,6 +20,8 @@ constexpr std::array<Entry, static_cast<size_t>(LocKey::Count)> kTable = { {
     { "日本語",            "Japanese" },
     { "English",           "English" },
     { "垂直同期（診断用）", "Vertical Sync (diagnostic)" },
+    { "内部カメラの回転・ズーム速度をシーンの Camera に合わせる（CFrame は合わせない）",
+      "Match internal camera rotation and zoom speeds to the scene Camera (do not match CFrame)" },
     { "テーマ",            "Theme" },
     { "Classic",           "Classic" },
     { "Frutiger",          "Frutiger" },

@@ -157,13 +157,15 @@ User::User(std::unique_ptr<IInputBackend> input, bool isRemoteUser)
 void User::setControlMode(ControlMode mode) {
     if (mode == m_controlMode) return;
     // Free へ入るときは内部 FreeCamera の CFrame を User.Camera からコピーしない。
+    // 速度コピートグルがオンなら、回転・ズーム速度だけを再コピーする。
+    if (mode == ControlMode::Free) {
+        copySceneCameraSpeedsToFreeCameraIfEnabled();
+    }
     if (mode == ControlMode::Character && m_controlMode == ControlMode::Free &&
         FreeCamera && Camera) {
         // Free と Character の CFrame は分離する。内部 FreeCamera の CFrame は
-        // User.Camera へ書かない。追従距離は切り替え直前の Free 視点と Root から取り直す。
-        Camera->rotationSpeed = FreeCamera->rotationSpeed;
-        Camera->zoomSpeed = FreeCamera->zoomSpeed;
-        Camera->mouseZoomSpeed = FreeCamera->mouseZoomSpeed;
+        // User.Camera へ書かない。速度も内部カメラから User.Camera へ戻さない。
+        // 追従距離は切り替え直前の Free 視点と Root から取り直す。
         Camera->firstPersonThreshold = FreeCamera->firstPersonThreshold;
         Camera->minCameraDistance = FreeCamera->minCameraDistance;
         Camera->ctrlLockOffsetDistance = FreeCamera->ctrlLockOffsetDistance;
@@ -226,6 +228,42 @@ void User::setFreeCameraFrom(const ::Camera& source) {
     if (Workspace* workspace = source.getReferencedWorkspace()) {
         FreeCamera->setRuntimeWorkspace(workspace);
         FreeCamera->WorkspacePath = source.WorkspacePath;
+    }
+}
+
+void User::copySceneCameraSpeedsToFreeCameraIfEnabled() {
+    if (!m_copySceneCameraSpeeds) {
+        return;
+    }
+    if (!FreeCamera) {
+        RCBN_ERROR("User::copySceneCameraSpeedsToFreeCameraIfEnabled: FreeCamera is unset");
+        return;
+    }
+    if (!Camera) {
+        RCBN_ERROR("User::copySceneCameraSpeedsToFreeCameraIfEnabled: User.Camera is unset");
+        return;
+    }
+    FreeCamera->rotationSpeed = Camera->rotationSpeed;
+    FreeCamera->mouseRotationSpeed = Camera->mouseRotationSpeed;
+    FreeCamera->zoomSpeed = Camera->zoomSpeed;
+    FreeCamera->mouseZoomSpeed = Camera->mouseZoomSpeed;
+}
+
+void User::notifySceneCameraSpeedChanged(::Camera* camera) {
+    if (!camera) {
+        RCBN_ERROR("User::notifySceneCameraSpeedChanged: Camera is unset");
+        return;
+    }
+    if (Camera.get() != camera) {
+        return;
+    }
+    copySceneCameraSpeedsToFreeCameraIfEnabled();
+}
+
+void User::setCopySceneCameraSpeedsEnabled(bool enabled) {
+    m_copySceneCameraSpeeds = enabled;
+    if (enabled) {
+        copySceneCameraSpeedsToFreeCameraIfEnabled();
     }
 }
 
@@ -1096,9 +1134,6 @@ void User::processInput(Physics* physics, float deltaTime, bool viewportFocused,
         firstPersonThreshold = activeCamera->firstPersonThreshold;
         minCameraDistance = activeCamera->minCameraDistance;
         ctrlLockOffsetDistance = activeCamera->ctrlLockOffsetDistance;
-        if (processingMode == ControlMode::Free && Camera) {
-            mouseRotationSpeed = Camera->mouseRotationSpeed;
-        }
         updateVectors();
     }
     if (!m_input) return;

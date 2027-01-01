@@ -671,6 +671,17 @@ void EditorManager::render() {
                     Loc::t(Loc::LocKey::SettingsVSync), nullptr, &vsync)) {
                 setVSyncEnabled(vsync);
             }
+            if (!m_user) {
+                RCBN_ERROR("Cannot edit scene camera speed copy setting: User is unset");
+            } else {
+                bool copySpeeds = m_user->copySceneCameraSpeedsEnabled();
+                if (ImGui::MenuItem(
+                        Loc::t(Loc::LocKey::SettingsCopySceneCameraSpeeds),
+                        nullptr,
+                        &copySpeeds)) {
+                    m_user->setCopySceneCameraSpeedsEnabled(copySpeeds);
+                }
+            }
             ImGui::EndMenu();
         }
         ImGui::EndMenuBar();
