@@ -8,13 +8,21 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <functional>
+#include <chrono>
 
 class Physics;
 class Force;
 class LiquidCube;
+class Attachment;
 
 class Box3DPhysicsBackend final : public IPhysicsBackend {
 private:
+    friend class PhysicsCreationTestAccess;
+    // Native creation functions are replaceable per world for failure-path tests.
+    decltype(&b3CreateBody) m_createBody = &b3CreateBody;
+    decltype(&b3CreateTransformedHullShape) m_createHullShape =
+        &b3CreateTransformedHullShape;
     struct BodyEntry {
         std::weak_ptr<BaseCube> cube;
         BaseCube* cubeRaw = nullptr;
@@ -123,6 +131,25 @@ private:
     // BodyEntry values for every body.
     std::vector<ForceBodyState> m_forceBodyStates;
     std::vector<ConstraintEntry> m_constraints;
+    struct JointInputs {
+        const BaseCube* cube0 = nullptr;
+        const BaseCube* cube1 = nullptr;
+        std::uint64_t body0 = 0;
+        std::uint64_t body1 = 0;
+        const Attachment* attachment0 = nullptr;
+        const Attachment* attachment1 = nullptr;
+        CFrame frame0;
+        CFrame frame1;
+        std::vector<std::uint32_t> settings;
+    };
+    struct JointFailure {
+        std::weak_ptr<Instance> constraint;
+        JointInputs inputs;
+        unsigned int consecutiveFailures = 0;
+        std::chrono::steady_clock::time_point retryAfter;
+    };
+    std::unordered_map<Instance*, JointFailure> m_jointFailures;
+    std::function<bool(const Instance&)> m_failJointCreation;
     std::vector<YawForceDiagnostic> m_yawForceDiagnostics;
     std::vector<NoCollisionEntry> m_noCollisionEntries;
     bool m_batchCreatingConstraints = false;
@@ -141,6 +168,7 @@ private:
     std::unordered_map<const BaseCube*, std::set<ShapeFailureReason>>
         m_shapeFailureWarnings;
     std::unordered_map<const BaseCube*, std::weak_ptr<BaseCube>> m_shapeLogOwners;
+    std::unordered_map<const BaseCube*, PhysicsActorCreationResult> m_actorFailures;
     // setGravityEnabled() の論理状態。MaintainVelocity による一時抑止を
     // 解除した際、明示的に無効化された重力を誤って有効化しないため保持する。
     std::unordered_map<const BaseCube*, bool> m_gravityEnabled;
@@ -181,6 +209,9 @@ private:
     void reportShapeFailure(
         const std::shared_ptr<BaseCube>& cube, ShapeFailureReason reason);
     void recordShapeSuccess(const std::shared_ptr<BaseCube>& cube, bool normalHull);
+    void reportActorFailure(const std::shared_ptr<BaseCube>& cube,
+                            PhysicsActorCreationResult result);
+    void clearActorFailure(const BaseCube* cube);
     void clearShapeLogState(const BaseCube* cube);
     void assignBody(BaseCube& cube, b3BodyId bodyId, const CFrame& localOffset);
     b3ShapeId createCubeShape(
@@ -207,16 +238,21 @@ private:
     void recreateConstraintsFor(const std::set<BaseCube*>& cubes);
     PhysicsConstraintHandle allocateLogicalConstraintHandle();
     ConstraintEntry* findConstraint(const std::shared_ptr<Instance>& constraint);
+    JointInputs jointInputs(const std::shared_ptr<Instance>& constraint) const;
+    b3JointId createNativeJoint(const std::shared_ptr<Instance>& constraint,
+                                const std::function<b3JointId()>& create);
     void clearConstraintHandle(Instance& constraint);
     void createPendingConstraints(Workspace& workspace);
     static CubePair normalizePair(const BaseCube* first, const BaseCube* second);
 
 public:
-    explicit Box3DPhysicsBackend(Physics* facade);
+    explicit Box3DPhysicsBackend(Physics* facade,
+        std::function<bool(const Instance&)> failJointCreation = {});
     ~Box3DPhysicsBackend() override;
 
     bool init() override;
     bool isAvailable() const override;
+    bool constraintCreationBlocked(const std::shared_ptr<Instance>& constraint) override;
     PhysicsBackendType getType() const override;
 
     void update(Workspace& workspace, float dt) override;
@@ -226,7 +262,7 @@ public:
     void moveWeldAssembly(
         const std::shared_ptr<BaseCube>& member, const CFrame& worldCFrame) override;
 
-    void createActor(const std::shared_ptr<BaseCube>& cube) override;
+    PhysicsActorCreationResult createActor(const std::shared_ptr<BaseCube>& cube) override;
     void recreateActor(const std::shared_ptr<BaseCube>& cube) override;
     void removeCube(const std::shared_ptr<BaseCube>& cube) override;
     void onCubeDestroyed(BaseCube& cube) override;
@@ -312,7 +348,7 @@ public:
 
     PhysicsTerrainHandle createTerrain(
         const PhysicsTerrainDescriptor& descriptor) override;
-    PhysicsTerrainHandle replaceTerrain(
+    std::optional<PhysicsTerrainHandle> replaceTerrain(
         PhysicsTerrainHandle oldHandle,
         const PhysicsTerrainDescriptor& descriptor) override;
     void destroyTerrain(PhysicsTerrainHandle handle) override;

@@ -73,7 +73,7 @@ public:
     virtual void syncAllCubes() = 0;
     virtual void moveWeldAssembly(const std::shared_ptr<BaseCube>& member, const CFrame& worldCFrame) = 0;
 
-    virtual void createActor(const std::shared_ptr<BaseCube>& cube) = 0;
+    virtual PhysicsActorCreationResult createActor(const std::shared_ptr<BaseCube>& cube) = 0;
     virtual void recreateActor(const std::shared_ptr<BaseCube>& cube) = 0;
     virtual void removeCube(const std::shared_ptr<BaseCube>& cube) = 0;
     virtual void onCubeDestroyed(BaseCube& cube) = 0;
@@ -145,6 +145,8 @@ public:
     virtual void createBallSocket(const std::shared_ptr<BallSocket>& ballSocket) = 0;
     virtual void createNoCollision(const std::shared_ptr<NoCollision>& noCollision) = 0;
     virtual void removeConstraint(const std::shared_ptr<Instance>& constraint) = 0;
+    // A failed native creation may be suppressed until its inputs change.
+    virtual bool constraintCreationBlocked(const std::shared_ptr<Instance>&) { return false; }
     virtual void updateConstraint(const std::shared_ptr<Instance>& constraint) = 0;
 
     virtual bool raycast(
@@ -185,7 +187,8 @@ public:
     virtual Vector3 getGravity() const = 0;
 
     virtual PhysicsTerrainHandle createTerrain(const PhysicsTerrainDescriptor& descriptor) = 0;
-    virtual PhysicsTerrainHandle replaceTerrain(
+    // A disengaged result preserves oldHandle. An engaged empty handle removes it.
+    virtual std::optional<PhysicsTerrainHandle> replaceTerrain(
         PhysicsTerrainHandle oldHandle,
         const PhysicsTerrainDescriptor& descriptor) = 0;
     virtual void destroyTerrain(PhysicsTerrainHandle handle) = 0;

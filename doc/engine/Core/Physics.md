@@ -24,6 +24,13 @@ Box3Dを使った剛体物理シミュレーション。Cubeへのbody割り当�
 | `getAngularVelocity(cube)` | native bodyの角速度をread-onlyで取得。body未接続時はゼロ |
 | `consumeContactImpact(cube)` | 前回physics update以降のCube単位最大contact impactを返して消費。Box3Dはnormal impulseを優先し、無い場合はnormal approach speedをstud/s相当へ換算 |
 
+`createActor` は `PhysicsActorCreationResult` を返す。無効な記述、他の world の所有、
+native body、通常 shape、touch sensor の生成失敗を区別する。すべての shape が生成された後に
+body の handle と所有者を確定する。途中で失敗した場合は仮 body を破棄する。
+Workspace の登録処理は所属中の Cube を成功まで保持し、失敗時は 250ms から最大 2 秒まで
+間隔を延ばして再試行する。同じ失敗の診断は連続中に一度だけ出し、成功時に解除する。
+生成待ち Cube を参照する制約は、必要な body が揃うまで接続を保留する。
+
 ## RaycastHit 構造体
 
 ```cpp
@@ -48,6 +55,21 @@ Weld assembly の body 原点と member のワールド CFrame は別概念で�
 ```
 
 Box3D worldは内蔵スケジューラを使用する。worker数は論理プロセッサ数の半分を目安に、呼び出し元threadを含む2〜4へ制限する（単一論理プロセッサでは1）。Box3Dの推奨どおり効率コアやSMTを無制限に使用せず、小規模sceneのtask scheduling overheadを抑える。
+
+## Joint 生成失敗
+
+Rope、Spring、PrismaticConstraint、Rod、BallSocket、Motor、Motor6D の
+Box3D joint 生成が失敗した場合、制約の型とパス、両端点のパスと body ID を報告する。
+同じ端点・body・Attachment・設定での生成は失敗状態が続く間は再試行しない。
+設定が連続して変化する場合も、失敗が続くと再試行間隔を最大1秒まで延ばす。
+成功時には間隔をリセットする。
+入力変更、無効化と再有効化、Workspace の離脱と再登録で再試行できる。
+body の生成待ちは joint 生成失敗として記録しない。Weld で同じ body に属する
+端点には従来どおり論理 handle を割り当てる。
+
+失敗記録は制約を弱参照し、制約の破棄、解除、または物理 world のクリア時に除去する。
+回帰テスト `--joint-creation-failure-regression` は world 単位で生成失敗を注入し、
+反復更新、入力変更、無効化、body 再構築、共有 body を確認する。
 
 `syncAllCubes()`はBodyEntryに保持した共有body状態を使い、Cubeごとの全Body再検索を行わない。単独Anchored Cubeは最後にnative bodyへ送ったworld CFrameと現在値が同一ならBox3Dへのtarget transform更新を省略する。親Spatialの移動等でworld CFrameが変わった場合は次の同期で更新する。Weld共有bodyとdynamic bodyは従来どおりnative bodyを正としてmember姿勢を反映する。
 

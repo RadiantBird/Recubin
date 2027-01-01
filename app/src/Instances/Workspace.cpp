@@ -53,6 +53,7 @@ void Workspace::registerCube(const std::shared_ptr<Instance>& c) {
 }
 
 void Workspace::unregisterCube(const Instance* c) {
+    m_actorRetries.erase(c);
     if (m_pendingInstanceSet.size() != pendingInstances.size()) {
         m_pendingInstanceSet.clear();
         for (const auto& value : pendingInstances) m_pendingInstanceSet.insert(value.get());

@@ -9,12 +9,19 @@
 
 class Attachment;
 class System;
+class TerrainStreamer;
 
 class Physics {
 private:
+    friend class Box3DPhysicsBackend;
+    friend class PhysicsCreationTestAccess;
+    static bool isValidCubeDescriptor(const BaseCube& cube);
+    friend class TerrainStreamer;
     static PhysicsBackendType s_requestedBackend;
 
     std::unique_ptr<IPhysicsBackend> m_backend;
+    std::shared_ptr<void> m_lifetimeToken = std::make_shared<char>();
+    std::weak_ptr<void> getLifetimeToken() const;
     PhysicsBackendType m_backendType = PhysicsBackendType::PhysX;
 
 public:
@@ -59,6 +66,8 @@ public:
     static std::function<void(BaseCube*, BaseCube*)> s_touchEndCallback;
 
     Physics();
+    // Allows a test to fail selected native joint creations in one world.
+    explicit Physics(std::function<bool(const Instance&)> failJointCreation);
     ~Physics();
 
     static bool configureBackendFromCommandLine(int argc, char* argv[]);
@@ -85,7 +94,7 @@ public:
     void syncAllCubes();
     void moveWeldAssembly(const std::shared_ptr<BaseCube>& member, const CFrame& worldCFrame);
 
-    void createActor(const std::shared_ptr<BaseCube>& cube);
+    PhysicsActorCreationResult createActor(const std::shared_ptr<BaseCube>& cube);
     void recreateActor(const std::shared_ptr<BaseCube>& cube);
     void removeCube(const std::shared_ptr<BaseCube>& cube);
     void onCubeDestroyed(BaseCube& cube);
@@ -175,7 +184,7 @@ public:
     Vector3 getGravity() const;
 
     PhysicsTerrainHandle createTerrain(const PhysicsTerrainDescriptor& descriptor);
-    PhysicsTerrainHandle replaceTerrain(
+    std::optional<PhysicsTerrainHandle> replaceTerrain(
         PhysicsTerrainHandle oldHandle,
         const PhysicsTerrainDescriptor& descriptor);
     void destroyTerrain(PhysicsTerrainHandle handle);

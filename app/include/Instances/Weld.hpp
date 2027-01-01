@@ -40,7 +40,8 @@ public:
     // 指定キューブに Weld で連鎖接続された全 BaseCube を収集する（BFS）
     // root: 溶接ツリーを走査する起点（Workspace でも StarterCharacter/System でも可）
     static std::vector<std::shared_ptr<BaseCube>>
-        collectAssembly(const std::shared_ptr<BaseCube>& start, const Instance& root);
+        collectAssembly(const std::shared_ptr<BaseCube>& start, const Instance& root,
+                        bool requireBound = false);
 
     virtual std::string getClassName() override;
     virtual bool IsA(std::string className) override;

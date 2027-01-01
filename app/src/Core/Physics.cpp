@@ -98,6 +98,10 @@ bool validTerrainDescriptor(const PhysicsTerrainDescriptor& descriptor) {
 }
 
 IPhysicsBackend::~IPhysicsBackend() = default;
+
+bool Physics::isValidCubeDescriptor(const BaseCube& cube) {
+    return validCubeDescriptor(cube);
+}
 void IPhysicsBackend::setPreStepHook(PreStepHook hook) {
     m_preStepHook = std::move(hook);
 }
@@ -122,12 +126,20 @@ bool IPhysicsBackend::shapeCastBox(
     return false;
 }
 
-Physics::Physics()
+Physics::Physics() : Physics(std::function<bool(const Instance&)>{}) {}
+
+Physics::Physics(std::function<bool(const Instance&)> failJointCreation)
     : m_backendType(s_requestedBackend) {
-    m_backend = std::make_unique<Box3DPhysicsBackend>(this);
+    m_backend = std::make_unique<Box3DPhysicsBackend>(this, std::move(failJointCreation));
 }
 
-Physics::~Physics() = default;
+Physics::~Physics() {
+    m_lifetimeToken.reset();
+}
+
+std::weak_ptr<void> Physics::getLifetimeToken() const {
+    return m_lifetimeToken;
+}
 
 bool Physics::configureBackendFromCommandLine(int argc, char* argv[]) {
     bool found = false;
@@ -288,7 +300,9 @@ void Physics::reconcileConstraints(Workspace& workspace) {
 
     for (const auto& value : constraints) {
         if (!std::static_pointer_cast<PhysicsConstraint>(value)->Enabled) {
-            if (m_constraintBindings.contains(value.get())) m_backend->removeConstraint(value);
+            if (m_constraintBindings.contains(value.get()) ||
+                m_backend->constraintCreationBlocked(value))
+                m_backend->removeConstraint(value);
             workspace.unregisterConstraint(value.get());
             m_constraintBindings.erase(value.get());
             continue;
@@ -387,7 +401,9 @@ void Physics::reconcileConstraints(Workspace& workspace) {
             m_backend->hasBody(*cube1);
 
         if (!bodiesOwned) {
-            if (handle) m_backend->removeConstraint(value);
+            if (handle || m_constraintBindings.contains(value.get()) ||
+                (!endpointsInWorkspace && m_backend->constraintCreationBlocked(value)))
+                m_backend->removeConstraint(value);
             m_constraintBindings.erase(value.get());
             if (endpointsInWorkspace) {
                 // body が同じ update のpending flushで作成される場合がある。
@@ -426,6 +442,8 @@ void Physics::reconcileConstraints(Workspace& workspace) {
         }
         current.axis = axis;
 
+        const bool creationBlocked = !handle &&
+            m_backend->constraintCreationBlocked(value);
         const bool bindingFinite =
             finiteVector(current.localFrame0.Position) &&
             finiteQuaternion(current.localFrame0.Rotation) &&
@@ -442,6 +460,7 @@ void Physics::reconcileConstraints(Workspace& workspace) {
         m_invalidBindingWarnings.erase(value.get());
 
         if (!handle) {
+            if (creationBlocked) continue;
             workspace.registerConstraint(value);
             m_constraintBindings[value.get()] = current;
             continue;
@@ -528,20 +547,9 @@ void Physics::moveWeldAssembly(const std::shared_ptr<BaseCube>& member, const CF
     RCBN_PHYSICS_VOID(moveWeldAssembly, member, cframe);
 }
 
-void Physics::createActor(const std::shared_ptr<BaseCube>& cube) {
-    if (!isAvailable() || !cube) return;
-    if (!validCubeDescriptor(*cube)) {
-        RCBN_ERROR("Refusing invalid physics body descriptor: " << cube->Name);
-        return;
-    }
-    if (cube->m_physicsOwner && cube->m_physicsOwner != this) {
-        RCBN_ERROR("Refusing to create a body owned by another Physics world: "
-                   << cube->Name);
-        return;
-    }
-    cube->m_physicsOwner = this;
-    m_backend->createActor(cube);
-    if (!m_backend->hasBody(*cube)) cube->m_physicsOwner = nullptr;
+PhysicsActorCreationResult Physics::createActor(const std::shared_ptr<BaseCube>& cube) {
+    if (!isAvailable()) return PhysicsActorCreationResult::Unavailable;
+    return m_backend->createActor(cube);
 }
 
 void Physics::recreateActor(const std::shared_ptr<BaseCube>& cube) {
@@ -826,15 +834,18 @@ PhysicsTerrainHandle Physics::createTerrain(const PhysicsTerrainDescriptor& desc
     return m_backend->createTerrain(descriptor);
 }
 
-PhysicsTerrainHandle Physics::replaceTerrain(
+std::optional<PhysicsTerrainHandle> Physics::replaceTerrain(
     PhysicsTerrainHandle oldHandle,
     const PhysicsTerrainDescriptor& descriptor) {
     const bool empty = descriptor.vertices.empty() && descriptor.indices.empty() &&
         descriptor.hulls.empty();
-    if (!isAvailable()) return oldHandle;
+    if (!isAvailable()) {
+        RCBN_ERROR("Terrain replacement requires an available physics backend");
+        return std::nullopt;
+    }
     if (!empty && !validTerrainDescriptor(descriptor)) {
         RCBN_ERROR("Rejected invalid Terrain replacement; old handle retained");
-        return oldHandle;
+        return std::nullopt;
     }
     return m_backend->replaceTerrain(oldHandle, descriptor);
 }

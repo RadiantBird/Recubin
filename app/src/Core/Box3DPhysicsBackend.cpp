@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cfloat>
 #include <cmath>
 #include <functional>
@@ -603,9 +604,11 @@ void syncCubeWorldCFramePreservingAttachments(
 }
 }
 
-Box3DPhysicsBackend::Box3DPhysicsBackend(Physics* facade)
+Box3DPhysicsBackend::Box3DPhysicsBackend(
+    Physics* facade, std::function<bool(const Instance&)> failJointCreation)
     : m_facade(facade),
       m_subSteps(Workspace::DEFAULT_PHYSICS_SUBSTEPS),
+      m_failJointCreation(std::move(failJointCreation)),
       m_noCollisionSnapshot(std::make_shared<const std::set<CubePair>>()) {}
 
 Box3DPhysicsBackend::~Box3DPhysicsBackend() {
@@ -758,16 +761,56 @@ void Box3DPhysicsBackend::reportShapeFailure(
 void Box3DPhysicsBackend::recordShapeSuccess(
     const std::shared_ptr<BaseCube>& cube, bool normalHull) {
     if (!cube) return;
-    m_shapeFailureWarnings.erase(cube.get());
     if (normalHull) m_boundsFallbackWarnings.erase(cube.get());
-    if (!m_boundsFallbackWarnings.contains(cube.get()))
+    if (!m_boundsFallbackWarnings.contains(cube.get()) &&
+        !m_shapeFailureWarnings.contains(cube.get()) && !m_actorFailures.contains(cube.get()))
         m_shapeLogOwners.erase(cube.get());
+}
+
+void Box3DPhysicsBackend::reportActorFailure(
+    const std::shared_ptr<BaseCube>& cube, PhysicsActorCreationResult result) {
+    if (!cube) return;
+    const auto previous = m_actorFailures.find(cube.get());
+    if (previous != m_actorFailures.end() && previous->second == result) return;
+    m_actorFailures[cube.get()] = result;
+    m_shapeLogOwners[cube.get()] = cube;
+    const char* reason = "unknown";
+    switch (result) {
+    case PhysicsActorCreationResult::InvalidDescriptor:
+        reason = "invalid descriptor";
+        break;
+    case PhysicsActorCreationResult::Unavailable:
+        reason = "world unavailable";
+        break;
+    case PhysicsActorCreationResult::ForeignOwner:
+        reason = "owned by another world";
+        break;
+    case PhysicsActorCreationResult::BodyFailed:
+        reason = "native body creation failed";
+        break;
+    case PhysicsActorCreationResult::ShapeFailed:
+        reason = "shape creation failed";
+        break;
+    case PhysicsActorCreationResult::SensorFailed:
+        reason = "touch sensor creation failed";
+        break;
+    default:
+        break;
+    }
+    RCBN_ERROR("Box3D actor creation failed (" << reason << "): " << cube->getFullPath());
+}
+
+void Box3DPhysicsBackend::clearActorFailure(const BaseCube* cube) {
+    m_actorFailures.erase(cube);
+    m_shapeFailureWarnings.erase(cube);
+    if (!m_boundsFallbackWarnings.contains(cube)) m_shapeLogOwners.erase(cube);
 }
 
 void Box3DPhysicsBackend::clearShapeLogState(const BaseCube* cube) {
     if (!cube) return;
     m_boundsFallbackWarnings.erase(cube);
     m_shapeFailureWarnings.erase(cube);
+    m_actorFailures.erase(cube);
     m_shapeLogOwners.erase(cube);
 }
 
@@ -1089,6 +1132,7 @@ void Box3DPhysicsBackend::refreshCollisionFilter(BaseCube& cube) {
             );
         } else {
             changed = true;
+            clearActorFailure(&cube);
         }
     }
     if (changed) b3Body_SetAwake(id, true);
@@ -1267,7 +1311,7 @@ b3ShapeId Box3DPhysicsBackend::createCubeShape(
                     : ShapeFailureReason::NoFiniteConvexVertices);
             return b3_nullShapeId;
         }
-        const b3ShapeId shapeId = b3CreateTransformedHullShape(
+        const b3ShapeId shapeId = m_createHullShape(
             id, &definition, safeHull.hull, toB3Transform(localFrame), b3Vec3_one);
         b3DestroyHull(safeHull.hull);
         if (B3_IS_NULL(shapeId)) {
@@ -1283,7 +1327,7 @@ b3ShapeId Box3DPhysicsBackend::createCubeShape(
         std::max(cube->Size.x * 0.5f * METERS_PER_STUD, B3_LINEAR_SLOP),
         std::max(cube->Size.y * 0.5f * METERS_PER_STUD, B3_LINEAR_SLOP),
         std::max(cube->Size.z * 0.5f * METERS_PER_STUD, B3_LINEAR_SLOP));
-    const b3ShapeId shapeId = b3CreateTransformedHullShape(
+    const b3ShapeId shapeId = m_createHullShape(
         id, &definition, &box.base, toB3Transform(localFrame), b3Vec3_one);
     if (B3_IS_NULL(shapeId))
         reportShapeFailure(cube, ShapeFailureReason::NativeShapeCreation);
@@ -1403,8 +1447,22 @@ Box3DPhysicsBackend::getBuoyancyProxy(const BaseCube& cube) {
     return &inserted->second;
 }
 
-void Box3DPhysicsBackend::createActor(const std::shared_ptr<BaseCube>& cube) {
-    if (!cube || hasBody(*cube) || !isAvailable()) return;
+PhysicsActorCreationResult Box3DPhysicsBackend::createActor(
+    const std::shared_ptr<BaseCube>& cube) {
+    using Result = PhysicsActorCreationResult;
+    if (!cube) {
+        RCBN_ERROR("Cannot create a Box3D actor for a null Cube");
+        return Result::InvalidDescriptor;
+    }
+    auto fail = [&](Result result) {
+        reportActorFailure(cube, result);
+        return result;
+    };
+    if (!isAvailable()) return fail(Result::Unavailable);
+    if (cube->m_physicsOwner && cube->m_physicsOwner != m_facade)
+        return fail(Result::ForeignOwner);
+    if (hasBody(*cube)) return Result::AlreadyExists;
+    if (!Physics::isValidCubeDescriptor(*cube)) return fail(Result::InvalidDescriptor);
     const CFrame world = cube->getWorldCFrame();
     b3BodyDef definition = b3DefaultBodyDef();
     definition.type = cube->Anchored ? b3_kinematicBody : b3_dynamicBody;
@@ -1413,22 +1471,24 @@ void Box3DPhysicsBackend::createActor(const std::shared_ptr<BaseCube>& cube) {
     definition.userData = cube.get();
     definition.motionLocks = toB3Locks(cube->LockFlags);
     definition.isBullet = cube->CollisionDetection == CCDMode::Bullet;
-    const b3BodyId id = b3CreateBody(m_worldId, &definition);
-    if (B3_IS_NULL(id)) return;
+    const b3BodyId id = m_createBody(m_worldId, &definition);
+    if (B3_IS_NULL(id)) return fail(Result::BodyFailed);
     const b3ShapeId shape = createCubeShape(id, cube, CFrame());
     if (B3_IS_NULL(shape)) {
         b3DestroyBody(id);
-        return;
+        return fail(Result::ShapeFailed);
     }
     if (cube->CanTouch && cube->isTouchObserved() &&
         B3_IS_NULL(createCubeShape(id, cube, CFrame(), true))) {
         b3DestroyBody(id);
-        return;
+        return fail(Result::SensorFailed);
     }
     assignBody(*cube, id, CFrame());
     m_bodies.push_back({cube, cube.get(), id, false, world, true});
     if (cube->IsA("LiquidCube"))
         m_liquids.push_back(std::static_pointer_cast<LiquidCube>(cube));
+    clearActorFailure(cube.get());
+    return Result::Created;
 }
 
 void Box3DPhysicsBackend::recreateActor(const std::shared_ptr<BaseCube>& cube) {
@@ -1510,6 +1570,7 @@ void Box3DPhysicsBackend::recreateActor(const std::shared_ptr<BaseCube>& cube) {
     if (hadGravitySetting) m_gravityEnabled[cube.get()] = explicitGravity;
     b3Body_Enable(replacement);
     if (!awake && !cube->Anchored) b3Body_SetAwake(replacement, false);
+    clearActorFailure(cube.get());
 }
 
 void Box3DPhysicsBackend::removeCube(const std::shared_ptr<BaseCube>& cube) {
@@ -1661,6 +1722,7 @@ void Box3DPhysicsBackend::destroyUniqueBodies() {
     m_gravityEnabled.clear();
     m_boundsFallbackWarnings.clear();
     m_shapeFailureWarnings.clear();
+    m_actorFailures.clear();
     m_shapeLogOwners.clear();
 }
 
@@ -1680,6 +1742,7 @@ void Box3DPhysicsBackend::clearCubes() {
             b3DestroyBody(entry.auxiliaryBodyId);
     }
     m_constraints.clear();
+    m_jointFailures.clear();
     for (NoCollisionEntry& entry : m_noCollisionEntries) {
         if (auto value = entry.constraint.lock()) clearConstraintHandle(*value);
     }
@@ -3098,6 +3161,12 @@ void Box3DPhysicsBackend::clearConstraintHandle(Instance& constraint) {
 void Box3DPhysicsBackend::rebuildAssembly(
     const std::vector<std::shared_ptr<BaseCube>>& assembly) {
     if (assembly.empty()) return;
+    for (const auto& cube : assembly) {
+        if (!cube || B3_IS_NULL(bodyId(*cube))) {
+            RCBN_ERROR("Cannot rebuild a Box3D assembly with an unowned or missing body");
+            return;
+        }
+    }
     std::set<BaseCube*> members;
     std::unordered_map<BaseCube*, CFrame> worldFrames;
     std::set<std::uint64_t> oldBodies;
@@ -3310,6 +3379,7 @@ void Box3DPhysicsBackend::rebuildAssembly(
         if (!cube) continue;
         const CFrame local = localFrames[cube.get()];
         assignBody(*cube, newBody, local);
+        clearActorFailure(cube.get());
         auto found = std::find_if(
             m_bodies.begin(), m_bodies.end(),
             [&](const BodyEntry& entry) { return entry.cubeRaw == cube.get(); });
@@ -3354,19 +3424,189 @@ void Box3DPhysicsBackend::recreateConstraintsFor(const std::set<BaseCube*>&) {
     // rebuildAssembly performs this atomically around body replacement.
 }
 
+Box3DPhysicsBackend::JointInputs Box3DPhysicsBackend::jointInputs(
+    const std::shared_ptr<Instance>& value) const {
+    JointInputs inputs;
+    auto constraint = std::static_pointer_cast<PhysicsConstraint>(value);
+    auto first = constraint->getCube0();
+    auto second = constraint->getCube1();
+    inputs.cube0 = first.get();
+    inputs.cube1 = second.get();
+    if (first) inputs.body0 = b3StoreBodyId(bodyId(*first));
+    if (second) inputs.body1 = b3StoreBodyId(bodyId(*second));
+    std::shared_ptr<Attachment> attachment0;
+    std::shared_ptr<Attachment> attachment1;
+    auto setting = [&](float number) {
+        inputs.settings.push_back(std::bit_cast<std::uint32_t>(number));
+    };
+    auto vector = [&](const Vector3& v) {
+        setting(v.x);
+        setting(v.y);
+        setting(v.z);
+    };
+    auto frame = [&](const CFrame& f) {
+        vector(f.Position);
+        setting(f.Rotation.w);
+        setting(f.Rotation.x);
+        setting(f.Rotation.y);
+        setting(f.Rotation.z);
+    };
+    if (value->IsA("Rope")) {
+        auto rope = std::static_pointer_cast<Rope>(value);
+        attachment0 = rope->m_attachment0.lock();
+        attachment1 = rope->m_attachment1.lock();
+        setting(rope->MaxDistance);
+        setting(rope->Stiffness);
+        setting(rope->Damping);
+    } else if (value->IsA("Spring")) {
+        auto spring = std::static_pointer_cast<Spring>(value);
+        attachment0 = spring->m_attachment0.lock();
+        attachment1 = spring->m_attachment1.lock();
+        setting(spring->FreeLength);
+        setting(spring->Stiffness);
+        setting(spring->Damping);
+    } else if (value->IsA("PrismaticConstraint")) {
+        auto prism = std::static_pointer_cast<PrismaticConstraint>(value);
+        attachment0 = prism->m_attachment0.lock();
+        attachment1 = prism->m_attachment1.lock();
+        vector(prism->Axis);
+        setting(static_cast<float>(prism->LimitsEnabled));
+        setting(prism->LowerLimit);
+        setting(prism->UpperLimit);
+    } else if (value->IsA("Rod")) {
+        auto rod = std::static_pointer_cast<Rod>(value);
+        attachment0 = rod->m_attachment0.lock();
+        attachment1 = rod->m_attachment1.lock();
+    } else if (value->IsA("Motor")) {
+        auto motor = std::static_pointer_cast<Motor>(value);
+        attachment0 = motor->m_attachment0.lock();
+        attachment1 = motor->m_attachment1.lock();
+        vector(motor->Axis);
+        setting(motor->DriveVelocity);
+        setting(motor->MaxForce);
+        setting(static_cast<float>(motor->Servo));
+        setting(motor->TargetAngle);
+    } else if (value->IsA("Motor6D")) {
+        auto motor = std::static_pointer_cast<Motor6D>(value);
+        frame(motor->C0);
+        frame(motor->C1);
+        frame(motor->Transform);
+        setting(motor->Frequency);
+        setting(motor->DampingRatio);
+    } else if (value->IsA("BallSocket")) {
+        auto socket = std::static_pointer_cast<BallSocket>(value);
+        attachment0 = socket->m_attachment0.lock();
+        attachment1 = socket->m_attachment1.lock();
+        setting(static_cast<float>(socket->AngularXMode));
+        setting(static_cast<float>(socket->AngularYMode));
+        setting(static_cast<float>(socket->AngularZMode));
+        setting(socket->AngularXMin);
+        setting(socket->AngularXMax);
+        setting(socket->AngularYMin);
+        setting(socket->AngularYMax);
+        setting(socket->AngularZMin);
+        setting(socket->AngularZMax);
+        if (!attachment0 && !attachment1 && socket->Name.ends_with("Ragdoll")) {
+            if (auto parent = socket->Parent.lock()) {
+                const auto name = socket->Name.substr(0, socket->Name.size() - 7);
+                const auto it = parent->getChildren().find(name);
+                if (it != parent->getChildren().end()) {
+                    if (auto motor = std::dynamic_pointer_cast<Motor6D>(it->second)) {
+                        frame(motor->C0);
+                        frame(motor->C1);
+                    }
+                }
+            }
+        }
+    }
+    inputs.attachment0 = attachment0.get();
+    inputs.attachment1 = attachment1.get();
+    if (attachment0 && first)
+        inputs.frame0 = attachment0->relativeToAncestor(first.get());
+    if (attachment1 && second)
+        inputs.frame1 = attachment1->relativeToAncestor(second.get());
+    return inputs;
+}
+
+bool Box3DPhysicsBackend::constraintCreationBlocked(
+    const std::shared_ptr<Instance>& constraint) {
+    auto it = m_jointFailures.find(constraint.get());
+    if (it == m_jointFailures.end()) return false;
+    if (it->second.constraint.lock() != constraint) {
+        m_jointFailures.erase(it);
+        return false;
+    }
+    const JointInputs current = jointInputs(constraint);
+    if (current.body0 != 0 && current.body0 == current.body1) {
+        // A shared body needs only a logical handle, so no native retry is due.
+        m_jointFailures.erase(it);
+        return false;
+    }
+    const JointInputs& previous = it->second.inputs;
+    auto sameFrame = [](const CFrame& a, const CFrame& b) {
+        const float dot = a.Rotation.w * b.Rotation.w + a.Rotation.x * b.Rotation.x +
+            a.Rotation.y * b.Rotation.y + a.Rotation.z * b.Rotation.z;
+        return (a.Position - b.Position).length() <= 1.0e-4f &&
+            std::abs(dot) >= 1.0f - 1.0e-7f;
+    };
+    const bool unchanged = current.cube0 == previous.cube0 &&
+        current.cube1 == previous.cube1 &&
+        current.body0 == previous.body0 && current.body1 == previous.body1 &&
+        current.attachment0 == previous.attachment0 &&
+        current.attachment1 == previous.attachment1 &&
+        sameFrame(current.frame0, previous.frame0) &&
+        sameFrame(current.frame1, previous.frame1) &&
+        current.settings == previous.settings;
+    // Even changing animation targets must not cause a native attempt every
+    // frame. An unchanged input stays blocked until explicitly invalidated.
+    return unchanged || std::chrono::steady_clock::now() < it->second.retryAfter;
+}
+
+b3JointId Box3DPhysicsBackend::createNativeJoint(
+    const std::shared_ptr<Instance>& constraint,
+    const std::function<b3JointId()>& create) {
+    const b3JointId joint = m_failJointCreation && m_failJointCreation(*constraint)
+        ? b3_nullJointId : create();
+    if (B3_IS_NON_NULL(joint)) {
+        m_jointFailures.erase(constraint.get());
+        return joint;
+    }
+
+    JointInputs inputs = jointInputs(constraint);
+    const auto* first = inputs.cube0;
+    const auto* second = inputs.cube1;
+    RCBN_ERROR(constraint->getClassName() << " \"" << constraint->getFullPath()
+        << "\": Box3D joint creation failed; Cube0=\""
+        << (first ? first->getFullPath() : "<null>") << "\" body=" << inputs.body0
+        << ", Cube1=\"" << (second ? second->getFullPath() : "<null>")
+        << "\" body=" << inputs.body1);
+    auto& failure = m_jointFailures[constraint.get()];
+    if (failure.constraint.lock() != constraint) failure.consecutiveFailures = 0;
+    failure.constraint = constraint;
+    failure.inputs = std::move(inputs);
+    failure.consecutiveFailures = std::min(failure.consecutiveFailures + 1, 6u);
+    constexpr std::array<int, 6> RETRY_DELAYS_MS{0, 100, 200, 400, 800, 1000};
+    failure.retryAfter = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(RETRY_DELAYS_MS[failure.consecutiveFailures - 1]);
+    return b3_nullJointId;
+}
+
 void Box3DPhysicsBackend::createWeld(
     const std::shared_ptr<Weld>& weld, Workspace& workspace) {
     if (!weld) return;
     auto first = weld->m_cube0.lock();
     auto second = weld->m_cube1.lock();
     if (!first || !second || first == second) return;
+    if (first->findFirstAncestorWorkspace() != &workspace ||
+        second->findFirstAncestorWorkspace() != &workspace ||
+        B3_IS_NULL(bodyId(*first)) || B3_IS_NULL(bodyId(*second))) return;
     if (!findConstraint(weld)) {
         const PhysicsConstraintHandle handle = allocateLogicalConstraintHandle();
         weld->m_constraintHandle = handle;
         m_constraints.push_back({weld, handle, b3_nullJointId});
     }
     if (!m_batchCreatingConstraints)
-        rebuildAssembly(Weld::collectAssembly(first, workspace));
+        rebuildAssembly(Weld::collectAssembly(first, workspace, true));
 }
 
 void Box3DPhysicsBackend::createRope(const std::shared_ptr<Rope>& rope) {
@@ -3378,11 +3618,13 @@ void Box3DPhysicsBackend::createRope(const std::shared_ptr<Rope>& rope) {
     const b3BodyId bodyB = bodyId(*second);
     if (B3_IS_NULL(bodyA) || B3_IS_NULL(bodyB)) return;
     if (idsEqual(bodyA, bodyB)) {
+        m_jointFailures.erase(rope.get());
         const auto handle = allocateLogicalConstraintHandle();
         rope->m_constraintHandle = handle;
         m_constraints.push_back({rope, handle, b3_nullJointId});
         return;
     }
+    if (constraintCreationBlocked(rope)) return;
 
     const CFrame frameA = attachmentFrame(
         first->m_compoundLocalOffset, rope->m_attachment0, first.get());
@@ -3412,7 +3654,9 @@ void Box3DPhysicsBackend::createRope(const std::shared_ptr<Rope>& rope) {
     springHertzAndDamping(
         rope->Stiffness, rope->Damping, b3Body_GetMass(bodyA),
         b3Body_GetMass(bodyB), definition.hertz, definition.dampingRatio);
-    const b3JointId joint = b3CreateDistanceJoint(m_worldId, &definition);
+    const b3JointId joint = createNativeJoint(rope, [&] {
+        return b3CreateDistanceJoint(m_worldId, &definition);
+    });
     if (B3_IS_NULL(joint)) return;
     const PhysicsConstraintHandle handle{b3StoreJointId(joint)};
     rope->m_constraintHandle = handle;
@@ -3428,11 +3672,13 @@ void Box3DPhysicsBackend::createSpring(const std::shared_ptr<Spring>& spring) {
     const b3BodyId bodyB = bodyId(*second);
     if (B3_IS_NULL(bodyA) || B3_IS_NULL(bodyB)) return;
     if (idsEqual(bodyA, bodyB)) {
+        m_jointFailures.erase(spring.get());
         const auto handle = allocateLogicalConstraintHandle();
         spring->m_constraintHandle = handle;
         m_constraints.push_back({spring, handle, b3_nullJointId});
         return;
     }
+    if (constraintCreationBlocked(spring)) return;
 
     const CFrame frameA = attachmentFrame(
         first->m_compoundLocalOffset, spring->m_attachment0, first.get());
@@ -3458,7 +3704,9 @@ void Box3DPhysicsBackend::createSpring(const std::shared_ptr<Spring>& spring) {
     springHertzAndDamping(
         spring->Stiffness, spring->Damping, b3Body_GetMass(bodyA),
         b3Body_GetMass(bodyB), definition.hertz, definition.dampingRatio);
-    const b3JointId joint = b3CreateDistanceJoint(m_worldId, &definition);
+    const b3JointId joint = createNativeJoint(spring, [&] {
+        return b3CreateDistanceJoint(m_worldId, &definition);
+    });
     if (B3_IS_NULL(joint)) return;
     const PhysicsConstraintHandle handle{b3StoreJointId(joint)};
     spring->m_constraintHandle = handle;
@@ -3476,11 +3724,13 @@ void Box3DPhysicsBackend::createPrismatic(
     const b3BodyId bodyB = bodyId(*second);
     if (B3_IS_NULL(bodyA) || B3_IS_NULL(bodyB)) return;
     if (idsEqual(bodyA, bodyB)) {
+        m_jointFailures.erase(prismatic.get());
         const auto handle = allocateLogicalConstraintHandle();
         prismatic->m_constraintHandle = handle;
         m_constraints.push_back({prismatic, handle, b3_nullJointId});
         return;
     }
+    if (constraintCreationBlocked(prismatic)) return;
 
     // アンカーはAttachmentがあればその位置、無ければ各Cubeの中心。
     // 軸はCube0(Attachment0があればその軸系)のローカル方向。
@@ -3517,7 +3767,9 @@ void Box3DPhysicsBackend::createPrismatic(
         std::min(prismatic->LowerLimit, prismatic->UpperLimit) * METERS_PER_STUD;
     definition.upperTranslation =
         std::max(prismatic->LowerLimit, prismatic->UpperLimit) * METERS_PER_STUD;
-    const b3JointId joint = b3CreatePrismaticJoint(m_worldId, &definition);
+    const b3JointId joint = createNativeJoint(prismatic, [&] {
+        return b3CreatePrismaticJoint(m_worldId, &definition);
+    });
     if (B3_IS_NULL(joint)) return;
     const PhysicsConstraintHandle handle{b3StoreJointId(joint)};
     prismatic->m_constraintHandle = handle;
@@ -3534,11 +3786,13 @@ void Box3DPhysicsBackend::createRod(const std::shared_ptr<Rod>& rod) {
     const b3BodyId bodyB = bodyId(*second);
     if (B3_IS_NULL(bodyA) || B3_IS_NULL(bodyB)) return;
     if (idsEqual(bodyA, bodyB)) {
+        m_jointFailures.erase(rod.get());
         const auto handle = allocateLogicalConstraintHandle();
         rod->m_constraintHandle = handle;
         m_constraints.push_back({rod, handle, b3_nullJointId});
         return;
     }
+    if (constraintCreationBlocked(rod)) return;
     const CFrame frameA = attachmentFrame(
         first->m_compoundLocalOffset, rod->m_attachment0, first.get());
     const CFrame frameB = attachmentFrame(
@@ -3555,7 +3809,9 @@ void Box3DPhysicsBackend::createRod(const std::shared_ptr<Rod>& rod) {
     definition.base.userData = rod.get();
     definition.length = distance;
     definition.enableSpring = false;
-    const b3JointId joint = b3CreateDistanceJoint(m_worldId, &definition);
+    const b3JointId joint = createNativeJoint(rod, [&] {
+        return b3CreateDistanceJoint(m_worldId, &definition);
+    });
     if (B3_IS_NULL(joint)) return;
     const PhysicsConstraintHandle handle{b3StoreJointId(joint)};
     rod->m_constraintHandle = handle;
@@ -3581,11 +3837,13 @@ void Box3DPhysicsBackend::createBallSocket(
         return;
     }
     if (idsEqual(bodyA, bodyB)) {
+        m_jointFailures.erase(ballSocket.get());
         const auto handle = allocateLogicalConstraintHandle();
         ballSocket->m_constraintHandle = handle;
         m_constraints.push_back({ballSocket, handle, b3_nullJointId});
         return;
     }
+    if (constraintCreationBlocked(ballSocket)) return;
     CFrame frameA = attachmentFrame(
         first->m_compoundLocalOffset,
         ballSocket->m_attachment0,
@@ -3633,12 +3891,10 @@ void Box3DPhysicsBackend::createBallSocket(
     definition.base.localFrameA = toB3Transform(frameA);
     definition.base.localFrameB = toB3Transform(frameB);
     definition.base.userData = ballSocket.get();
-    const b3JointId joint = b3CreateSphericalJoint(m_worldId, &definition);
-    if (B3_IS_NULL(joint)) {
-        RCBN_ERROR("BallSocket \"" << ballSocket->getFullPath()
-            << "\": Box3D spherical joint creation failed");
-        return;
-    }
+    const b3JointId joint = createNativeJoint(ballSocket, [&] {
+        return b3CreateSphericalJoint(m_worldId, &definition);
+    });
+    if (B3_IS_NULL(joint)) return;
     const auto limitedAngle = [](BallSocketAngularMode mode, float lower,
                                  float upper) {
         if (mode == BallSocketAngularMode::Locked) return 0.0f;
@@ -3681,11 +3937,13 @@ void Box3DPhysicsBackend::createMotor(const std::shared_ptr<Motor>& motor) {
     const b3BodyId bodyB = bodyId(*second);
     if (B3_IS_NULL(bodyA) || B3_IS_NULL(bodyB)) return;
     if (idsEqual(bodyA, bodyB)) {
+        m_jointFailures.erase(motor.get());
         const auto handle = allocateLogicalConstraintHandle();
         motor->m_constraintHandle = handle;
         m_constraints.push_back({motor, handle, b3_nullJointId});
         return;
     }
+    if (constraintCreationBlocked(motor)) return;
 
     const CFrame bodyFrameA = bodyWorldFrame(bodyA);
     const CFrame bodyFrameB = bodyWorldFrame(bodyB);
@@ -3752,7 +4010,9 @@ void Box3DPhysicsBackend::createMotor(const std::shared_ptr<Motor>& motor) {
     definition.motorSpeed = motor->Servo
         ? servoMotorSpeed(*motor, 0.0f) : motor->DriveVelocity;
     definition.maxMotorTorque = motorTorqueToMks(motor->MaxForce);
-    const b3JointId joint = b3CreateRevoluteJoint(m_worldId, &definition);
+    const b3JointId joint = createNativeJoint(motor, [&] {
+        return b3CreateRevoluteJoint(m_worldId, &definition);
+    });
     if (B3_IS_NULL(joint)) return;
     // 作り直しでは角度0が最初の生成時の姿勢なので、今の角度から目標への速度を入れ直す
     if (motor->Servo && reuseFrames)
@@ -3800,11 +4060,13 @@ void Box3DPhysicsBackend::createMotor6D(
     }
 
     if (idsEqual(bodyA, bodyB)) {
+        m_jointFailures.erase(motor.get());
         const auto handle = allocateLogicalConstraintHandle();
         motor->m_constraintHandle = handle;
         m_constraints.push_back({motor, handle, b3_nullJointId});
         return;
     }
+    if (constraintCreationBlocked(motor)) return;
 
     b3SphericalJointDef definition = b3DefaultSphericalJointDef();
     definition.base.bodyIdA = bodyA;
@@ -3818,7 +4080,9 @@ void Box3DPhysicsBackend::createMotor6D(
     definition.hertz = motor->Frequency;
     definition.dampingRatio = motor->DampingRatio;
     definition.targetRotation = toB3Quaternion(motor->Transform.Rotation);
-    const b3JointId joint = b3CreateSphericalJoint(m_worldId, &definition);
+    const b3JointId joint = createNativeJoint(motor, [&] {
+        return b3CreateSphericalJoint(m_worldId, &definition);
+    });
     if (B3_IS_NULL(joint)) return;
     const PhysicsConstraintHandle handle{b3StoreJointId(joint)};
     motor->m_constraintHandle = handle;
@@ -3888,6 +4152,7 @@ void Box3DPhysicsBackend::createNoCollision(
 void Box3DPhysicsBackend::removeConstraint(
     const std::shared_ptr<Instance>& constraint) {
     if (!constraint) return;
+    m_jointFailures.erase(constraint.get());
     if (constraint->IsA("NoCollision")) {
         m_noCollisionEntries.erase(
             std::remove_if(
@@ -4170,6 +4435,9 @@ void Box3DPhysicsBackend::updateConstraint(
 }
 
 void Box3DPhysicsBackend::removeExpiredEntries() {
+    std::erase_if(m_jointFailures, [](const auto& entry) {
+        return entry.second.constraint.expired();
+    });
     for (auto iterator = m_shapeLogOwners.begin();
          iterator != m_shapeLogOwners.end();) {
         if (!iterator->second.expired()) {
@@ -4178,6 +4446,7 @@ void Box3DPhysicsBackend::removeExpiredEntries() {
         }
         m_boundsFallbackWarnings.erase(iterator->first);
         m_shapeFailureWarnings.erase(iterator->first);
+        m_actorFailures.erase(iterator->first);
         iterator = m_shapeLogOwners.erase(iterator);
     }
     for (auto iterator = m_constraints.begin(); iterator != m_constraints.end();) {
@@ -4208,6 +4477,27 @@ void Box3DPhysicsBackend::removeExpiredEntries() {
 }
 
 void Box3DPhysicsBackend::createPendingConstraints(Workspace& workspace) {
+    // An endpoint awaiting actor creation cannot yet be bound. Keep the
+    // constraint pending until the actor succeeds or the constraint leaves.
+    std::vector<std::shared_ptr<Instance>> deferred;
+    std::erase_if(workspace.pendingConstraints, [&](const std::shared_ptr<Instance>& value) {
+        if (!value || !value->IsA("PhysicsConstraint")) return false;
+        const auto constraint = std::static_pointer_cast<PhysicsConstraint>(value);
+        const auto first = constraint->getCube0();
+        if (!first || first->findFirstAncestorWorkspace() != &workspace) {
+            return true;
+        }
+        bool waiting = B3_IS_NULL(bodyId(*first));
+        if (!value->IsA("Gyro")) {
+            const auto second = constraint->getCube1();
+            if (!second || second->findFirstAncestorWorkspace() != &workspace) {
+                return true;
+            }
+            waiting = waiting || B3_IS_NULL(bodyId(*second));
+        }
+        if (waiting) deferred.push_back(value);
+        return waiting;
+    });
     m_batchCreatingConstraints = true;
     for (const auto& value : workspace.pendingConstraints) {
         if (value && value->IsA("Weld"))
@@ -4224,7 +4514,7 @@ void Box3DPhysicsBackend::createPendingConstraints(Workspace& workspace) {
         
         // ---------------------------------------------------------
 
-        auto assembly = Weld::collectAssembly(first, workspace);
+        auto assembly = Weld::collectAssembly(first, workspace, true);
 
         // RCBN_LOG(
         //     "[WELD BUILD] seed="
@@ -4293,7 +4583,7 @@ void Box3DPhysicsBackend::createPendingConstraints(Workspace& workspace) {
         else if (value->IsA("NoCollision"))
             createNoCollision(std::static_pointer_cast<NoCollision>(value));
     }
-    workspace.pendingConstraints.clear();
+    workspace.pendingConstraints = std::move(deferred);
 }
 
 void Box3DPhysicsBackend::update(Workspace& workspace, float dt) {
@@ -4374,18 +4664,43 @@ void Box3DPhysicsBackend::update(Workspace& workspace, float dt) {
     }
     for (const auto& cube : removed) removeCube(cube);
 
-    for (const auto& value : workspace.pendingInstances) {
-        if (!value || !value->IsA("BaseCube")) continue;
-        auto cube = std::static_pointer_cast<BaseCube>(value);
-        if (cube->findFirstAncestorWorkspace() != &workspace) continue;
-        if (cube->m_physicsOwner && cube->m_physicsOwner != m_facade) {
-            RCBN_ERROR("Ignoring Cube registered in a foreign Physics world: "
-                       << cube->Name);
-            continue;
+    const auto now = std::chrono::steady_clock::now();
+    std::erase_if(workspace.pendingInstances, [&](const std::shared_ptr<Instance>& value) {
+        if (!value) return true;
+        if (!value->IsA("BaseCube")) {
+            workspace.m_actorRetries.erase(value.get());
+            return true;
         }
-        createActor(cube);
-    }
-    workspace.pendingInstances.clear();
+        auto cube = std::static_pointer_cast<BaseCube>(value);
+        if (cube->findFirstAncestorWorkspace() != &workspace) {
+            workspace.m_actorRetries.erase(cube.get());
+            return true;
+        }
+        if (hasBody(*cube)) {
+            workspace.m_actorRetries.erase(cube.get());
+            return true;
+        }
+        auto retry = workspace.m_actorRetries.find(cube.get());
+        if (retry != workspace.m_actorRetries.end() && now < retry->second.nextAttempt)
+            return false;
+
+        const PhysicsActorCreationResult result = createActor(cube);
+        if (result == PhysicsActorCreationResult::Created ||
+            result == PhysicsActorCreationResult::AlreadyExists) {
+            workspace.m_actorRetries.erase(cube.get());
+            return true;
+        }
+
+        const unsigned int failures = retry == workspace.m_actorRetries.end()
+            ? 1u : std::min(retry->second.failures + 1u, 4u);
+        const auto delay = std::chrono::milliseconds(250u << (failures - 1u));
+        workspace.m_actorRetries.insert_or_assign(
+            cube.get(), Workspace::ActorRetry{result, failures, now + delay});
+        return false;
+    });
+    workspace.m_pendingInstanceSet.clear();
+    for (const auto& value : workspace.pendingInstances)
+        workspace.m_pendingInstanceSet.insert(value.get());
     createPendingConstraints(workspace);
     stepOnce(dt);
     {
@@ -4730,7 +5045,15 @@ Vector3 Box3DPhysicsBackend::getGravity() const {
 
 PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
     const PhysicsTerrainDescriptor& descriptor) {
-    if (!isAvailable()) return {};
+    auto reportFailure = [&](const char* stage) {
+        RCBN_ERROR("Box3D Terrain creation failed at " << stage
+                   << " origin=(" << descriptor.origin.x << ", "
+                   << descriptor.origin.y << ", " << descriptor.origin.z << ")");
+        return PhysicsTerrainHandle{};
+    };
+    if (!isAvailable()) {
+        return reportFailure("backend availability");
+    }
 
     TerrainEntry terrain;
     std::vector<b3CompoundMeshDef> compoundMeshes;
@@ -4755,7 +5078,9 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
         meshDefinition.identifyEdges = true;
         meshDefinition.weldTolerance = B3_LINEAR_SLOP;
         b3MeshData* mesh = b3CreateMesh(&meshDefinition, nullptr, 0);
-        if (!mesh) return {};
+        if (!mesh) {
+            return reportFailure("mesh");
+        }
         terrain.meshes.push_back(mesh);
         meshMaterials.push_back(b3DefaultSurfaceMaterial());
         meshMaterials.back().friction = descriptor.dynamicFriction;
@@ -4776,7 +5101,7 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
         if (!safeHull.hull) {
             for (b3MeshData* mesh : terrain.meshes) b3DestroyMesh(mesh);
             for (b3HullData* oldHull : terrain.hulls) b3DestroyHull(oldHull);
-            return {};
+            return reportFailure("hull");
         }
         terrain.hulls.push_back(safeHull.hull);
         b3CompoundHullDef child = {};
@@ -4788,7 +5113,9 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
         compoundHulls.push_back(child);
     }
 
-    if (compoundMeshes.empty() && compoundHulls.empty()) return {};
+    if (compoundMeshes.empty() && compoundHulls.empty()) {
+        return reportFailure("empty compound");
+    }
     // vector growth may move materials, so repair pointers immediately before cloning.
     for (std::size_t index = 0; index < compoundMeshes.size(); ++index)
         compoundMeshes[index].materials = &meshMaterials[index];
@@ -4801,7 +5128,7 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
     if (!terrain.compound) {
         for (b3MeshData* mesh : terrain.meshes) b3DestroyMesh(mesh);
         for (b3HullData* hull : terrain.hulls) b3DestroyHull(hull);
-        return {};
+        return reportFailure("compound");
     }
 
     b3BodyDef bodyDefinition = b3DefaultBodyDef();
@@ -4813,7 +5140,7 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
         b3DestroyCompound(terrain.compound);
         for (b3MeshData* mesh : terrain.meshes) b3DestroyMesh(mesh);
         for (b3HullData* hull : terrain.hulls) b3DestroyHull(hull);
-        return {};
+        return reportFailure("body");
     }
     b3ShapeDef shapeDefinition = b3DefaultShapeDef();
     shapeDefinition.userData = descriptor.userData;
@@ -4825,7 +5152,7 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
         b3DestroyCompound(terrain.compound);
         for (b3MeshData* mesh : terrain.meshes) b3DestroyMesh(mesh);
         for (b3HullData* hull : terrain.hulls) b3DestroyHull(hull);
-        return {};
+        return reportFailure("shape");
     }
     terrain.handle = {b3StoreBodyId(terrain.bodyId)};
     const PhysicsTerrainHandle handle = terrain.handle;
@@ -4833,16 +5160,16 @@ PhysicsTerrainHandle Box3DPhysicsBackend::createTerrain(
     return handle;
 }
 
-PhysicsTerrainHandle Box3DPhysicsBackend::replaceTerrain(
+std::optional<PhysicsTerrainHandle> Box3DPhysicsBackend::replaceTerrain(
     PhysicsTerrainHandle oldHandle,
     const PhysicsTerrainDescriptor& descriptor) {
     if (descriptor.vertices.empty() && descriptor.indices.empty() &&
         descriptor.hulls.empty()) {
         destroyTerrain(oldHandle);
-        return {};
+        return PhysicsTerrainHandle{};
     }
     const PhysicsTerrainHandle newHandle = createTerrain(descriptor);
-    if (!newHandle) return oldHandle;
+    if (!newHandle) return std::nullopt;
     destroyTerrain(oldHandle);
     return newHandle;
 }

@@ -21,6 +21,17 @@ enum class PhysicsBackendType {
     Box3D,
 };
 
+enum class PhysicsActorCreationResult {
+    Created,
+    AlreadyExists,
+    InvalidDescriptor,
+    Unavailable,
+    ForeignOwner,
+    BodyFailed,
+    ShapeFailed,
+    SensorFailed,
+};
+
 enum class CCDMode {
     Default,
     Bullet,
