@@ -17673,6 +17673,7 @@ int runActiveCameraRegression() {
         dragUser->getCamera()->setCFrame(initial);
         dragUser->setControlMode(User::ControlMode::Free);
         dragUser->getCamera()->mouseRotationSpeed = speed;
+        dragUser->copySceneCameraSpeedsToFreeCameraIfEnabled();
         dragInput->pressedMouseButtons.insert(MouseButton::Right);
         dragUser->processInput(nullptr, 1.0f / 60, true, true, false, false);
         dragInput->cursorX += 40.0;
@@ -17692,6 +17693,7 @@ int runActiveCameraRegression() {
     relativeUser->getCamera()->setCFrame(initial);
     relativeUser->getCamera()->mouseRotationSpeed = 0.50f;
     relativeUser->setControlMode(User::ControlMode::Free);
+    relativeUser->copySceneCameraSpeedsToFreeCameraIfEnabled();
     relativeInput->cursorX = 17.0;
     relativeInput->cursorY = 23.0;
     relativeInput->pressedMouseButtons.insert(MouseButton::Right);
@@ -17747,9 +17749,12 @@ int runActiveCameraRegression() {
     expect(externalInput->cursorWarpCount == 1,
            "relative external drag restores the anchor when capture ends");
     user->getCamera()->mouseRotationSpeed = 0.75f;
+    user->copySceneCameraSpeedsToFreeCameraIfEnabled();
     user->processInput(nullptr, 1.0f / 60, true, true, false, false);
     expect(std::abs(user->mouseRotationSpeed - 0.75f) < 0.0001f,
-           "Free input follows User.Camera mouse rotation speed");
+           "Free input follows FreeCamera mouse rotation speed after the default-on speed copy");
+    expect(std::abs(user->getFreeCamera()->mouseRotationSpeed - 0.75f) < 0.0001f,
+           "default-on speed copy places User.Camera MouseRotationSpeed onto FreeCamera");
     freeCamera->mouseRotationSpeed = 0.05f;
     user->setControlMode(User::ControlMode::Character);
     expect(std::abs(user->getCamera()->mouseRotationSpeed - 0.75f) < 0.0001f,
@@ -18887,6 +18892,234 @@ int runFreeCameraSerializationRegression() {
     std::filesystem::remove_all(tempRoot, ec);
 
     std::cout << "[FreeCameraSerialization] failures=" << failures
+              << " result=" << (failures == 0 ? "PASS" : "FAIL") << '\n';
+    return failures == 0 ? 0 : 1;
+}
+
+int runStudioEditorCameraRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[StudioEditorCamera] " << (condition ? "PASS: " : "FAIL: ")
+                  << message << '\n';
+        if (!condition) ++failures;
+    };
+    auto findCameraProperty = [](const char* name) -> const PropertyDesc* {
+        for (const PropertyDesc* desc : PropertyRegistry::collectSchema("Camera")) {
+            if (desc && desc->name == name) {
+                return desc;
+            }
+        }
+        return nullptr;
+    };
+    auto writeCameraSpeed = [&](Camera* camera, const char* name, float value) {
+        const PropertyDesc* desc = findCameraProperty(name);
+        if (!camera || !desc || !desc->set) {
+            expect(false, "Camera speed property is writable");
+            return;
+        }
+        PropertyRegistry::writeValue(camera, *desc, PropValue(value));
+    };
+    auto samePose = [](const Camera& left, const Camera& right) {
+        return left.getPosition() == right.getPosition() &&
+               (left.getRotation().getForward() - right.getRotation().getForward())
+                       .lengthSquared() < 0.0001f;
+    };
+
+    auto user = std::make_shared<User>(std::make_unique<NullInputBackend>());
+    expect(user->copySceneCameraSpeedsEnabled(),
+           "speed copy toggle defaults to on");
+
+    const CFrame scenePose(Vector3(12.0f, 34.0f, 56.0f), Quaternion());
+    const CFrame editorPose(Vector3(-20.0f, 18.0f, -68.0f), Quaternion());
+    user->getCamera()->setCFrame(scenePose);
+    user->getFreeCamera()->setCFrame(editorPose);
+    user->setControlMode(User::ControlMode::Free);
+    expect(user->getFreeCamera()->getCFrame().Position == editorPose.Position,
+           "entering Free does not copy User.Camera CFrame onto FreeCamera");
+    expect(user->getCamera()->getCFrame().Position == scenePose.Position,
+           "entering Free leaves User.Camera CFrame unchanged");
+
+    user->getCamera()->setCFrame(CFrame(Vector3(-13.0f, -3.5f, 966.0f), Quaternion()));
+    user->getFreeCamera()->setCFrame(editorPose);
+    user->getCamera()->mouseRotationSpeed = 0.75f;
+    user->getFreeCamera()->mouseRotationSpeed = 0.05f;
+    user->setControlMode(User::ControlMode::Character);
+    expect(user->getFreeCamera()->getCFrame().Position == editorPose.Position,
+           "Free to Character keeps the internal FreeCamera CFrame");
+    expect(user->getCamera()->getCFrame().Position == Vector3(-13.0f, -3.5f, 966.0f),
+           "Free to Character does not copy FreeCamera CFrame onto User.Camera");
+    expect(std::abs(user->getCamera()->mouseRotationSpeed - 0.75f) < 0.0001f,
+           "Free to Character does not overwrite User.Camera mouse rotation speed");
+    user->setControlMode(User::ControlMode::Free);
+    expect(user->getFreeCamera()->getCFrame().Position == editorPose.Position,
+           "returning to Free keeps the internal FreeCamera CFrame");
+
+    Camera movedViewCamera;
+    const CFrame movedPose(Vector3(7.0f, 8.0f, 9.0f), Quaternion());
+    movedViewCamera.setCFrame(movedPose);
+    user->setFreeCameraFrom(movedViewCamera);
+    expect(user->getFreeCamera()->getCFrame().Position == movedPose.Position,
+           "explicit move-view still copies the chosen Camera CFrame");
+    expect(user->getCamera()->getCFrame().Position == Vector3(-13.0f, -3.5f, 966.0f),
+           "explicit move-view does not change User.Camera CFrame");
+
+    user->getFreeCamera()->setCFrame(editorPose);
+    user->getCamera()->rotationSpeed = 1.25f;
+    user->getCamera()->mouseRotationSpeed = 0.40f;
+    user->getCamera()->zoomSpeed = 0.20f;
+    user->getCamera()->mouseZoomSpeed = 2.0f;
+    user->getFreeCamera()->rotationSpeed = 0.10f;
+    user->getFreeCamera()->mouseRotationSpeed = 0.05f;
+    user->getFreeCamera()->zoomSpeed = 0.01f;
+    user->getFreeCamera()->mouseZoomSpeed = 0.20f;
+    user->setCopySceneCameraSpeedsEnabled(true);
+    writeCameraSpeed(user->getCamera().get(), "RotationSpeed", 2.5f);
+    writeCameraSpeed(user->getCamera().get(), "MouseRotationSpeed", 0.55f);
+    writeCameraSpeed(user->getCamera().get(), "ZoomSpeed", 0.35f);
+    writeCameraSpeed(user->getCamera().get(), "MouseZoomSpeed", 3.5f);
+    expect(std::abs(user->getFreeCamera()->rotationSpeed - 2.5f) < 0.0001f &&
+               std::abs(user->getFreeCamera()->mouseRotationSpeed - 0.55f) < 0.0001f &&
+               std::abs(user->getFreeCamera()->zoomSpeed - 0.35f) < 0.0001f &&
+               std::abs(user->getFreeCamera()->mouseZoomSpeed - 3.5f) < 0.0001f,
+           "speed copy on copies RotationSpeed MouseRotationSpeed ZoomSpeed and MouseZoomSpeed");
+    expect(user->getFreeCamera()->getCFrame().Position == editorPose.Position,
+           "speed copy on does not copy User.Camera CFrame");
+
+    user->getCamera()->setCFrame(scenePose);
+    expect(user->getFreeCamera()->getCFrame().Position == editorPose.Position,
+           "changing User.Camera CFrame does not move FreeCamera");
+
+    user->setCopySceneCameraSpeedsEnabled(false);
+    user->getFreeCamera()->rotationSpeed = 0.11f;
+    user->getFreeCamera()->mouseRotationSpeed = 0.06f;
+    user->getFreeCamera()->zoomSpeed = 0.02f;
+    user->getFreeCamera()->mouseZoomSpeed = 0.21f;
+    writeCameraSpeed(user->getCamera().get(), "RotationSpeed", 3.0f);
+    writeCameraSpeed(user->getCamera().get(), "MouseRotationSpeed", 0.70f);
+    writeCameraSpeed(user->getCamera().get(), "ZoomSpeed", 0.45f);
+    writeCameraSpeed(user->getCamera().get(), "MouseZoomSpeed", 4.0f);
+    expect(std::abs(user->getFreeCamera()->rotationSpeed - 0.11f) < 0.0001f &&
+               std::abs(user->getFreeCamera()->mouseRotationSpeed - 0.06f) < 0.0001f &&
+               std::abs(user->getFreeCamera()->zoomSpeed - 0.02f) < 0.0001f &&
+               std::abs(user->getFreeCamera()->mouseZoomSpeed - 0.21f) < 0.0001f,
+           "speed copy off keeps FreeCamera speeds when User.Camera speeds change");
+    user->getCamera()->setCFrame(CFrame(Vector3(1.0f, 2.0f, 3.0f), Quaternion()));
+    expect(user->getFreeCamera()->getCFrame().Position == editorPose.Position,
+           "speed copy off still does not copy User.Camera CFrame");
+
+    const float previousSpeed = user->speed;
+    user->speed = 0.80f;
+    user->setCopySceneCameraSpeedsEnabled(true);
+    expect(std::abs(user->speed - 0.80f) < 0.0001f,
+           "speed copy toggle does not change User.Speed");
+    user->speed = previousSpeed;
+
+    const auto suffix = std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto scenePath = std::filesystem::temp_directory_path() /
+        ("recubin_studio_editor_camera_" + suffix + ".yaml");
+    {
+        std::ofstream out(scenePath, std::ios::binary | std::ios::trunc);
+        out <<
+            "Root:\n"
+            "  ClassName: System\n"
+            "  Children:\n"
+            "    - ClassName: Users\n"
+            "      Name: Users\n"
+            "      Children:\n"
+            "        - ClassName: User\n"
+            "          Name: User\n"
+            "          Children:\n"
+            "            - ClassName: Camera\n"
+            "              Name: Camera\n"
+            "              Properties:\n"
+            "                Position: [12, 34, 56]\n"
+            "                Rotation: [0, 0, 0, 1]\n"
+            "                Workspace: Workspace\n"
+            "    - ClassName: Workspace\n"
+            "      Name: Workspace\n";
+        expect(static_cast<bool>(out), "Studio bind scene fixture is written");
+    }
+
+    auto studioSystem = std::make_shared<System>();
+    auto studioUser = std::make_shared<User>(std::make_unique<NullInputBackend>());
+    studioUser->getFreeCamera()->setCFrame(editorPose);
+    studioUser->getFreeCamera()->WorkspacePath = "Workspace";
+    studioUser->getFreeCamera()->markWorkspaceReferenceAssigned();
+    auto stagedStudio = SceneRuntime::stageSceneLoad(
+        scenePath.string(), studioSystem, studioUser);
+    expect(static_cast<bool>(stagedStudio), "Studio-style scene stages");
+    if (stagedStudio) {
+        LuauEngine engine;
+        const auto boundStudio = SceneRuntime::commitAndBind(
+            std::move(stagedStudio), studioSystem, studioUser, engine, false);
+        expect(boundStudio.loadStatus == SceneLoader::LoadStatus::Success &&
+                   boundStudio.workspace && studioUser->getCamera() &&
+                   studioUser->getFreeCamera(),
+               "Studio-style bind loads the scene");
+        expect(studioUser->getCamera() &&
+                   studioUser->getCamera()->getPosition() == Vector3(12.0f, 34.0f, 56.0f),
+               "Studio-style bind still loads User.Camera CFrame");
+        expect(studioUser->getFreeCamera() &&
+                   studioUser->getFreeCamera()->getCFrame().Position == editorPose.Position,
+               "Studio-style bind does not copy User.Camera CFrame onto FreeCamera");
+        expect(studioUser->getCamera() && studioUser->getFreeCamera() &&
+                   !samePose(*studioUser->getFreeCamera(), *studioUser->getCamera()),
+               "Studio edit restore does not use the Engine User.Camera copy");
+    }
+
+    auto engineSystem = std::make_shared<System>();
+    auto engineUser = std::make_shared<User>(std::make_unique<NullInputBackend>());
+    engineUser->getFreeCamera()->setCFrame(editorPose);
+    auto stagedEngine = SceneRuntime::stageSceneLoad(
+        scenePath.string(), engineSystem, engineUser);
+    expect(static_cast<bool>(stagedEngine), "Engine-style scene stages");
+    if (stagedEngine) {
+        LuauEngine engine;
+        const auto boundEngine = SceneRuntime::commitAndBind(
+            std::move(stagedEngine), engineSystem, engineUser, engine, true);
+        expect(boundEngine.loadStatus == SceneLoader::LoadStatus::Success &&
+                   engineUser->getCamera() && engineUser->getFreeCamera(),
+               "Engine-style bind loads the scene");
+        expect(engineUser->getFreeCamera() && engineUser->getCamera() &&
+                   samePose(*engineUser->getFreeCamera(), *engineUser->getCamera()),
+               "Engine bind still initializes FreeCamera from User.Camera including CFrame");
+        expect(engineUser->getFreeCamera() &&
+                   engineUser->getFreeCamera()->WorkspacePath == "Workspace",
+               "Engine bind copies User.Camera Workspace onto FreeCamera");
+    }
+
+    auto inheritUser = std::make_shared<User>(std::make_unique<NullInputBackend>());
+    auto inheritSystem = std::make_shared<System>();
+    auto inheritWorkspace = std::make_shared<Workspace>();
+    inheritWorkspace->Name = "Workspace";
+    inheritSystem->addChild(inheritWorkspace);
+    auto inheritUsers = std::make_shared<Users>();
+    inheritSystem->addChild(inheritUsers);
+    inheritUsers->addChild(inheritUser);
+    inheritUser->initializeInventory();
+    inheritUser->setControlMode(User::ControlMode::Free);
+    inheritUser->getCamera()->WorkspacePath = "Workspace";
+    inheritUser->getCamera()->markWorkspaceReferenceAssigned();
+    inheritUser->getCamera()->setRuntimeWorkspace(inheritWorkspace.get());
+    inheritUser->getFreeCamera()->WorkspacePath.clear();
+    inheritUser->getFreeCamera()->clearRuntimeWorkspace();
+    inheritUser->recoverFreeCameraWorkspace();
+    expect(inheritUser->getFreeCamera()->WorkspacePath == "Workspace" &&
+               inheritUser->getFreeCamera()->getReferencedWorkspace() == inheritWorkspace.get(),
+           "unassigned FreeCamera Workspace can inherit from User.Camera once");
+    inheritUser->getFreeCamera()->WorkspacePath.clear();
+    inheritUser->getFreeCamera()->markWorkspaceReferenceAssigned();
+    inheritUser->getFreeCamera()->clearRuntimeWorkspace();
+    inheritUser->recoverFreeCameraWorkspace();
+    expect(inheritUser->getFreeCamera()->WorkspacePath.empty() &&
+               !inheritUser->getFreeCamera()->getReferencedWorkspace(),
+           "cleared FreeCamera Workspace is not refilled from User.Camera");
+
+    std::error_code removeError;
+    std::filesystem::remove(scenePath, removeError);
+
+    std::cout << "[StudioEditorCamera] failures=" << failures
               << " result=" << (failures == 0 ? "PASS" : "FAIL") << '\n';
     return failures == 0 ? 0 : 1;
 }
@@ -24201,6 +24434,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
 #endif
         REG("--free-camera-stop-regression", runFreeCameraStopRegression),
         REG("--free-camera-serialization-regression", runFreeCameraSerializationRegression),
+        REG("--studio-editor-camera-regression", runStudioEditorCameraRegression),
         REG("--active-camera-regression", runActiveCameraRegression),
         REG("--character-cube-fling-probe", runCharacterCubeFlingProbe),
         REG("--character-cube-gap-regression", runCharacterCubeGapRegression),

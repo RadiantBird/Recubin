@@ -539,21 +539,60 @@ Process の登録、Studio の挿入とコンパイラ選択、Play / Packager �
   Program 以外だけ同じ Camera へ書き戻す。Program の姿勢は組み込み入力で上書きしない。
   Primary Viewport、ピッキング、ギズモ、`GetMouseRay` は同じ active Camera を使う。
   Character の移動方向も active Camera の向きから計算する。
-- Free では内部 FreeCamera が従来の自由操作を行う。Free へ入る際は直前の `User.Camera` の姿勢と
-  Workspace を引き継ぐ。右ドラッグ、Alt フリールック、矢印キーで回転し、WASD で前後左右、
-  Q/E で上下へ移動する。I/O とホイールは視線方向の移動とする。Ctrl 押下中は WASD 移動を行わない。
-  Free 中のマウス回転入力は `User.Camera.MouseRotationSpeed` を正本とし、編集時の変更を操作へ反映する。
-  Free から Character へ戻るとき、内部 FreeCamera の古い感度で `User.Camera` を上書きしない。
+- Free では内部 FreeCamera が従来の自由操作を行う。右ドラッグ、Alt フリールック、矢印キーで回転し、
+  WASD で前後左右、Q/E で上下へ移動する。I/O とホイールは視線方向の移動とする。Ctrl 押下中は
+  WASD 移動を行わない。Free の移動速度は `User.Speed` を使う。Camera に MoveSpeed は無い。
   Alt フリールックは Alt 押下の立ち上がりで ON/OFF を切り替えるトグルとする。
   Free の WASD / Q/E 移動は押し始めから加速する。移動開始後 1.5 秒を超えると速度倍率が上がり、
   上限は 3.0、移動を止めると 1.0 へ戻る。
   Free 中に `User.Camera` の姿勢を変えても表示は切り替わらず、内部 FreeCamera の姿勢変更が表示へ反映する。
+- Studio の編集視点は内部 FreeCamera である。Play 停止、シーン bind、Free への復帰で、
+  `User.Camera` の CFrame を内部 FreeCamera へコピーしない。Free から Character へ入るときも、
+  内部 FreeCamera の CFrame を `User.Camera` へ書かない。追従距離は切り替え直前の Free 視点と
+  Root から取り直す。保存済みの遠い `User.Camera` や `CameraDistance` へ視点を飛ばさない。
+  Play 開始は ControlMode を変えない。
+  Play スナップショットはシーンと `User.Camera` を戻し、内部 FreeCamera の CFrame は戻さない。
+  Play 停止後の編集視点は、停止直前の内部 FreeCamera 姿勢を保持する。
+- シーンごとの編集カメラ CFrame と Workspace は `editor_settings.yaml` の `SceneCameras` へ保存し、
+  シーンファイル、Play スナップショット、autosave には書かない。シーンを開き直す、または Studio を
+  再起動するとき、そのシーンの項目があれば内部 FreeCamera の CFrame と Workspace を設定から戻す。
+  グローバルな `Preferences.Camera` は、そのシーンの項目が無い初回のフォールバックに使う。
+  シーン別項目がある起動では、`Preferences.Camera` で上書きしない。保存 CFrame が壊れているときは、
+  復元できた Workspace を残し、姿勢だけ `Preferences.Camera` または Camera 既定へ落とす。
+  壊れた保存姿勢を成功した復元としては扱わず、`User.Camera` の CFrame もコピーしない。
+- Studio がそのシーンを初めて開き、シーン別項目が無いとき、内部 FreeCamera の CFrame は
+  `Preferences.Camera` の Pos / Rot が有効ならそれを使い、無いか壊れているなら Camera 既定姿勢
+  Position `(0, -2, 5)` と単位回転にする。どちらの場合も `User.Camera` の CFrame はコピーしない。
+  シーン別の Workspace が無い初回だけ、内部 FreeCamera の Workspace を `User.Camera.Workspace`
+  から一度継いでよい。これは描画先の初期化であり、CFrame コピーではない。継いだあとはシーン別設定へ
+  書き、次回以降は設定の Workspace を使う。設定がある再読込では `User.Camera` から継ぎ直さない。
+  Clear 済みの空参照を、この初回継承で埋め直さない。
+- Settings に速度コピーのトグルを置く。既定はオン。値は `editor_settings.yaml` の
+  `Preferences.CopySceneCameraSpeeds` に保存する。トグルがオンのときだけ、`User.Camera` の
+  `RotationSpeed`、`MouseRotationSpeed`、`ZoomSpeed`、`MouseZoomSpeed` を内部 FreeCamera へコピーする。
+  コピー時機はシーン bind のあと、Play スナップショット復元のあと、Free へ入ったとき、および編集中に
+  `User.Camera` の上記速度が変わったとき。トグルがオフのときはこれらも自動コピーせず、内部 FreeCamera
+  は自分の速度を保持する。このトグルは CFrame / Position / Rotation、および `CameraDistance`、
+  `FirstPersonThreshold`、`MinCameraDistance`、`CtrlLockOffsetDistance` をコピーしない。
+  Free の移動速度 `User.Speed` もこのトグルの対象ではない。
+  Free 中のマウス回転入力は内部 FreeCamera の `MouseRotationSpeed` を正本とする。トグルがオンなら、
+  `User.Camera` の速度編集を再コピーして操作へ反映する。トグルがオフなら、`User.Camera` の速度を
+  変えても内部 FreeCamera の速度は変わらない。
+  Free から Character へ戻るとき、内部 FreeCamera の古い感度で `User.Camera` を上書きしない。
+- RecubinEngine と RecubinRuntime が Free で始まるとき（`DefaultCameraMode` が Free、または
+  `AutoSpawnPlayerCharacter` が false）は、シーンの `User.Camera` から内部 FreeCamera を初期化してよい。
+  この初期化は CFrame を含む。エディタ設定ファイルは使わない。Engine / Runtime が Character / Program
+  で始まるときの表示正本は、従来どおり `User.Camera`。Studio の編集復元はこの Free 開始初期化を使わない。
+- `User.FreeCamera` は Luau へ公開しない。シーン YAML に `FreeCamera` という子があっても、それを
+  内部カメラとして採用しない。内部カメラは常に実行時オブジェクトである。
 - Character ではカメラが Root に追従し、ビューポート非フォーカスでも生存中は追従を続ける。
   `User.Camera.Workspace` は Character の所属 Workspace へ追従する。
   一人称でないときは Root 位置 + `(0, 2, 0)` から視線後方へ
   `cameraDistance` だけ離し、CtrlLock 中はさらに `right * ctrlLockOffsetDistance` を左右へ加える。
   `cameraDistance <= firstPersonThreshold`（既定 1.5）で一人称になり、Root 位置 + `(0, 2.5, 0)` を使う。
   ズームは距離変更で、最小は `minCameraDistance`（既定 0.5）。I は距離を減らし、O は距離を増やす。
+  Free から Character へ入るときは、切り替え直前の Free 視点と Root から `cameraDistance` を取り直す。
+  このとき内部 FreeCamera の CFrame は `User.Camera` へ書かない。
 - Program では組み込みの回転・ズームを無視し、Luau が `Camera.CFrame` を制御する。
 - L で Free / Character を切り替える。Studio の起動および編集用 Scene 読込後は、保存された
   ControlMode にかかわらず Free で編集を開始する。Studio Play 開始時は ControlMode を変更せず、
@@ -695,6 +734,10 @@ default back framebufferをphysical pixel sizeでRGBA PNGとして保存する�
 - パネルの開閉状態は`editor_settings.yaml`の`Panels`へ終了時に保存し、起動時に復元する。
   対象はExplorer / Properties / Viewport / ContentBrowser / Console / Animation / Profiler。
   記録が無い場合の既定は、Animation・Profilerが非表示、他は表示。
+- シーン別の編集カメラは`editor_settings.yaml`の`SceneCameras`に、論理シーンパスをキーとして
+  内部 FreeCamera の Pos / Rot と Workspace を保存する。速度コピートグルはシーン別ではなく
+  `Preferences.CopySceneCameraSpeeds` に置く。終了時は従来どおりグローバル `Preferences.Camera`
+  にも最後の内部カメラ CFrame を書いてよい。
 - ようこそタブは保存対象外で、起動時に毎回必ず表示する。クラッシュ復旧候補があり復旧ダイアログを
   出す場合も表示する。異常終了後に復元を選び、シーンの読込が成功した場合は閉じる。破棄を選んだ場合は、
   正式Sceneまたは新規Sceneへ切り替わっても開いたままにする。
