@@ -30,8 +30,17 @@ Programスクリプトは`User.Camera.CFrame`を読み書きする。
 
 視点の正本は active Camera である。Character/Programでは`User.Camera`、
 Freeでは保存対象外の内部`User.FreeCamera`を使用する。内部FreeCameraはLuauへ公開しない。
-Free中のマウス回転入力は`User.Camera.MouseRotationSpeed`を正本とし、編集時の変更を操作へ反映する。
+Free へ入るとき、内部 FreeCamera の CFrame は `User.Camera` からコピーしない。
+Free から Character へ入るときも、内部 FreeCamera の CFrame は `User.Camera` へ書かない。
+追従距離は切り替え直前の Free 視点と Root から取り直す。保存済みの遠い `User.Camera` や
+`CameraDistance` へ視点を飛ばさない。
+速度コピーのトグルは既定オンで、オンのときだけ `User.Camera` の `RotationSpeed`、
+`MouseRotationSpeed`、`ZoomSpeed`、`MouseZoomSpeed` を内部 FreeCamera へコピーする。
+このトグルは CFrame をコピーしない。Free の移動速度は `User.Speed` のままである。
+Free中のマウス回転入力は内部 FreeCamera の `MouseRotationSpeed` を正本とする。
+トグルがオンなら `User.Camera` の速度編集を再コピーして操作へ反映し、オフなら内部側の速度を保持する。
 FreeからCharacterへ戻るとき、内部FreeCameraの古い感度で`User.Camera`を上書きしない。
+`setFreeCameraFrom` の全コピーは「このカメラの視点へ移動」専用に残す。
 回転入力は捕捉開始前にアンカー座標を取得し、捕捉中は相対 delta を連続して消費する。
 捕捉終了時は相対入力モードを解除する直前にアンカーへ一度だけ復元し、フォーカス喪失時は別ウィンドウへワープしない。
 `processInput`はフレーム開始時に
@@ -102,6 +111,9 @@ Humanoid死亡中もカメラ入力と`L`キーによるモード切り替えは
 | `updateVectors()` | `cam.Orientation` からカメラ基底ベクトルを再計算 |
 | `processInput(physics)` | active Camera を読み、キーボード・マウス入力で更新し、Program 以外は書き戻す |
 | `getActiveCamera()` | Character/Program では `Camera`、Free では `FreeCamera` を返す |
+| `setFreeCameraFrom(camera)` | 指定 Camera の姿勢・速度・Workspace を内部 FreeCamera へコピーする。「このカメラの視点へ移動」専用 |
+| `copySceneCameraSpeedsToFreeCameraIfEnabled()` | トグルがオンのときだけ、`User.Camera` の回転・ズーム速度を内部 FreeCamera へコピーする。CFrame はコピーしない |
+| `setCopySceneCameraSpeedsEnabled(enabled)` | 速度コピートグルを切り替える。オンにしたときは直ちに再コピーする |
 | `spawnCharacter()` | キャラクターモデル（Model + Cube 7 体）を生成してワールドへ追加 |
 | `despawnCharacter()` | キャラクターを削除してワールドからクリーンアップ |
 | `getCursorType()` / `setCursorType(type)` | 使用するカーソル種別を取得・設定 |

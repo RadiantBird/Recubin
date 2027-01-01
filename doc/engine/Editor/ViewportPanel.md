@@ -10,6 +10,9 @@ ImGuizmo 操作、自由ドラッグなどのビューポート操作を統括�
 メインビューポートとセカンダリビューポートは、どちらも同じ `ViewportPanel` クラスを使う。
 メインは `User` の active Camera を共有し、セカンダリは `m_useOwnCamera` と `m_camPos` / `m_camYaw` /
 `m_camPitch` による独立カメラを使う。描画ターゲット、フォーカス、選択操作の処理は各インスタンスで独立する。
+Studio 編集中と Play 中 Free の Primary 視点は内部 FreeCamera である。`User.Camera` の CFrame を
+Properties やシーン読込で変えても、Primary 表示は動かない。Play 停止、シーン bind、Free への復帰でも
+`User.Camera` の CFrame を内部カメラへコピーしない。
 F はフォーカス中 Viewport の表示カメラを選択 Spatial へ寄せる。Primary では active Camera、
 Secondary では独立カメラが対象である。Ctrl 押下中の F は実行しない。
 
