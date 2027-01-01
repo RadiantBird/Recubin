@@ -117,6 +117,7 @@ public:
         bool restoredWorkspace = false;
     };
     SceneCameraRestoreResult restoreSceneCamera(const std::string& scenePath, User* user);
+    void applyFirstOpenCameraFallback(User* user, bool inheritWorkspace);
     std::string loadProcessCompilerPath();
     void saveProcessCompilerPath(const std::string& path);
 
@@ -297,27 +298,8 @@ void EditorSettings::loadEditorPreferences(EditorManager* ed, User* user) {
         else if (theme == "Classic") ed->setTheme(EditorTheme::Classic);
     }
 
-    // シーン別項目があるときは、旧グローバル Preferences.Camera で内部カメラを上書きしない。
-    if (!hasSceneCamera(ed->scenePath) && p["Camera"]) {
-        YAML::Node c = p["Camera"];
-        if (c["Pos"] && c["Pos"].IsSequence() && c["Pos"].size() == 3 &&
-            c["Rot"] && c["Rot"].IsSequence() && c["Rot"].size() == 4) {
-            Vector3 pos(c["Pos"][0].as<float>(), c["Pos"][1].as<float>(), c["Pos"][2].as<float>());
-            Quaternion rot = Quaternion();
-            {
-                Quaternion q = Quaternion();
-                q.tryFromComponents(
-                    c["Rot"][3].as<float>(), // w
-                    c["Rot"][0].as<float>(), // x
-                    c["Rot"][1].as<float>(), // y
-                    c["Rot"][2].as<float>(), // z
-                    rot
-                );
-            }
-            
-            user->setCameraCFrame(CFrame(pos, rot));
-        }
-    }
+    // 内部カメラ姿勢はシーン bind 後の restoreOpenSceneCamera が扱う。
+    // シーン別項目があるときは Preferences.Camera で上書きしない。
 
     if (p["SnapTranslate"])    ed->viewportPanel->snapTranslate    = p["SnapTranslate"].as<bool>();
     if (p["SnapTranslateVal"]) ed->viewportPanel->snapTranslateVal = p["SnapTranslateVal"].as<float>();
@@ -424,12 +406,17 @@ void EditorSettings::saveEditorPreferences(EditorManager* ed, User* user) {
     writeEditorSettings(root);
 }
 
-bool readSceneCameraCFrame(const YAML::Node& entry, CFrame& out, const std::string& scenePath)
+bool readStoredCameraCFrame(
+    const YAML::Node& entry,
+    CFrame& out,
+    const std::string& invalidCFrameMessage,
+    const std::string& nonFinitePositionMessage,
+    const std::string& invalidRotationMessage)
 {
     try {
         if (!entry["Pos"] || !entry["Pos"].IsSequence() || entry["Pos"].size() != 3 ||
             !entry["Rot"] || !entry["Rot"].IsSequence() || entry["Rot"].size() != 4) {
-            RCBN_ERROR("Invalid scene camera CFrame in editor settings for " << scenePath);
+            RCBN_ERROR(invalidCFrameMessage);
             return false;
         }
 
@@ -438,7 +425,7 @@ bool readSceneCameraCFrame(const YAML::Node& entry, CFrame& out, const std::stri
             entry["Pos"][1].as<float>(),
             entry["Pos"][2].as<float>());
         if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z)) {
-            RCBN_ERROR("Non-finite scene camera position in editor settings for " << scenePath);
+            RCBN_ERROR(nonFinitePositionMessage);
             return false;
         }
 
@@ -449,17 +436,26 @@ bool readSceneCameraCFrame(const YAML::Node& entry, CFrame& out, const std::stri
                 entry["Rot"][1].as<float>(),
                 entry["Rot"][2].as<float>(),
                 rot)) {
-            RCBN_ERROR("Invalid scene camera rotation in editor settings for " << scenePath);
+            RCBN_ERROR(invalidRotationMessage);
             return false;
         }
 
         out = CFrame(pos, rot);
         return true;
     } catch (const std::exception& error) {
-        RCBN_ERROR("Invalid scene camera CFrame in editor settings for " << scenePath
-                   << ": " << error.what());
+        RCBN_ERROR(invalidCFrameMessage << ": " << error.what());
         return false;
     }
+}
+
+bool readSceneCameraCFrame(const YAML::Node& entry, CFrame& out, const std::string& scenePath)
+{
+    return readStoredCameraCFrame(
+        entry,
+        out,
+        "Invalid scene camera CFrame in editor settings for " + scenePath,
+        "Non-finite scene camera position in editor settings for " + scenePath,
+        "Invalid scene camera rotation in editor settings for " + scenePath);
 }
 
 YAML::Node writeSceneCameraCFrame(const CFrame& cameraCFrame)
@@ -622,6 +618,78 @@ EditorSettings::SceneCameraRestoreResult EditorSettings::restoreSceneCamera(
                    << ": " << error.what());
     }
     return result;
+}
+
+void EditorSettings::applyFirstOpenCameraFallback(User* user, bool inheritWorkspace)
+{
+    if (!user) {
+        RCBN_ERROR("Cannot apply first-open camera fallback: User is unset");
+        return;
+    }
+    auto freeCamera = user->getFreeCamera();
+    if (!freeCamera) {
+        RCBN_ERROR("Cannot apply first-open camera fallback: FreeCamera is unset");
+        return;
+    }
+
+    CFrame cameraCFrame(Vector3(0.0f, -2.0f, 5.0f), Quaternion());
+    YAML::Node root = loadEditorSettings();
+    try {
+        YAML::Node preferences;
+        if (root) {
+            preferences = root["Preferences"];
+        }
+        if (preferences && preferences["Camera"]) {
+            YAML::Node camera = preferences["Camera"];
+            if (!camera.IsMap()) {
+                m_loadFailed = true;
+                RCBN_ERROR("Invalid Preferences.Camera in editor settings: expected a YAML map");
+            } else {
+                CFrame storedCFrame;
+                if (readStoredCameraCFrame(
+                        camera,
+                        storedCFrame,
+                        "Invalid Preferences.Camera CFrame in editor settings",
+                        "Non-finite Preferences.Camera position in editor settings",
+                        "Invalid Preferences.Camera rotation in editor settings")) {
+                    cameraCFrame = storedCFrame;
+                }
+            }
+        }
+    } catch (const std::exception& error) {
+        m_loadFailed = true;
+        RCBN_ERROR("Invalid Preferences.Camera in editor settings: " << error.what());
+    } catch (...) {
+        m_loadFailed = true;
+        RCBN_ERROR("Invalid Preferences.Camera in editor settings: unknown error");
+    }
+
+    freeCamera->setCFrame(cameraCFrame);
+    if (user->getControlMode() == User::ControlMode::Free) {
+        user->setCameraCFrame(cameraCFrame);
+    }
+
+    if (!inheritWorkspace) {
+        return;
+    }
+
+    auto sceneCamera = user->getCamera();
+    if (!sceneCamera) {
+        RCBN_ERROR("Cannot inherit internal camera Workspace: User.Camera is unset");
+        return;
+    }
+
+    freeCamera->WorkspacePath = sceneCamera->WorkspacePath;
+    if (sceneCamera->hasAssignedWorkspaceReference()) {
+        freeCamera->markWorkspaceReferenceAssigned();
+    }
+    freeCamera->clearRuntimeWorkspace();
+    if (Workspace* workspace = sceneCamera->getReferencedWorkspace()) {
+        freeCamera->setRuntimeWorkspace(workspace);
+        freeCamera->WorkspacePath = sceneCamera->WorkspacePath;
+    }
+    // 初回継承を一度きりにするため、空参照も含めて割当済みにする。
+    freeCamera->markWorkspaceReferenceAssigned();
 }
 
 
@@ -926,7 +994,21 @@ private:
             RCBN_ERROR("Cannot restore scene camera: editor or User is unset");
             return;
         }
-        m_settings.restoreSceneCamera(m_editor->scenePath, m_user.get());
+        // シーン別項目がある再オープンでは、保存済み CFrame と Workspace を戻す。
+        const auto restoreResult = m_settings.restoreSceneCamera(
+            m_editor->scenePath, m_user.get());
+        if (restoreResult.foundEntry) {
+            // 保存 CFrame が壊れているときは、復元できた Workspace を残し、
+            // 姿勢だけ Preferences.Camera か Camera 既定へ落とす。
+            if (!restoreResult.restoredCFrame) {
+                m_settings.applyFirstOpenCameraFallback(m_user.get(), false);
+            }
+            return;
+        }
+        m_settings.applyFirstOpenCameraFallback(m_user.get(), true);
+        if (!m_editor->scenePath.empty()) {
+            m_settings.saveSceneCamera(m_editor->scenePath, m_user.get());
+        }
     }
 
     bool loadPendingScene()
