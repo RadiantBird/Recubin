@@ -111,7 +111,12 @@ public:
     void saveEditorPreferences(EditorManager* editor, User* user);
     bool hasSceneCamera(const std::string& scenePath);
     void saveSceneCamera(const std::string& scenePath, User* user);
-    bool restoreSceneCamera(const std::string& scenePath, User* user);
+    struct SceneCameraRestoreResult {
+        bool foundEntry = false;
+        bool restoredCFrame = false;
+        bool restoredWorkspace = false;
+    };
+    SceneCameraRestoreResult restoreSceneCamera(const std::string& scenePath, User* user);
     std::string loadProcessCompilerPath();
     void saveProcessCompilerPath(const std::string& path);
 
@@ -535,50 +540,52 @@ void EditorSettings::saveSceneCamera(const std::string& scenePath, User* user)
     writeEditorSettings(root);
 }
 
-bool EditorSettings::restoreSceneCamera(const std::string& scenePath, User* user)
+EditorSettings::SceneCameraRestoreResult EditorSettings::restoreSceneCamera(
+    const std::string& scenePath, User* user)
 {
+    SceneCameraRestoreResult result;
     if (scenePath.empty()) {
-        return false;
+        return result;
     }
     if (!user) {
         RCBN_ERROR("Cannot restore scene camera: User is unset for " << scenePath);
-        return false;
+        return result;
     }
     auto freeCamera = user->getFreeCamera();
     if (!freeCamera) {
         RCBN_ERROR("Cannot restore scene camera: FreeCamera is unset for " << scenePath);
-        return false;
+        return result;
     }
 
     YAML::Node root = loadEditorSettings();
     YAML::Node entry;
     try {
         if (!root || !root["SceneCameras"]) {
-            return false;
+            return result;
         }
         YAML::Node scenes = root["SceneCameras"];
         if (!scenes.IsMap()) {
             m_loadFailed = true;
             RCBN_ERROR("Invalid SceneCameras in editor settings: expected a YAML map");
-            return false;
+            return result;
         }
         entry = scenes[scenePath];
         if (!entry) {
-            return false;
+            return result;
         }
         if (!entry.IsMap()) {
             m_loadFailed = true;
             RCBN_ERROR("Invalid scene camera entry in editor settings for " << scenePath);
-            return false;
+            return result;
         }
+        result.foundEntry = true;
     } catch (const std::exception& error) {
         m_loadFailed = true;
         RCBN_ERROR("Invalid scene camera entry in editor settings for " << scenePath
                    << ": " << error.what());
-        return false;
+        return result;
     }
 
-    bool restored = false;
     try {
         CFrame cameraCFrame;
         if (readSceneCameraCFrame(entry, cameraCFrame, scenePath)) {
@@ -586,7 +593,7 @@ bool EditorSettings::restoreSceneCamera(const std::string& scenePath, User* user
             if (user->getControlMode() == User::ControlMode::Free) {
                 user->setCameraCFrame(cameraCFrame);
             }
-            restored = true;
+            result.restoredCFrame = true;
         }
 
         if (!entry["Workspace"] || !entry["Workspace"].IsScalar()) {
@@ -595,15 +602,15 @@ bool EditorSettings::restoreSceneCamera(const std::string& scenePath, User* user
             freeCamera->WorkspacePath = entry["Workspace"].as<std::string>();
             freeCamera->markWorkspaceReferenceAssigned();
             freeCamera->clearRuntimeWorkspace();
-            restored = true;
+            result.restoredWorkspace = true;
         }
     } catch (const std::exception& error) {
         m_loadFailed = true;
         RCBN_ERROR("Invalid scene camera entry in editor settings for " << scenePath
                    << ": " << error.what());
-        return restored;
+        return result;
     }
-    return restored;
+    return result;
 }
 
 
