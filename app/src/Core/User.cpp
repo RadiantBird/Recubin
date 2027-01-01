@@ -156,8 +156,31 @@ User::User(std::unique_ptr<IInputBackend> input, bool isRemoteUser)
 
 void User::setControlMode(ControlMode mode) {
     if (mode == m_controlMode) return;
-    // Free へ入るときは内部 FreeCamera の CFrame を User.Camera からコピーしない。
+    // Character カメラを解放して Free へ戻るときは、内部 FreeCamera を
+    // その Character カメラの CFrame から始める。Program から Free へ入るとき、
+    // シーン bind、およびすでに Free のままの経路では CFrame をコピーしない。
     // 速度コピートグルがオンなら、回転・ズーム速度だけを再コピーする。
+    if (mode == ControlMode::Free && m_controlMode == ControlMode::Character) {
+        if (!FreeCamera) {
+            RCBN_ERROR("User::setControlMode: FreeCamera is unset");
+        } else if (!Camera) {
+            RCBN_ERROR("User::setControlMode: User.Camera is unset");
+        } else {
+            FreeCamera->setCFrame(Camera->getCFrame());
+            FreeCamera->WorkspacePath = Camera->WorkspacePath;
+            if (Camera->hasAssignedWorkspaceReference()) {
+                FreeCamera->markWorkspaceReferenceAssigned();
+            }
+            FreeCamera->clearRuntimeWorkspace();
+            if (Workspace* workspace = Camera->getReferencedWorkspace()) {
+                FreeCamera->setRuntimeWorkspace(workspace);
+                FreeCamera->WorkspacePath = Camera->WorkspacePath;
+            }
+            cpos = FreeCamera->getCFrame().Position;
+            cam.Orientation = FreeCamera->getCFrame().Rotation;
+            updateVectors();
+        }
+    }
     if (mode == ControlMode::Free) {
         copySceneCameraSpeedsToFreeCameraIfEnabled();
     }

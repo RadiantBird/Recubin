@@ -52,6 +52,7 @@ commitAndBind(staged, system, user, engine, copySceneCameraToFreeCamera)
   5. copySceneCameraToFreeCamera が true なら、内部 FreeCamera を User.Camera から初期化する。
      Engine / Runtime の Free 開始はこの既定 true を使う。Studio の編集 bind と Play 停止の
      スナップショット復元は false を渡し、内部カメラの CFrame を User.Camera から上書きしない。
+     Character カメラを解放して Free へ戻る初期化は bind ではなく `User::setControlMode` が行う。
      Studio はそのあとシーン別設定、初回フォールバック、条件付き速度コピーを呼び出し側で行う。
   6. applyAppIcon()とbindStandardGlobals()を実行してBoundを返す
 ```

@@ -546,13 +546,19 @@ Process の登録、Studio の挿入とコンパイラ選択、Play / Packager �
   Free の WASD / Q/E 移動は押し始めから加速する。移動開始後 1.5 秒を超えると速度倍率が上がり、
   上限は 3.0、移動を止めると 1.0 へ戻る。
   Free 中に `User.Camera` の姿勢を変えても表示は切り替わらず、内部 FreeCamera の姿勢変更が表示へ反映する。
-- Studio の編集視点は内部 FreeCamera である。Play 停止、シーン bind、Free への復帰で、
-  `User.Camera` の CFrame を内部 FreeCamera へコピーしない。Free から Character へ入るときも、
+- Studio の編集視点は内部 FreeCamera である。シーン bind と、すでに Free のままの Play 停止では、
+  `User.Camera` の CFrame を内部 FreeCamera へコピーしない。Character カメラを解放して Free へ
+  移るときは、内部 FreeCamera をその Character カメラの CFrame から始める。描画先 Workspace も
+  その Character カメラに合わせる。L、Luau の
+  ControlMode、Character 破棄、Play 停止や編集復帰など、Character から Free へ戻る通常経路を含む。
+  Program から Free へ入るときはこの初期化をしない。Free から Character へ入るときも、
   内部 FreeCamera の CFrame を `User.Camera` へ書かない。追従距離は切り替え直前の Free 視点と
   Root から取り直す。保存済みの遠い `User.Camera` や `CameraDistance` へ視点を飛ばさない。
   Play 開始は ControlMode を変えない。
   Play スナップショットはシーンと `User.Camera` を戻し、内部 FreeCamera の CFrame は戻さない。
-  Play 停止後の編集視点は、停止直前の内部 FreeCamera 姿勢を保持する。
+  Play を Free のまま止めた編集視点は、停止直前の内部 FreeCamera 姿勢を保持する。
+  Play を Character のまま止めたときは、先に Character カメラ解放として Free を初期化し、
+  その姿勢を保持する。
 - シーンごとの編集カメラ CFrame と Workspace は `editor_settings.yaml` の `SceneCameras` へ保存し、
   シーンファイル、Play スナップショット、autosave には書かない。シーンを開き直す、または Studio を
   再起動するとき、そのシーンの項目があれば内部 FreeCamera の CFrame と Workspace を設定から戻す。
@@ -594,6 +600,8 @@ Process の登録、Studio の挿入とコンパイラ選択、Play / Packager �
   ズームは距離変更で、最小は `minCameraDistance`（既定 0.5）。I は距離を減らし、O は距離を増やす。
   Free から Character へ入るときは、切り替え直前の Free 視点と Root から `cameraDistance` を取り直す。
   このとき内部 FreeCamera の CFrame は `User.Camera` へ書かない。
+  Character カメラを解放して Free へ戻るときは、内部 FreeCamera をその Character カメラの
+  CFrame から始める。
 - Program では組み込みの回転・ズームを無視し、Luau が `Camera.CFrame` を制御する。
 - L で Free / Character を切り替える。Studio の起動および編集用 Scene 読込後は、保存された
   ControlMode にかかわらず Free で編集を開始する。Studio Play 開始時は ControlMode を変更せず、

@@ -17829,6 +17829,19 @@ int runActiveCameraRegression() {
            "Free to Character switch keeps the view near the spawned character");
     expect(playUser->getCamera()->cameraDistance < 200.0f,
            "Free to Character switch rebuilds follow distance from the current view");
+    const CFrame characterFollowPose = playUser->getCamera()->getCFrame();
+    expect(playUser->getFreeCamera() &&
+               playUser->getFreeCamera()->getCFrame().Position == editorPose.Position,
+           "Character follow leaves the previous FreeCamera pose in place");
+    playUser->setControlMode(User::ControlMode::Free);
+    expect(playUser->getFreeCamera() &&
+               playUser->getFreeCamera()->getCFrame().Position == characterFollowPose.Position &&
+               (playUser->getFreeCamera()->getRotation().getForward() -
+                characterFollowPose.Rotation.getForward()).lengthSquared() < 0.0001f,
+           "leaving Character for Free starts from the followed character camera CFrame");
+    expect(playUser->getCamera() &&
+               playUser->getCamera()->getCFrame().Position == characterFollowPose.Position,
+           "leaving Character for Free leaves User.Camera on the followed pose");
 
     auto sceneBackend = std::make_unique<FrameRateTestInputBackend>();
     auto sceneUser = std::make_shared<User>(std::move(sceneBackend));
@@ -18071,6 +18084,12 @@ int runActiveCameraRegression() {
     expect(!followUser->character &&
                followUser->getControlMode() == User::ControlMode::Free,
            "detached Character clears User ownership and enters Free mode");
+    expect(followUser->getFreeCamera() && followUser->getCamera() &&
+               followUser->getFreeCamera()->getCFrame().Position ==
+                   followUser->getCamera()->getCFrame().Position &&
+               (followUser->getFreeCamera()->getRotation().getForward() -
+                followUser->getCamera()->getRotation().getForward()).lengthSquared() < 0.0001f,
+           "detached Character starts Free from the released character camera CFrame");
     followUser->followCharacterCameraWorkspace();
     expect(followUser->getCharacterWorkspace() == nullptr &&
                followUser->getCamera()->getReferencedWorkspace() == followWorkspaceB.get(),
@@ -18931,28 +18950,47 @@ int runStudioEditorCameraRegression() {
 
     const CFrame scenePose(Vector3(12.0f, 34.0f, 56.0f), Quaternion());
     const CFrame editorPose(Vector3(-20.0f, 18.0f, -68.0f), Quaternion());
+    const CFrame characterPose(Vector3(-13.0f, -3.5f, 966.0f),
+                               Quaternion::fromAxisAngle(Vector3(0.0f, 1.0f, 0.0f), 35.0f));
     user->getCamera()->setCFrame(scenePose);
     user->getFreeCamera()->setCFrame(editorPose);
     user->setControlMode(User::ControlMode::Free);
-    expect(user->getFreeCamera()->getCFrame().Position == editorPose.Position,
-           "entering Free does not copy User.Camera CFrame onto FreeCamera");
+    expect(user->getFreeCamera() && user->getCamera() &&
+               samePose(*user->getFreeCamera(), *user->getCamera()),
+           "releasing the character camera starts Free from that character camera CFrame");
+    expect(user->getFreeCamera()->getCFrame().Position != editorPose.Position,
+           "releasing the character camera does not keep the last free-camera pose");
     expect(user->getCamera()->getCFrame().Position == scenePose.Position,
-           "entering Free leaves User.Camera CFrame unchanged");
+           "releasing the character camera leaves User.Camera CFrame unchanged");
 
-    user->getCamera()->setCFrame(CFrame(Vector3(-13.0f, -3.5f, 966.0f), Quaternion()));
+    user->getCamera()->setCFrame(characterPose);
     user->getFreeCamera()->setCFrame(editorPose);
     user->getCamera()->mouseRotationSpeed = 0.75f;
     user->getFreeCamera()->mouseRotationSpeed = 0.05f;
     user->setControlMode(User::ControlMode::Character);
     expect(user->getFreeCamera()->getCFrame().Position == editorPose.Position,
            "Free to Character keeps the internal FreeCamera CFrame");
-    expect(user->getCamera()->getCFrame().Position == Vector3(-13.0f, -3.5f, 966.0f),
+    expect(user->getCamera()->getCFrame().Position == characterPose.Position,
            "Free to Character does not copy FreeCamera CFrame onto User.Camera");
     expect(std::abs(user->getCamera()->mouseRotationSpeed - 0.75f) < 0.0001f,
            "Free to Character does not overwrite User.Camera mouse rotation speed");
     user->setControlMode(User::ControlMode::Free);
+    expect(user->getFreeCamera() && user->getCamera() &&
+               samePose(*user->getFreeCamera(), *user->getCamera()),
+           "returning to Free starts from the character camera CFrame");
+    expect(user->getFreeCamera()->getCFrame().Position != editorPose.Position,
+           "returning to Free does not keep the previous free-camera CFrame");
+    expect(user->getCamera()->getCFrame().Position == characterPose.Position,
+           "returning to Free leaves User.Camera CFrame unchanged");
+
+    user->getFreeCamera()->setCFrame(editorPose);
+    user->getCamera()->setCFrame(characterPose);
+    user->setControlMode(User::ControlMode::Program);
+    user->setControlMode(User::ControlMode::Free);
     expect(user->getFreeCamera()->getCFrame().Position == editorPose.Position,
-           "returning to Free keeps the internal FreeCamera CFrame");
+           "Program to Free keeps the internal FreeCamera CFrame");
+    expect(user->getCamera()->getCFrame().Position == characterPose.Position,
+           "Program to Free leaves User.Camera CFrame unchanged");
 
     Camera movedViewCamera;
     const CFrame movedPose(Vector3(7.0f, 8.0f, 9.0f), Quaternion());
