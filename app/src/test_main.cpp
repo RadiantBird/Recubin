@@ -8294,6 +8294,71 @@ int runConstraintRebindRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+int runJointCreationFailureRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[JointCreationFailure] "
+                  << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto workspace = std::make_shared<Workspace>();
+    workspace->Name = "JointCreationWorkspace";
+    workspace->Gravity = {};
+    workspace->initPhysics();
+    Physics* physics = workspace->getPhysicsEngine();
+
+    auto cube0 = std::make_shared<BaseCube>(Vector3(0, 0, 0), Vector3(2, 2, 2));
+    auto cube1 = std::make_shared<BaseCube>(Vector3(4, 0, 0), Vector3(2, 2, 2));
+    cube0->Name = "JointCube0";
+    cube1->Name = "JointCube1";
+    cube0->Anchored = true;
+    cube1->Anchored = true;
+    workspace->addChild(cube0);
+    workspace->addChild(cube1);
+
+    auto rope = std::make_shared<Rope>(cube0, cube1);
+    auto spring = std::make_shared<Spring>(cube0, cube1);
+    auto rod = std::make_shared<Rod>(cube0, cube1);
+    auto prismatic = std::make_shared<PrismaticConstraint>(cube0, cube1);
+    auto motor = std::make_shared<Motor>(cube0, cube1);
+    auto motor6d = std::make_shared<Motor6D>();
+    motor6d->setPart0(cube0);
+    motor6d->setPart1(cube1);
+    rope->Name = "JointRope";
+    spring->Name = "JointSpring";
+    rod->Name = "JointRod";
+    prismatic->Name = "JointPrismatic";
+    motor->Name = "JointMotor";
+    motor6d->Name = "JointMotor6D";
+    workspace->addChild(rope);
+    workspace->addChild(spring);
+    workspace->addChild(rod);
+    workspace->addChild(prismatic);
+    workspace->addChild(motor);
+    workspace->addChild(motor6d);
+
+    physics->update(*workspace, 1.0f / 60.0f);
+    expect(static_cast<bool>(rope->getConstraintHandle()) &&
+               static_cast<bool>(spring->getConstraintHandle()) &&
+               static_cast<bool>(rod->getConstraintHandle()) &&
+               static_cast<bool>(prismatic->getConstraintHandle()) &&
+               static_cast<bool>(motor->getConstraintHandle()) &&
+               static_cast<bool>(motor6d->getConstraintHandle()),
+           "Rope, Spring, Rod, Prismatic, Motor, and Motor6D create native joints");
+
+    cube1->setParent(nullptr);
+    physics->update(*workspace, 1.0f / 60.0f);
+    expect(!motor6d->getConstraintHandle(),
+           "Motor6D handle is cleared when an endpoint leaves the Workspace");
+    cube1->setParent(workspace);
+    physics->update(*workspace, 1.0f / 60.0f);
+    expect(static_cast<bool>(motor6d->getConstraintHandle()),
+           "Motor6D recreates its joint after the endpoint returns");
+
+    return failures == 0 ? 0 : 1;
+}
+
 int runTerrainInstanceRegression() {
     int failures = 0;
     auto expect = [&](bool condition, const char* message) {
@@ -23164,6 +23229,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--physics-lifecycle-regression", runPhysicsLifecycleRegression),
         REG("--physics-creation-failure-regression", runPhysicsCreationFailureRegression),
         REG("--constraint-rebind-regression", runConstraintRebindRegression),
+        REG("--joint-creation-failure-regression", runJointCreationFailureRegression),
         REG("--terrain-instance-regression", runTerrainInstanceRegression),
         REG("--terrain-rebuild-regression", runTerrainRebuildRegression),
         REG("--luau-child-lifetime-regression", runLuauChildLifetimeRegression),

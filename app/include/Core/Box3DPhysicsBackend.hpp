@@ -165,6 +165,7 @@ private:
     };
     std::vector<TouchPairRecord> m_touchPairRecords;
     std::unordered_set<std::string> m_gyroErrorKeys;
+    std::unordered_set<std::string> m_constraintErrorKeys;
 
     static bool customFilter(
         b3ShapeId shapeIdA, b3ShapeId shapeIdB, void* context);
@@ -202,6 +203,9 @@ private:
     void reportGyroErrorOnce(
         const std::string& key,
         const std::string& message);
+    void reportConstraintErrorOnce(
+        const Instance& constraint,
+        const char* detail);
     const BuoyancyProxy* getBuoyancyProxy(const BaseCube& cube);
     void removeExpiredEntries();
     void rebuildAssembly(const std::vector<std::shared_ptr<BaseCube>>& assembly);

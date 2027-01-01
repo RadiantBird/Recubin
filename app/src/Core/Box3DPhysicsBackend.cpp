@@ -2390,6 +2390,16 @@ void Box3DPhysicsBackend::reportGyroErrorOnce(
     RCBN_ERROR(message);
 }
 
+void Box3DPhysicsBackend::reportConstraintErrorOnce(
+    const Instance& constraint,
+    const char* detail
+) {
+    const std::string path = constraint.getFullPath();
+    const std::string key = path + ":joint-create";
+    if (!m_constraintErrorKeys.insert(key).second) return;
+    RCBN_ERROR(constraint.getClassName() << " \"" << path << "\": " << detail);
+}
+
 void Box3DPhysicsBackend::applyBuoyancy() {
     if (!m_facade) return;
 
@@ -3421,7 +3431,11 @@ void Box3DPhysicsBackend::createRope(const std::shared_ptr<Rope>& rope) {
         rope->Stiffness, rope->Damping, b3Body_GetMass(bodyA),
         b3Body_GetMass(bodyB), definition.hertz, definition.dampingRatio);
     const b3JointId joint = b3CreateDistanceJoint(m_worldId, &definition);
-    if (B3_IS_NULL(joint)) return;
+    if (B3_IS_NULL(joint)) {
+        reportConstraintErrorOnce(*rope, "Box3D distance joint creation failed");
+        return;
+    }
+    m_constraintErrorKeys.erase(rope->getFullPath() + ":joint-create");
     const PhysicsConstraintHandle handle{b3StoreJointId(joint)};
     rope->m_constraintHandle = handle;
     m_constraints.push_back({rope, handle, joint});
@@ -3467,7 +3481,11 @@ void Box3DPhysicsBackend::createSpring(const std::shared_ptr<Spring>& spring) {
         spring->Stiffness, spring->Damping, b3Body_GetMass(bodyA),
         b3Body_GetMass(bodyB), definition.hertz, definition.dampingRatio);
     const b3JointId joint = b3CreateDistanceJoint(m_worldId, &definition);
-    if (B3_IS_NULL(joint)) return;
+    if (B3_IS_NULL(joint)) {
+        reportConstraintErrorOnce(*spring, "Box3D distance joint creation failed");
+        return;
+    }
+    m_constraintErrorKeys.erase(spring->getFullPath() + ":joint-create");
     const PhysicsConstraintHandle handle{b3StoreJointId(joint)};
     spring->m_constraintHandle = handle;
     m_constraints.push_back({spring, handle, joint});
@@ -3526,7 +3544,11 @@ void Box3DPhysicsBackend::createPrismatic(
     definition.upperTranslation =
         std::max(prismatic->LowerLimit, prismatic->UpperLimit) * METERS_PER_STUD;
     const b3JointId joint = b3CreatePrismaticJoint(m_worldId, &definition);
-    if (B3_IS_NULL(joint)) return;
+    if (B3_IS_NULL(joint)) {
+        reportConstraintErrorOnce(*prismatic, "Box3D prismatic joint creation failed");
+        return;
+    }
+    m_constraintErrorKeys.erase(prismatic->getFullPath() + ":joint-create");
     const PhysicsConstraintHandle handle{b3StoreJointId(joint)};
     prismatic->m_constraintHandle = handle;
     m_constraints.push_back({prismatic, handle, joint});
@@ -3564,7 +3586,11 @@ void Box3DPhysicsBackend::createRod(const std::shared_ptr<Rod>& rod) {
     definition.length = distance;
     definition.enableSpring = false;
     const b3JointId joint = b3CreateDistanceJoint(m_worldId, &definition);
-    if (B3_IS_NULL(joint)) return;
+    if (B3_IS_NULL(joint)) {
+        reportConstraintErrorOnce(*rod, "Box3D distance joint creation failed");
+        return;
+    }
+    m_constraintErrorKeys.erase(rod->getFullPath() + ":joint-create");
     const PhysicsConstraintHandle handle{b3StoreJointId(joint)};
     rod->m_constraintHandle = handle;
     m_constraints.push_back({rod, handle, joint});
@@ -3761,7 +3787,11 @@ void Box3DPhysicsBackend::createMotor(const std::shared_ptr<Motor>& motor) {
         ? servoMotorSpeed(*motor, 0.0f) : motor->DriveVelocity;
     definition.maxMotorTorque = motorTorqueToMks(motor->MaxForce);
     const b3JointId joint = b3CreateRevoluteJoint(m_worldId, &definition);
-    if (B3_IS_NULL(joint)) return;
+    if (B3_IS_NULL(joint)) {
+        reportConstraintErrorOnce(*motor, "Box3D revolute joint creation failed");
+        return;
+    }
+    m_constraintErrorKeys.erase(motor->getFullPath() + ":joint-create");
     // 作り直しでは角度0が最初の生成時の姿勢なので、今の角度から目標への速度を入れ直す
     if (motor->Servo && reuseFrames)
         b3RevoluteJoint_SetMotorSpeed(joint, servoMotorSpeed(*motor, b3RevoluteJoint_GetAngle(joint)));
@@ -3827,7 +3857,11 @@ void Box3DPhysicsBackend::createMotor6D(
     definition.dampingRatio = motor->DampingRatio;
     definition.targetRotation = toB3Quaternion(motor->Transform.Rotation);
     const b3JointId joint = b3CreateSphericalJoint(m_worldId, &definition);
-    if (B3_IS_NULL(joint)) return;
+    if (B3_IS_NULL(joint)) {
+        reportConstraintErrorOnce(*motor, "Box3D spherical joint creation failed");
+        return;
+    }
+    m_constraintErrorKeys.erase(motor->getFullPath() + ":joint-create");
     const PhysicsConstraintHandle handle{b3StoreJointId(joint)};
     motor->m_constraintHandle = handle;
     m_constraints.push_back({motor, handle, joint});
