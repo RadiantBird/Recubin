@@ -6987,6 +6987,82 @@ int runSoundStretchRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+struct NetworkManagerTestAccess {
+    static void enableNatTimeouts(NetworkManager& network) {
+        network.m_natMode = true;
+        network.m_connectionState = ConnectionState::Connected;
+    }
+
+    static void handleRendezvous(
+        NetworkManager& network, const NatProtocol::RendezvousPacket& packet) {
+        network.handleRendezvous(packet);
+    }
+
+    static bool hasPendingPunch(NetworkManager& network, PeerId peerId) {
+        return network.m_pendingPunches.contains(peerId);
+    }
+
+    static bool hasPeerToken(NetworkManager& network, PeerId peerId) {
+        return network.m_peerTokens.contains(peerId);
+    }
+};
+
+int runNatPeerJoinedRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[NatPeerJoined] " << (condition ? "PASS: " : "FAIL: ")
+                  << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto& network = NetworkManager::get();
+    network.shutdown();
+    expect(network.startHost(0, true), "host starts for NAT PeerJoined regression");
+    NetworkManagerTestAccess::enableNatTimeouts(network);
+
+    AdmissionToken token{};
+    token.fill(0x5a);
+    NetworkCandidate candidate;
+    candidate.type = CandidateType::Local;
+    candidate.host = 0x7f000001;
+    candidate.port = 40000;
+    std::vector<uint8_t> encodedCandidates;
+    expect(NatProtocol::encodeCandidates({candidate}, encodedCandidates),
+           "PeerJoined candidate list encodes");
+
+    NatProtocol::RendezvousPacket packet;
+    packet.type = NatProtocol::RendezvousMessageType::PeerJoined;
+    packet.payload.resize(20 + encodedCandidates.size());
+    packet.payload[0] = 0;
+    packet.payload[1] = 0;
+    packet.payload[2] = 0;
+    packet.payload[3] = 2;
+    std::copy(token.begin(), token.end(), packet.payload.begin() + 4);
+    std::copy(encodedCandidates.begin(), encodedCandidates.end(),
+              packet.payload.begin() + 20);
+    NetworkManagerTestAccess::handleRendezvous(network, packet);
+
+    const auto& rosterAfterJoin = network.getRoster();
+    const bool ghostInRoster = std::any_of(
+        rosterAfterJoin.begin(), rosterAfterJoin.end(),
+        [](const PeerInfo& info) { return info.id == 2; });
+    expect(!ghostInRoster,
+           "PeerJoined does not add a Hello-incomplete peer to the roster");
+    expect(NetworkManagerTestAccess::hasPendingPunch(network, 2) &&
+               NetworkManagerTestAccess::hasPeerToken(network, 2),
+           "PeerJoined still records punch candidates and admission token");
+
+    network.update(8.1f);
+    expect(!NetworkManagerTestAccess::hasPendingPunch(network, 2) &&
+               !NetworkManagerTestAccess::hasPeerToken(network, 2),
+           "unadmitted punch and token expire after the punch timeout");
+    expect(network.getRoster().size() == 1 && network.getRoster().front().id == 1,
+           "timed-out PeerJoined leaves only the local host in the roster");
+
+    network.shutdown();
+    return failures == 0 ? 0 : 1;
+}
+
 int runNatCodecRegression() {
     using namespace NatProtocol;
     int failures = 0;
@@ -22873,6 +22949,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--yaml-error-regression", runYamlErrorRegression),
         REG("--runtime-character-serialization-regression", runRuntimeCharacterSerializationRegression),
         REG("--nat-codec-regression", runNatCodecRegression),
+        REG("--nat-peer-joined-regression", runNatPeerJoinedRegression),
         REG("--animation-clip-regression", runAnimationClipRegression),
         REG("--character-rig-v2", runAnimationClipRegression),
         REG("--motor6d-gyro-regression", runMotor6DGyroRegression),
