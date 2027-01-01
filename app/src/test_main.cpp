@@ -10602,14 +10602,59 @@ int runViewportHelperRegression() {
     const ViewportSceneQueries::MovementBounds movingBounds =
         ViewportSceneQueries::computeMovementBounds(*moving);
     expect(near(ViewportSceneQueries::fitOnAxis(
-                    *fitWorkspace, movingBounds.center, movingBounds, *moving, 0),
+                    *fitWorkspace, movingBounds.center, movingBounds, *moving, 0,
+                    movingBounds.center.x, 1.0f),
                 2.0f),
            "axis collision fit resolves overlap along the requested axis");
     expect(positionDistance(
                ViewportSceneQueries::fitCollision(
-                   *fitWorkspace, movingBounds.center, movingBounds, *moving),
+                   *fitWorkspace, movingBounds.center, movingBounds, *moving,
+                   movingBounds.center, 1.0f),
                Vector3(2.0f, 0.0f, 0.0f)) <= 0.001f,
            "minimum-overlap collision fit resolves a stable axis-aligned overlap");
+    expect(near(ViewportSceneQueries::fitOnAxis(
+                    *fitWorkspace, Vector3(1.2f, 0.0f, 0.0f), movingBounds, *moving, 0,
+                    2.0f, 1.0f),
+                2.0f),
+           "axis collision fit holds the near side until the pass distance");
+    expect(near(ViewportSceneQueries::fitOnAxis(
+                    *fitWorkspace, Vector3(0.9f, 0.0f, 0.0f), movingBounds, *moving, 0,
+                    2.0f, 1.0f),
+                -2.0f),
+           "axis collision fit exits to the far side after the pass distance");
+    expect(positionDistance(
+               ViewportSceneQueries::fitCollision(
+                   *fitWorkspace, Vector3(1.2f, 0.0f, 0.0f), movingBounds, *moving,
+                   Vector3(2.0f, 0.0f, 0.0f), 1.0f),
+               Vector3(2.0f, 0.0f, 0.0f)) <= 0.001f,
+           "collision fit holds the near side until the pass distance");
+    expect(positionDistance(
+               ViewportSceneQueries::fitCollision(
+                   *fitWorkspace, Vector3(0.9f, 0.0f, 0.0f), movingBounds, *moving,
+                   Vector3(2.0f, 0.0f, 0.0f), 1.0f),
+               Vector3(-2.0f, 0.0f, 0.0f)) <= 0.001f,
+           "collision fit exits to the far side after the pass distance");
+
+    auto thinWorkspace = std::make_shared<Workspace>();
+    auto thinObstacle = std::make_shared<BaseCube>(
+        Vector3(0.0f, 0.0f, 0.0f), Vector3(0.2f, 0.2f, 0.2f));
+    thinObstacle->Name = "ThinObstacle";
+    thinWorkspace->addChild(thinObstacle);
+    auto thinMoving = std::make_shared<BaseCube>(
+        Vector3(0.2f, 0.0f, 0.0f), Vector3(0.2f, 0.2f, 0.2f));
+    const ViewportSceneQueries::MovementBounds thinBounds =
+        ViewportSceneQueries::computeMovementBounds(*thinMoving);
+    expect(near(ViewportSceneQueries::fitOnAxis(
+                    *thinWorkspace, Vector3(-0.3f, 0.0f, 0.0f), thinBounds, *thinMoving, 0,
+                    0.2f, 1.0f),
+                -0.3f),
+           "axis collision fit exits a thin obstacle after passing the far contact");
+    expect(positionDistance(
+               ViewportSceneQueries::fitCollision(
+                   *thinWorkspace, Vector3(-0.3f, 0.0f, 0.0f), thinBounds, *thinMoving,
+                   Vector3(0.2f, 0.0f, 0.0f), 1.0f),
+               Vector3(-0.3f, 0.0f, 0.0f)) <= 0.001f,
+           "collision fit exits a thin obstacle after passing the far contact");
 
     auto movingModel = std::make_shared<Model>(Vector3(1.5f, 0.0f, 0.0f));
     movingModel->Name = "MovingModel";
@@ -10617,12 +10662,17 @@ int runViewportHelperRegression() {
         Vector3(0.0f, 0.0f, 0.0f), Vector3(2.0f, 2.0f, 2.0f));
     movingChild->Name = "MovingChild";
     movingModel->addChild(movingChild);
+    movingChild->setPosition(Vector3(0.0f, 0.0f, 0.0f));
     fitWorkspace->addChild(movingModel);
     const ViewportSceneQueries::MovementBounds movingModelBounds =
         ViewportSceneQueries::computeMovementBounds(*movingModel);
+    expect(movingModelBounds.valid
+               && positionDistance(movingModelBounds.center, Vector3(1.5f, 0.0f, 0.0f)) <= 0.001f,
+           "Model collision fit setup places the descendant AABB on the positive side");
     expect(positionDistance(
                ViewportSceneQueries::fitCollision(
-                   *fitWorkspace, movingModelBounds.center, movingModelBounds, *movingModel),
+                   *fitWorkspace, movingModelBounds.center, movingModelBounds, *movingModel,
+                   movingModelBounds.center, 1.0f),
                Vector3(2.0f, 0.0f, 0.0f)) <= 0.001f,
            "Model collision fit uses its AABB and excludes its descendant subtree");
 

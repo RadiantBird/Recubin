@@ -287,6 +287,7 @@ EditorManager::EditorManager(Workspace* workspace, User* user, Instance* system,
     propertiesPanel     = std::make_unique<PropertiesPanel>();
     contentBrowserPanel = std::make_unique<ContentBrowserPanel>();
     viewportPanel       = std::make_unique<ViewportPanel>();
+    applyCollisionFitPassStuds();
     animationPanel      = std::make_unique<AnimationEditorPanel>();
     animationPanel->isOpen = false; // 既定では非表示
     welcomePanel        = std::make_unique<WelcomePanel>();
@@ -641,47 +642,8 @@ void EditorManager::render() {
             ImGui::MenuItem(Loc::t(Loc::LocKey::MenuRenderingDebug), nullptr, &viewportPanel->showRenderingDebug);
             ImGui::EndMenu();
         }
-        if (ImGui::BeginMenu(Loc::t(Loc::LocKey::MenuSettings))) {
-            bool isJa = Loc::getLanguage() == Loc::Lang::JA;
-            bool isEn = !isJa;
-            if (ImGui::MenuItem(Loc::t(Loc::LocKey::LanguageJapanese), nullptr, isJa))
-                Loc::setLanguage(Loc::Lang::JA);
-            if (ImGui::MenuItem(Loc::t(Loc::LocKey::LanguageEnglish), nullptr, isEn))
-                Loc::setLanguage(Loc::Lang::EN);
-#if RCBN_ENABLE_PROCESS
-            if (ImGui::MenuItem(Loc::t(Loc::LocKey::SettingsSelectProcessCompiler)) &&
-                m_processCompilerSelectionAction) {
-                m_processCompilerSelectionAction();
-            }
-#endif
-            ImGui::Separator();
-            if (ImGui::BeginMenu(Loc::t(Loc::LocKey::SettingsTheme))) {
-                if (ImGui::MenuItem(Loc::t(Loc::LocKey::ThemeClassic), nullptr,
-                                    m_theme == EditorTheme::Classic))
-                    setTheme(EditorTheme::Classic);
-                if (ImGui::MenuItem(Loc::t(Loc::LocKey::ThemeFrutiger), nullptr,
-                                    m_theme == EditorTheme::Frutiger))
-                    setTheme(EditorTheme::Frutiger);
-                ImGui::EndMenu();
-            }
-            ImGui::Separator();
-            bool vsync = vsyncEnabled();
-            if (ImGui::MenuItem(
-                    Loc::t(Loc::LocKey::SettingsVSync), nullptr, &vsync)) {
-                setVSyncEnabled(vsync);
-            }
-            if (!m_user) {
-                RCBN_ERROR("Cannot edit scene camera speed copy setting: User is unset");
-            } else {
-                bool copySpeeds = m_user->copySceneCameraSpeedsEnabled();
-                if (ImGui::MenuItem(
-                        Loc::t(Loc::LocKey::SettingsCopySceneCameraSpeeds),
-                        nullptr,
-                        &copySpeeds)) {
-                    m_user->setCopySceneCameraSpeedsEnabled(copySpeeds);
-                }
-            }
-            ImGui::EndMenu();
+        if (ImGui::MenuItem(Loc::t(Loc::LocKey::MenuSettings))) {
+            m_showSettingsWindow = true;
         }
         ImGui::EndMenuBar();
     }
@@ -776,6 +738,7 @@ void EditorManager::render() {
     }
 
     renderPackageDialog();
+    renderSettingsWindow();
     IEditorManager::renderNavMeshBuildOverlay();
 }
 
@@ -814,6 +777,7 @@ void EditorManager::openSecondaryViewport(Workspace* ws) {
     panel->m_useOwnCamera = true;
     panel->onSceneWorkspaceChanged(ws);
     panel->initOwnCameraFrom(*m_user);
+    panel->collisionFitPassStuds = m_collisionFitPassStuds;
     secondaryViewports.push_back(std::move(panel));
 }
 
@@ -2748,6 +2712,7 @@ void EditorManager::openCodeEditor(const std::shared_ptr<Instance>& target) {
 
     auto panel = std::make_unique<CodeEditorPanel>(target, 0, m_codeEditorFont,
                                                     m_runtimeFileSystem, m_workspace);
+    applyCodeEditorAppearance(*panel);
     panel->setOnEmbeddedSourceChanged(
         [this](const std::shared_ptr<Script>& script, const std::string& source,
                std::string& error) {
@@ -2989,6 +2954,276 @@ void EditorManager::updateResponsiveScale() {
 void EditorManager::setTheme(EditorTheme theme) {
     m_theme = theme;
     applyTheme();
+}
+
+void EditorManager::applyCollisionFitPassStuds() {
+    if (viewportPanel) {
+        viewportPanel->collisionFitPassStuds = m_collisionFitPassStuds;
+    }
+    else {
+        RCBN_ERROR("EditorManager: cannot apply collision fit pass distance because the main viewport is missing");
+    }
+    for (const auto& viewport : secondaryViewports) {
+        if (!viewport) {
+            RCBN_ERROR("EditorManager: secondary viewport is null while applying collision fit pass distance");
+            continue;
+        }
+        viewport->collisionFitPassStuds = m_collisionFitPassStuds;
+    }
+}
+
+void EditorManager::applyCodeEditorAppearance(CodeEditorPanel& panel) {
+    panel.setAppearance(m_codeFontSize, m_codeIndentSize, m_codeUseSpaces);
+    panel.setFontSizeChangedCallback([this](float size) {
+        setCodeFontSize(size);
+    });
+}
+
+void EditorManager::applyCodeEditorAppearance() {
+    for (const auto& panel : m_codeEditors) {
+        if (!panel) {
+            RCBN_ERROR("EditorManager: code editor panel is null while applying appearance");
+            continue;
+        }
+        applyCodeEditorAppearance(*panel);
+    }
+}
+
+void EditorManager::setCollisionFitPassStuds(float studs) {
+    if (!std::isfinite(studs) || studs < 0.0f) {
+        RCBN_WARN("EditorManager: invalid collision fit pass distance " << studs
+                  << "; keeping " << m_collisionFitPassStuds);
+        return;
+    }
+    float clamped = studs;
+    if (clamped > 20.0f) {
+        RCBN_WARN("EditorManager: collision fit pass distance " << studs
+                  << " is above 20; clamping");
+        clamped = 20.0f;
+    }
+    m_collisionFitPassStuds = clamped;
+    applyCollisionFitPassStuds();
+}
+
+void EditorManager::setCodeFontSize(float size) {
+    if (!std::isfinite(size)) {
+        RCBN_WARN("EditorManager: invalid code font size " << size
+                  << "; keeping " << m_codeFontSize);
+        return;
+    }
+    float clamped = size;
+    if (clamped < 10.0f) {
+        RCBN_WARN("EditorManager: code font size " << size << " is below 10; clamping");
+        clamped = 10.0f;
+    }
+    else if (clamped > 34.0f) {
+        RCBN_WARN("EditorManager: code font size " << size << " is above 34; clamping");
+        clamped = 34.0f;
+    }
+    m_codeFontSize = clamped;
+    applyCodeEditorAppearance();
+}
+
+void EditorManager::setCodeIndentSize(int size) {
+    int clamped = size;
+    if (size < 1) {
+        RCBN_WARN("EditorManager: code indent size " << size << " is below 1; clamping");
+        clamped = 1;
+    }
+    else if (size > 16) {
+        RCBN_WARN("EditorManager: code indent size " << size << " is above 16; clamping");
+        clamped = 16;
+    }
+    m_codeIndentSize = clamped;
+    applyCodeEditorAppearance();
+}
+
+void EditorManager::setCodeUseSpaces(bool useSpaces) {
+    m_codeUseSpaces = useSpaces;
+    applyCodeEditorAppearance();
+}
+
+constexpr float SETTINGS_NUMERIC_FIELD_WIDTH = 120.0f;
+
+static bool drawSettingsFloatBox(
+    const char* id,
+    float& value,
+    const char* format,
+    const char* unit,
+    const char* label)
+{
+    ImGui::SetNextItemWidth(SETTINGS_NUMERIC_FIELD_WIDTH);
+    const bool changed = ImGui::InputFloat(id, &value, 0.0f, 0.0f, format);
+    if (unit != nullptr && unit[0] != '\0') {
+        ImGui::SameLine();
+        ImGui::TextUnformatted(unit);
+    }
+    ImGui::SameLine();
+    ImGui::TextUnformatted(label);
+    return changed;
+}
+
+static bool drawSettingsIntBox(
+    const char* id,
+    int& value,
+    const char* unit,
+    const char* label)
+{
+    ImGui::SetNextItemWidth(SETTINGS_NUMERIC_FIELD_WIDTH);
+    const bool changed = ImGui::InputInt(id, &value, 0, 0);
+    if (unit != nullptr && unit[0] != '\0') {
+        ImGui::SameLine();
+        ImGui::TextUnformatted(unit);
+    }
+    ImGui::SameLine();
+    ImGui::TextUnformatted(label);
+    return changed;
+}
+
+void EditorManager::renderSettingsWindow() {
+    if (!m_showSettingsWindow) {
+        return;
+    }
+
+    const std::string title = std::string(Loc::t(Loc::LocKey::MenuSettings)) + "###EditorSettings";
+    ImGui::SetNextWindowSize(ImVec2(420.0f, 360.0f), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(title.c_str(), &m_showSettingsWindow)) {
+        ImGui::End();
+        return;
+    }
+
+    if (ImGui::BeginTabBar("##EditorSettingsTabs")) {
+        if (ImGui::BeginTabItem(Loc::t(Loc::LocKey::SettingsTabGeneral))) {
+            const bool isJa = Loc::getLanguage() == Loc::Lang::JA;
+            if (ImGui::RadioButton(Loc::t(Loc::LocKey::LanguageJapanese), isJa)) {
+                Loc::setLanguage(Loc::Lang::JA);
+            }
+            ImGui::SameLine();
+            if (ImGui::RadioButton(Loc::t(Loc::LocKey::LanguageEnglish), !isJa)) {
+                Loc::setLanguage(Loc::Lang::EN);
+            }
+
+            ImGui::Separator();
+            ImGui::Text("%s", Loc::t(Loc::LocKey::SettingsTheme));
+            if (ImGui::RadioButton(Loc::t(Loc::LocKey::ThemeClassic), m_theme == EditorTheme::Classic)) {
+                setTheme(EditorTheme::Classic);
+            }
+            ImGui::SameLine();
+            if (ImGui::RadioButton(Loc::t(Loc::LocKey::ThemeFrutiger), m_theme == EditorTheme::Frutiger)) {
+                setTheme(EditorTheme::Frutiger);
+            }
+
+            ImGui::Separator();
+            bool vsync = vsyncEnabled();
+            if (ImGui::Checkbox(Loc::t(Loc::LocKey::SettingsVSync), &vsync)) {
+                setVSyncEnabled(vsync);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", Loc::t(Loc::LocKey::SettingsVSyncTooltip));
+            }
+
+#if RCBN_ENABLE_PROCESS
+            if (ImGui::Button(Loc::t(Loc::LocKey::SettingsSelectProcessCompiler))) {
+                if (m_processCompilerSelectionAction) {
+                    m_processCompilerSelectionAction();
+                }
+                else {
+                    RCBN_ERROR("EditorManager: Process compiler selection action is unset");
+                }
+            }
+#endif
+            ImGui::EndTabItem();
+        }
+
+        if (ImGui::BeginTabItem(Loc::t(Loc::LocKey::SettingsTabCamera))) {
+            if (!m_user) {
+                RCBN_ERROR("Cannot edit scene camera speed copy setting: User is unset");
+            }
+            else {
+                bool copySpeeds = m_user->copySceneCameraSpeedsEnabled();
+                if (ImGui::Checkbox(Loc::t(Loc::LocKey::SettingsCopySceneCameraSpeeds), &copySpeeds)) {
+                    m_user->setCopySceneCameraSpeedsEnabled(copySpeeds);
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", Loc::t(Loc::LocKey::SettingsCopySceneCameraSpeedsTooltip));
+                }
+            }
+            ImGui::EndTabItem();
+        }
+
+        if (ImGui::BeginTabItem(Loc::t(Loc::LocKey::SettingsTabGizmo))) {
+            if (!m_user) {
+                RCBN_ERROR("Cannot edit gizmo size: User is unset");
+            }
+            else {
+                float gizmoSize = m_user->gizmoSize;
+                if (drawSettingsFloatBox(
+                        "##SettingsGizmoSize",
+                        gizmoSize,
+                        "%.3f",
+                        nullptr,
+                        Loc::t(Loc::LocKey::SettingsGizmoSize))) {
+                    if (!std::isfinite(gizmoSize)) {
+                        RCBN_WARN("EditorManager: rejected non-finite gizmo size");
+                    }
+                    else {
+                        m_user->gizmoSize = std::clamp(gizmoSize, 0.05f, 0.50f);
+                    }
+                }
+            }
+
+            float passStuds = m_collisionFitPassStuds;
+            if (drawSettingsFloatBox(
+                    "##SettingsCollisionFitPassStuds",
+                    passStuds,
+                    "%.3f",
+                    "studs",
+                    Loc::t(Loc::LocKey::SettingsCollisionFitPassStuds))) {
+                if (!std::isfinite(passStuds)) {
+                    RCBN_WARN("EditorManager: rejected non-finite collision fit pass distance");
+                }
+                else {
+                    setCollisionFitPassStuds(passStuds);
+                }
+            }
+            ImGui::EndTabItem();
+        }
+
+        if (ImGui::BeginTabItem(Loc::t(Loc::LocKey::SettingsTabEditor))) {
+            float fontSize = m_codeFontSize;
+            if (drawSettingsFloatBox(
+                    "##SettingsCodeFontSize",
+                    fontSize,
+                    "%.0f",
+                    "px",
+                    Loc::t(Loc::LocKey::SettingsCodeFontSize))) {
+                if (!std::isfinite(fontSize)) {
+                    RCBN_WARN("EditorManager: rejected non-finite code font size");
+                }
+                else {
+                    setCodeFontSize(fontSize);
+                }
+            }
+
+            int indentSize = m_codeIndentSize;
+            if (drawSettingsIntBox(
+                    "##SettingsCodeIndentSize",
+                    indentSize,
+                    nullptr,
+                    Loc::t(Loc::LocKey::SettingsCodeIndentSize))) {
+                setCodeIndentSize(indentSize);
+            }
+
+            bool useSpaces = m_codeUseSpaces;
+            if (ImGui::Checkbox(Loc::t(Loc::LocKey::SettingsCodeUseSpaces), &useSpaces)) {
+                setCodeUseSpaces(useSpaces);
+            }
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+
+    ImGui::End();
 }
 
 void EditorManager::applyTheme() {

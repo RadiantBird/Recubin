@@ -8,6 +8,8 @@
 #include <Instances/Skybox.hpp>
 #include <Instances/Workspace.hpp>
 
+#include <Util/Logger.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -136,12 +138,62 @@ void collectHighlightBaseCubesRecursive(
     }
 }
 
+constexpr float COLLISION_FIT_CENTER_EPSILON = 1e-6f;
+constexpr float DEFAULT_COLLISION_FIT_PASS_STUDS = 1.0f;
+
+float validatedPassStuds(float passStuds) {
+    if (!std::isfinite(passStuds) || passStuds < 0.0f) {
+        RCBN_WARN("ViewportSceneQueries: invalid collision fit pass distance "
+                  << passStuds << "; using " << DEFAULT_COLLISION_FIT_PASS_STUDS);
+        return DEFAULT_COLLISION_FIT_PASS_STUDS;
+    }
+    return passStuds;
+}
+
+float resolveHeldAxisPosition(
+    float requested,
+    float current,
+    float obstacleCenter,
+    float contactDistance,
+    float passStuds)
+{
+    float nearSign = 0.0f;
+    if (current > obstacleCenter + COLLISION_FIT_CENTER_EPSILON) {
+        nearSign = 1.0f;
+    }
+    else if (current < obstacleCenter - COLLISION_FIT_CENTER_EPSILON) {
+        nearSign = -1.0f;
+    }
+    else if (requested > obstacleCenter + COLLISION_FIT_CENTER_EPSILON) {
+        nearSign = 1.0f;
+    }
+    else if (requested < obstacleCenter - COLLISION_FIT_CENTER_EPSILON) {
+        nearSign = -1.0f;
+    }
+    else {
+        RCBN_WARN("ViewportSceneQueries: collision fit current and requested positions "
+                  "are both on the obstacle center " << obstacleCenter);
+        nearSign = 1.0f;
+    }
+
+    const float nearContact = obstacleCenter + nearSign * contactDistance;
+    const float farContact = obstacleCenter - nearSign * contactDistance;
+    const float pushDistance = (nearContact - requested) * nearSign;
+    const bool passedFarContact = (requested - farContact) * nearSign < 0.0f;
+    if (pushDistance <= passStuds && !passedFarContact) {
+        return nearContact;
+    }
+    return farContact;
+}
+
 void fitBoundsOnAxisRecursive(
     Instance* instance,
     Instance* movingRoot,
     const MovementBounds& movingBounds,
     const Vector3& axisDirection,
     int axis,
+    float currentAxisPosition,
+    float passStuds,
     float position[3]) {
     if (!instance || instance == movingRoot) {
         return;
@@ -166,21 +218,34 @@ void fitBoundsOnAxisRecursive(
                 otherWorldPosition,
                 otherRotation,
                 other->Size)) {
-            const float overlap = ViewportGeometry::obbSupportRadius(
+            const float contactDistance =
+                ViewportGeometry::obbSupportRadius(
                     movingBounds.rotation, movingBounds.size, axisDirection)
                 + ViewportGeometry::obbSupportRadius(
-                    otherRotation, other->Size, axisDirection)
+                    otherRotation, other->Size, axisDirection);
+            const float overlap = contactDistance
                 - std::abs(position[axis] - otherPosition[axis]);
             if (overlap > 0.0f) {
-                const float difference = position[axis] - otherPosition[axis];
-                position[axis] += difference >= 0.0f ? overlap : -overlap;
+                position[axis] = resolveHeldAxisPosition(
+                    position[axis],
+                    currentAxisPosition,
+                    otherPosition[axis],
+                    contactDistance,
+                    passStuds);
             }
         }
     }
 
     for (auto const& [_, child] : instance->getChildren()) {
         fitBoundsOnAxisRecursive(
-            child.get(), movingRoot, movingBounds, axisDirection, axis, position);
+            child.get(),
+            movingRoot,
+            movingBounds,
+            axisDirection,
+            axis,
+            currentAxisPosition,
+            passStuds,
+            position);
     }
 }
 
@@ -188,6 +253,8 @@ void fitBoundsCollisionRecursive(
     Instance* instance,
     Instance* movingRoot,
     const MovementBounds& movingBounds,
+    const Vector3& currentCenter,
+    float passStuds,
     Vector3& position) {
     if (!instance || instance == movingRoot) {
         return;
@@ -207,38 +274,58 @@ void fitBoundsCollisionRecursive(
                 otherWorldPosition,
                 otherRotation,
                 other->Size)) {
-            const float overlapX = ViewportGeometry::obbSupportRadius(
+            const float contactX = ViewportGeometry::obbSupportRadius(
                     movingBounds.rotation, movingBounds.size, Vector3(1.0f, 0.0f, 0.0f))
                 + ViewportGeometry::obbSupportRadius(
-                    otherRotation, other->Size, Vector3(1.0f, 0.0f, 0.0f))
-                - std::abs(position.x - otherWorldPosition.x);
-            const float overlapY = ViewportGeometry::obbSupportRadius(
+                    otherRotation, other->Size, Vector3(1.0f, 0.0f, 0.0f));
+            const float contactY = ViewportGeometry::obbSupportRadius(
                     movingBounds.rotation, movingBounds.size, Vector3(0.0f, 1.0f, 0.0f))
                 + ViewportGeometry::obbSupportRadius(
-                    otherRotation, other->Size, Vector3(0.0f, 1.0f, 0.0f))
-                - std::abs(position.y - otherWorldPosition.y);
-            const float overlapZ = ViewportGeometry::obbSupportRadius(
+                    otherRotation, other->Size, Vector3(0.0f, 1.0f, 0.0f));
+            const float contactZ = ViewportGeometry::obbSupportRadius(
                     movingBounds.rotation, movingBounds.size, Vector3(0.0f, 0.0f, 1.0f))
                 + ViewportGeometry::obbSupportRadius(
-                    otherRotation, other->Size, Vector3(0.0f, 0.0f, 1.0f))
-                - std::abs(position.z - otherWorldPosition.z);
+                    otherRotation, other->Size, Vector3(0.0f, 0.0f, 1.0f));
+            const float overlapX = contactX - std::abs(position.x - otherWorldPosition.x);
+            const float overlapY = contactY - std::abs(position.y - otherWorldPosition.y);
+            const float overlapZ = contactZ - std::abs(position.z - otherWorldPosition.z);
             if (overlapX > 0.0f && overlapY > 0.0f && overlapZ > 0.0f) {
-                const float differenceX = position.x - otherWorldPosition.x;
-                const float differenceY = position.y - otherWorldPosition.y;
-                const float differenceZ = position.z - otherWorldPosition.z;
                 if (overlapX <= overlapY && overlapX <= overlapZ) {
-                    position.x += differenceX >= 0.0f ? overlapX : -overlapX;
-                } else if (overlapY <= overlapX && overlapY <= overlapZ) {
-                    position.y += differenceY >= 0.0f ? overlapY : -overlapY;
-                } else {
-                    position.z += differenceZ >= 0.0f ? overlapZ : -overlapZ;
+                    position.x = resolveHeldAxisPosition(
+                        position.x,
+                        currentCenter.x,
+                        otherWorldPosition.x,
+                        contactX,
+                        passStuds);
+                }
+                else if (overlapY <= overlapX && overlapY <= overlapZ) {
+                    position.y = resolveHeldAxisPosition(
+                        position.y,
+                        currentCenter.y,
+                        otherWorldPosition.y,
+                        contactY,
+                        passStuds);
+                }
+                else {
+                    position.z = resolveHeldAxisPosition(
+                        position.z,
+                        currentCenter.z,
+                        otherWorldPosition.z,
+                        contactZ,
+                        passStuds);
                 }
             }
         }
     }
 
     for (auto const& [_, child] : instance->getChildren()) {
-        fitBoundsCollisionRecursive(child.get(), movingRoot, movingBounds, position);
+        fitBoundsCollisionRecursive(
+            child.get(),
+            movingRoot,
+            movingBounds,
+            currentCenter,
+            passStuds,
+            position);
     }
 }
 
@@ -406,18 +493,35 @@ float fitOnAxis(
     Vector3 center,
     const MovementBounds& bounds,
     Instance& movingRoot,
-    int axis) {
+    int axis,
+    float currentAxisPosition,
+    float passStuds) {
     if (!bounds.valid || axis < 0 || axis > 2) {
-        return axis == 0 ? center.x : axis == 1 ? center.y : center.z;
+        if (axis == 0) {
+            return center.x;
+        }
+        if (axis == 1) {
+            return center.y;
+        }
+        return center.z;
     }
-    const Vector3 axisDirection = axis == 0
-        ? Vector3(1.0f, 0.0f, 0.0f)
-        : axis == 1
-            ? Vector3(0.0f, 1.0f, 0.0f)
-            : Vector3(0.0f, 0.0f, 1.0f);
+    Vector3 axisDirection(0.0f, 0.0f, 1.0f);
+    if (axis == 0) {
+        axisDirection = Vector3(1.0f, 0.0f, 0.0f);
+    }
+    else if (axis == 1) {
+        axisDirection = Vector3(0.0f, 1.0f, 0.0f);
+    }
     float position[3] = { center.x, center.y, center.z };
     fitBoundsOnAxisRecursive(
-        &workspace, &movingRoot, bounds, axisDirection, axis, position);
+        &workspace,
+        &movingRoot,
+        bounds,
+        axisDirection,
+        axis,
+        currentAxisPosition,
+        validatedPassStuds(passStuds),
+        position);
     return position[axis];
 }
 
@@ -425,11 +529,19 @@ Vector3 fitCollision(
     Workspace& workspace,
     Vector3 center,
     const MovementBounds& bounds,
-    Instance& movingRoot) {
+    Instance& movingRoot,
+    const Vector3& currentCenter,
+    float passStuds) {
     if (!bounds.valid) {
         return center;
     }
-    fitBoundsCollisionRecursive(&workspace, &movingRoot, bounds, center);
+    fitBoundsCollisionRecursive(
+        &workspace,
+        &movingRoot,
+        bounds,
+        currentCenter,
+        validatedPassStuds(passStuds),
+        center);
     return center;
 }
 

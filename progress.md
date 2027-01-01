@@ -1845,3 +1845,13 @@
 - エディター UI 文字列を `assets/editor/localization.yaml` へ移し、`Loc::LocKey` は X-macro で列挙名と対応させた。欠落ファイル、壊れた YAML、欠落キー、空の `ja`/`en` はパスまたはキー名付きでログし、表示はキー名を返す。
 - Windows/MSVC Release の `xmake build Recubin RecubinTest`、`--localization-regression`、`git diff --check` が成功。`build/windows/x64/release/assets/editor/localization.yaml` のコピーも確認した。
 - GCC 構文検査は Windows/MSVC 依存のため省略。全回帰は未実施。
+
+## 2027-01-02 Settings window, collision fit
+
+- Settings はドロップダウンをやめ、General / Camera / Gizmo / Editor のフローティングウィンドウにした。VSync とカメラ速度コピーのラベルを短くし、長い説明はツールチップへ移した。
+- 衝突フィットは現在位置から見た手前側に留め、押し込み量が `CollisionFitPassStuds`（既定 1 stud）を超えるか反対側の接触位置を過ぎたら反対側へ出す。
+- コードエディタの文字サイズ、インデント幅、スペースインデントを EditorManager の共有設定にし、`editor_settings.yaml` へ保存する。
+- Settings のギズモ、衝突フィット通過距離、文字サイズ、インデント幅をスライダーからテキストボックスへ変えた。通過距離の `studs` と文字サイズの `px` はボックスの外に出す。`GizmoSize` は画面比なので単位は付けない。
+- Windows/MSVC Release の `xmake build Recubin RecubinTest`、`--viewport-helper-regression`、`git diff --check` が成功。
+- レビューで、Model 衝突フィット試験が子の local 位置を確定していなかったことを直し、対象回帰を再実行して成功した。
+- GCC 構文検査は Windows/MSVC 依存のため省略。Studio 実画面の Settings ウィンドウ、言語切替、衝突フィットの見た目、コードエディタの文字サイズは未確認。全回帰は未実施。ユーザーの `assets/scenes/test_scene.yaml` 変更は保持した。

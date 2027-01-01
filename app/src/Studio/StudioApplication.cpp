@@ -313,6 +313,70 @@ void EditorSettings::loadEditorPreferences(EditorManager* ed, User* user) {
     if (p["CopySceneCameraSpeeds"]) {
         user->setCopySceneCameraSpeedsEnabled(p["CopySceneCameraSpeeds"].as<bool>());
     }
+    if (p["CollisionFitPassStuds"]) {
+        try {
+            const float saved = p["CollisionFitPassStuds"].as<float>();
+            if (!std::isfinite(saved) || saved < 0.0f) {
+                RCBN_WARN("StudioApplication: invalid Preferences.CollisionFitPassStuds value "
+                          << saved << "; keeping the default");
+            }
+            else {
+                if (saved > 20.0f) {
+                    RCBN_WARN("StudioApplication: Preferences.CollisionFitPassStuds value "
+                              << saved << " is out of range; clamping");
+                }
+                ed->setCollisionFitPassStuds(saved);
+            }
+        }
+        catch (const std::exception& error) {
+            m_loadFailed = true;
+            RCBN_WARN("StudioApplication: invalid Preferences.CollisionFitPassStuds: "
+                      << error.what());
+        }
+    }
+    if (p["CodeFontSize"]) {
+        try {
+            const float saved = p["CodeFontSize"].as<float>();
+            if (!std::isfinite(saved)) {
+                RCBN_WARN("StudioApplication: invalid Preferences.CodeFontSize value "
+                          << saved << "; keeping the default");
+            }
+            else {
+                if (saved < 10.0f || saved > 34.0f) {
+                    RCBN_WARN("StudioApplication: Preferences.CodeFontSize value "
+                              << saved << " is out of range; clamping");
+                }
+                ed->setCodeFontSize(saved);
+            }
+        }
+        catch (const std::exception& error) {
+            m_loadFailed = true;
+            RCBN_WARN("StudioApplication: invalid Preferences.CodeFontSize: " << error.what());
+        }
+    }
+    if (p["CodeIndentSize"]) {
+        try {
+            const int saved = p["CodeIndentSize"].as<int>();
+            if (saved < 1 || saved > 16) {
+                RCBN_WARN("StudioApplication: Preferences.CodeIndentSize value "
+                          << saved << " is out of range; clamping");
+            }
+            ed->setCodeIndentSize(saved);
+        }
+        catch (const std::exception& error) {
+            m_loadFailed = true;
+            RCBN_WARN("StudioApplication: invalid Preferences.CodeIndentSize: " << error.what());
+        }
+    }
+    if (p["CodeUseSpaces"]) {
+        try {
+            ed->setCodeUseSpaces(p["CodeUseSpaces"].as<bool>());
+        }
+        catch (const std::exception& error) {
+            m_loadFailed = true;
+            RCBN_WARN("StudioApplication: invalid Preferences.CodeUseSpaces: " << error.what());
+        }
+    }
 
     if (p["GizmoOp"]) {
         const int op = p["GizmoOp"].as<int>();
@@ -395,6 +459,10 @@ void EditorSettings::saveEditorPreferences(EditorManager* ed, User* user) {
     p["SurfaceDrag"]      = ed->viewportPanel->surfaceDrag;
     p["GizmoSize"]        = std::clamp(user->gizmoSize, 0.05f, 0.50f);
     p["CopySceneCameraSpeeds"] = user->copySceneCameraSpeedsEnabled();
+    p["CollisionFitPassStuds"] = ed->collisionFitPassStuds();
+    p["CodeFontSize"] = ed->codeFontSize();
+    p["CodeIndentSize"] = ed->codeIndentSize();
+    p["CodeUseSpaces"] = ed->codeUseSpaces();
 
     p["GizmoOp"]     = static_cast<int>(ed->viewportPanel->gizmoOp);
     p["GizmoMode"]   = static_cast<int>(ed->viewportPanel->gizmoMode);

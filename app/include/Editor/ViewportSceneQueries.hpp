@@ -81,12 +81,16 @@ float fitOnAxis(
     Vector3 center,
     const MovementBounds& bounds,
     Instance& movingRoot,
-    int axis);
+    int axis,
+    float currentAxisPosition,
+    float passStuds);
 
 Vector3 fitCollision(
     Workspace& workspace,
     Vector3 center,
     const MovementBounds& bounds,
-    Instance& movingRoot);
+    Instance& movingRoot,
+    const Vector3& currentCenter,
+    float passStuds);
 
 } // namespace ViewportSceneQueries

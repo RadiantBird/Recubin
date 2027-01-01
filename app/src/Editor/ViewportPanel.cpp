@@ -838,18 +838,39 @@ Vector3 ViewportPanel::fitGizmoCenter(
     if (!bounds.valid) {
         return desiredCenter;
     }
-    const float rx = std::abs(desiredCenter.x - currentCenter.x) > 1e-5f
-        ? ViewportSceneQueries::fitOnAxis(
-            *workspace, {desiredCenter.x, currentCenter.y, currentCenter.z}, bounds, inst, 0)
-        : currentCenter.x;
-    const float ry = std::abs(desiredCenter.y - currentCenter.y) > 1e-5f
-        ? ViewportSceneQueries::fitOnAxis(
-            *workspace, {rx, desiredCenter.y, currentCenter.z}, bounds, inst, 1)
-        : currentCenter.y;
-    const float rz = std::abs(desiredCenter.z - currentCenter.z) > 1e-5f
-        ? ViewportSceneQueries::fitOnAxis(
-            *workspace, {rx, ry, desiredCenter.z}, bounds, inst, 2)
-        : currentCenter.z;
+    float rx = currentCenter.x;
+    if (std::abs(desiredCenter.x - currentCenter.x) > 1e-5f) {
+        rx = ViewportSceneQueries::fitOnAxis(
+            *workspace,
+            Vector3(desiredCenter.x, currentCenter.y, currentCenter.z),
+            bounds,
+            inst,
+            0,
+            currentCenter.x,
+            collisionFitPassStuds);
+    }
+    float ry = currentCenter.y;
+    if (std::abs(desiredCenter.y - currentCenter.y) > 1e-5f) {
+        ry = ViewportSceneQueries::fitOnAxis(
+            *workspace,
+            Vector3(rx, desiredCenter.y, currentCenter.z),
+            bounds,
+            inst,
+            1,
+            currentCenter.y,
+            collisionFitPassStuds);
+    }
+    float rz = currentCenter.z;
+    if (std::abs(desiredCenter.z - currentCenter.z) > 1e-5f) {
+        rz = ViewportSceneQueries::fitOnAxis(
+            *workspace,
+            Vector3(rx, ry, desiredCenter.z),
+            bounds,
+            inst,
+            2,
+            currentCenter.z,
+            collisionFitPassStuds);
+    }
     return Vector3(rx, ry, rz);
 }
 
@@ -1995,7 +2016,12 @@ void ViewportPanel::moveFreeDragSelection(const ViewportLayout& layout) {
 
                 if (collisionFit) {
                     newCenter = ViewportSceneQueries::fitCollision(
-                        *workspace, newCenter, movingBounds, *inst);
+                        *workspace,
+                        newCenter,
+                        movingBounds,
+                        *inst,
+                        movingBounds.center,
+                        collisionFitPassStuds);
                 }
                 Vector3 prevPrimaryWorld = s->getWorldPosition();
                 Vector3 newRootWorld = prevPrimaryWorld + (newCenter - movingBounds.center);

@@ -7,6 +7,7 @@
 - `Script` / `LocalScript` / `ModuleScript` の本文は IntelliLune で編集する。Luau Script では識別子入力、`.` / `:`、Ctrl+Space で補完を出す。補完リストはエディタと同じ画面内で、キャレット行の少し下に出す。Tab / Enter / 矢印 / Escape は IntelliLune の既存操作を使う。
 - `TextFile` と `Process` は従来どおり `InputTextMultiline` と軽量 lexer を使う。本文と行番号は同じスクロール領域を使い、縦スクロールが同期する。横スクロールは本文だけが移動する。Process は `RCBN_ENABLE_PROCESS`（既定0）の実験的機能であり、1.0 の必須機能ではない。
 - 本文と行番号には起動時に FontAtlas へ一度だけ追加した `assets/fonts/JetBrainsMono-Medium.ttf` を使う。通常の UI フォントは変更しない。
+- 文字サイズ、インデント幅、スペースインデントは EditorManager の共有設定で、Settings の Editor タブから変える。開いているすべての CodeEditorPanel と、新しく開いたパネルへ同じ値を適用する。TextFile / Process の Ctrl+/- と IntelliLune のズームは、この共有文字サイズを更新する。Script エディタは `fontScale = codeFontSize / 17` と `EditorConfig.indentSize` / `useSpaces` を使う。
 - TextFile 側の Script 以外のハイライトは Luau の軽量 lexer（キーワード、型、文字列、数値、コメント、演算子）で色分けする。`--[[...]]` と `[[...]]` は行をまたいで状態を保持する。
 - Ctrl+S は外部Scriptの `Source` と元の `Path`、または TextFile の RuntimeFileSystem overlay (`StorageId`) へ反映する。埋め込みScriptは競合を確認して作業ファイルとScene内の`Source`を更新し、Sceneをdirtyにする。IntelliLune のディスク直書きは使わない。
 - 埋め込みScriptには「外部エディターで開く」操作があり、`temp/embedded-scripts/`の排他的に作成した作業ファイルを既定アプリで開く。Scene保存、Autosave、終了前に外部編集を同期し、Play開始前には同期しない。未保存の内部バッファと外部変更が競合する場合は上書きせず、エラーとして保存・終了を止める。

@@ -220,6 +220,29 @@ void CodeEditorPanel::setOnEmbeddedSourceChanged(
     m_onEmbeddedSourceChanged = std::move(callback);
 }
 
+void CodeEditorPanel::setAppearance(float fontSize, int indentSize, bool useSpaces) {
+    if (!std::isfinite(fontSize)) {
+        RCBN_WARN("CodeEditorPanel: ignored non-finite font size " << fontSize);
+    }
+    else {
+        m_codeFontSize = std::clamp(fontSize, CODE_EDITOR_MIN_FONT_SIZE, CODE_EDITOR_MAX_FONT_SIZE);
+    }
+    if (indentSize < 1 || indentSize > 16) {
+        RCBN_WARN("CodeEditorPanel: ignored out-of-range indent size " << indentSize);
+    }
+    else {
+        m_indentSize = indentSize;
+    }
+    m_useSpaces = useSpaces;
+    if (m_scriptEditor) {
+        configureScriptEditor();
+    }
+}
+
+void CodeEditorPanel::setFontSizeChangedCallback(std::function<void(float)> callback) {
+    m_fontSizeChangedCallback = std::move(callback);
+}
+
 bool CodeEditorPanel::isScriptTarget() const {
     return std::dynamic_pointer_cast<Script>(m_target.lock()) != nullptr;
 }
@@ -235,6 +258,9 @@ void CodeEditorPanel::configureScriptEditor() {
 
     intellilune::EditorConfig config = m_scriptEditor->config();
     config.enableCompletion = !isLuarTarget();
+    config.indentSize = static_cast<std::size_t>(m_indentSize);
+    config.useSpaces = m_useSpaces;
+    config.fontScale = m_codeFontSize / CODE_EDITOR_DEFAULT_FONT_SIZE;
     m_scriptEditor->setConfig(config);
     m_scriptEditor->setFont(m_codeFont);
     m_scriptEditor->textField().setSaveCallback([this]() { (void)save(); });
@@ -695,11 +721,26 @@ void CodeEditorPanel::drawLegacyEditor() {
         const bool decrease = ImGui::IsKeyPressed(ImGuiKey_Minus) ||
             ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract);
         if (increase && !decrease) {
-            m_codeFontSize = std::min(m_codeFontSize + CODE_EDITOR_FONT_SIZE_STEP,
-                                      CODE_EDITOR_MAX_FONT_SIZE);
-        } else if (decrease && !increase) {
-            m_codeFontSize = std::max(m_codeFontSize - CODE_EDITOR_FONT_SIZE_STEP,
-                                      CODE_EDITOR_MIN_FONT_SIZE);
+            const float nextSize = std::min(m_codeFontSize + CODE_EDITOR_FONT_SIZE_STEP,
+                                            CODE_EDITOR_MAX_FONT_SIZE);
+            if (m_fontSizeChangedCallback) {
+                m_fontSizeChangedCallback(nextSize);
+            }
+            else {
+                RCBN_WARN("CodeEditorPanel: font size changed without a shared editor callback");
+                m_codeFontSize = nextSize;
+            }
+        }
+        else if (decrease && !increase) {
+            const float nextSize = std::max(m_codeFontSize - CODE_EDITOR_FONT_SIZE_STEP,
+                                            CODE_EDITOR_MIN_FONT_SIZE);
+            if (m_fontSizeChangedCallback) {
+                m_fontSizeChangedCallback(nextSize);
+            }
+            else {
+                RCBN_WARN("CodeEditorPanel: font size changed without a shared editor callback");
+                m_codeFontSize = nextSize;
+            }
         }
     }
 
@@ -741,6 +782,21 @@ void CodeEditorPanel::drawScriptEditor() {
     m_scriptEditor->setFont(m_codeFont);
     syncScriptSceneTree();
     m_scriptEditor->render("##IntelliLune");
+    const float renderedScale = m_scriptEditor->textField().fontScale();
+    const float expectedScale = m_codeFontSize / CODE_EDITOR_DEFAULT_FONT_SIZE;
+    if (std::abs(renderedScale - expectedScale) > 0.001f) {
+        const float nextSize = std::clamp(
+            renderedScale * CODE_EDITOR_DEFAULT_FONT_SIZE,
+            CODE_EDITOR_MIN_FONT_SIZE,
+            CODE_EDITOR_MAX_FONT_SIZE);
+        if (m_fontSizeChangedCallback) {
+            m_fontSizeChangedCallback(nextSize);
+        }
+        else {
+            RCBN_WARN("CodeEditorPanel: IntelliLune zoom changed without a shared editor callback");
+            m_codeFontSize = nextSize;
+        }
+    }
     syncScriptBuffer();
     requestScriptEditorTextInput();
 }

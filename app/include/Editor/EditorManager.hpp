@@ -163,6 +163,15 @@ public:
     EditorTheme theme() const { return m_theme; }
     void setTheme(EditorTheme theme);
 
+    float collisionFitPassStuds() const { return m_collisionFitPassStuds; }
+    void setCollisionFitPassStuds(float studs);
+    float codeFontSize() const { return m_codeFontSize; }
+    void setCodeFontSize(float size);
+    int codeIndentSize() const { return m_codeIndentSize; }
+    void setCodeIndentSize(int size);
+    bool codeUseSpaces() const { return m_codeUseSpaces; }
+    void setCodeUseSpaces(bool useSpaces);
+
     // LocalServer の外部ライフサイクル状態を main.cpp から反映する。
     void setNetworkClientStatus(int connected, int expected);
     void setExternalPlayCleanup(bool cleaningUp);
@@ -297,6 +306,11 @@ private:
     bool m_vsyncEnabled           = true;
     EditorTheme m_theme           = EditorTheme::Classic;
     bool m_welcomeWasOpen         = false; // ようこそを閉じた瞬間の検出用
+    bool m_showSettingsWindow     = false;
+    float m_collisionFitPassStuds = 1.0f;
+    float m_codeFontSize          = 17.0f;
+    int m_codeIndentSize          = 4;
+    bool m_codeUseSpaces          = true;
 
     enum class PlayStartErrorKind { Generic, NetworkRequired };
     bool m_showPlayStartError = false;
@@ -347,6 +361,10 @@ private:
     void renderCrashRecoveryDialog();
     void renderPlayStartErrorDialog();
     void renderPackageDialog();
+    void renderSettingsWindow();
+    void applyCollisionFitPassStuds();
+    void applyCodeEditorAppearance();
+    void applyCodeEditorAppearance(CodeEditorPanel& panel);
     bool saveCurrentScene();
     bool synchronizeEmbeddedScripts(bool showError);
     bool saveSceneAs();

@@ -50,6 +50,8 @@ public:
                            std::string&)> callback);
     const std::string& editorText() const;
     void reloadEmbeddedSource();
+    void setAppearance(float fontSize, int indentSize, bool useSpaces);
+    void setFontSizeChangedCallback(std::function<void(float)> callback);
 
     struct HighlightSpan {
         int begin = 0;
@@ -65,6 +67,9 @@ private:
     ImGuiID m_dockspaceId = 0;
     ImFont* m_codeFont = nullptr;
     float m_codeFontSize = 17.0f;
+    int m_indentSize = 4;
+    bool m_useSpaces = true;
+    std::function<void(float)> m_fontSizeChangedCallback;
     RuntimeFileSystem* m_runtimeFileSystem = nullptr;
     Workspace* m_workspace = nullptr;
     std::uint64_t m_sceneTreeRevision = 0;

@@ -16,7 +16,6 @@ Play 停止でも `User.Camera` の CFrame を内部カメラへコピーしな�
 Free へ戻るときは、内部 FreeCamera をその Character カメラの CFrame から始める。
 F はフォーカス中 Viewport の表示カメラを選択 Spatial へ寄せる。Primary では active Camera、
 Secondary では独立カメラが対象である。Ctrl 押下中の F は実行しない。
-
 `onRender()` は ImGui ウィンドウのスコープを所有するフレームオーケストレーターであり、
 個々の機能は private メソッドへ分割されている。表示領域は private 値型 `ViewportLayout` に
 まとめ、レターボックス後の画像原点とサイズをすべての投影・入力処理で共有する。カメラ値は
@@ -143,7 +142,7 @@ UI やシーンツリーに依存しない幾何計算を提供する。
 - 最前面Cubeから最上位Modelへ昇格する通常選択／ホバー問い合わせ
 - 矩形内の選択可能 Cube の収集
 - Model 子孫のワールド AABB と、Cube／Model共通の移動境界計算
-- 自由ドラッグとギズモ用の軸別／最小移動量による衝突フィット
+- 自由ドラッグとギズモ用の軸別／最小移動量による衝突フィット。要求位置が重なるとき、現在位置から見た手前側に留め、押し込み量が通過距離（既定 1 stud）を超えるか、すでに反対側の接触位置を過ぎていれば反対側へ出す
 - BaseCube／Model子孫の実形状ハイライト対象収集
 - BaseCube の Locked 判定
 

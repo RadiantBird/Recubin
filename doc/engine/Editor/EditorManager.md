@@ -152,6 +152,7 @@ Ctrl+Z や Ctrl+F などのシーンショートカットを抑止する。
 
 ## 1.0 で閉じる入口
 
+Settings はメニュー項目からフローティングウィンドウを開く。ウィンドウは General / Camera / Gizmo / Editor のタブを持つ。
 `RCBN_ENABLE_PROCESS`（既定0）が無効な間は、Settings の Process コンパイラ選択を表示しない。
 `RCBN_ENABLE_ROBLOX_CONVERSION`（既定0）が無効な間は、Open ダイアログに `.rbxlx` を出さず、
 `.rbxlx` を渡された場合は変換せず理由を表示する。どちらも 1.0 の必須機能ではない。
@@ -184,12 +185,19 @@ Recoverはrecoveryをsource、lock記録のScenePathをlogical pathとしてtran
 正式Sceneファイルを上書きしない。復元の読込成功時はWelcomeを閉じる。Discardはrecoveryだけを破棄し、
 元の正式Scene（無題Recoveryなら空の新規Scene）を開いてWelcomeを表示したままにする。
 設定ファイルとAutosaveの実I/O失敗は日英のOS標準ダイアログへoperation、絶対path、OS理由を表示する。
-SettingsメニューのVSync診断トグルは既定で有効とし、変更時に SDL GPU の表示へ即時適用する。
+Settings ウィンドウの VSync チェックボックスは既定で有効とし、変更時に SDL GPU の表示へ即時適用する。
+ラベルは `垂直同期` / `Vertical Sync` で、診断の説明はツールチップに出す。
 値は`editor_settings.yaml`の`Preferences.VSync`として保存・復元する。
-Settings には速度コピーのトグルを置く。既定はオン。ラベルは、内部カメラの回転・ズーム速度を
-シーンの Camera に合わせ、CFrame は合わせないことが分かる文にする。値は
+Settings の Camera タブには速度コピーのトグルを置く。既定はオン。ラベルは
+`シーンのカメラの回転・ズーム速度に合わせる` / `Match the scene camera rotation and zoom speeds` とし、
+CFrame を合わせない説明はツールチップに出す。値は
 `editor_settings.yaml` の `Preferences.CopySceneCameraSpeeds` として保存・復元する。
 この設定はエディタ全体であり、シーン別ではない。
+Gizmo タブでは `GizmoSize` と衝突フィットの通過距離をテキストボックスで編集する。
+通過距離の単位 `studs` はボックスの外に出し、既定は 1 stud で
+`Preferences.CollisionFitPassStuds` に保存し、メインと副ビューポートへ反映する。
+Editor タブではコードエディタの文字サイズ、インデント幅、スペースインデントを編集し、
+文字サイズの単位 `px` もボックスの外に出す。値は開いているすべての CodeEditorPanel へ適用する。
 シーンごとの編集カメラ CFrame と Workspace は `editor_settings.yaml` の `SceneCameras` に、
 開いている論理シーンパスをキーとして保存する。シーンファイルには書かない。
 シーン切替の直前、Studio 終了時、および Play 停止で編集へ戻ったあとに書く。

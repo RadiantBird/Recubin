@@ -574,7 +574,7 @@ Process の登録、Studio の挿入とコンパイラ選択、Play / Packager �
   から一度継いでよい。これは描画先の初期化であり、CFrame コピーではない。継いだあとはシーン別設定へ
   書き、次回以降は設定の Workspace を使う。設定がある再読込では `User.Camera` から継ぎ直さない。
   Clear 済みの空参照を、この初回継承で埋め直さない。
-- Settings に速度コピーのトグルを置く。既定はオン。値は `editor_settings.yaml` の
+- Settings はフローティングウィンドウで開く。速度コピーのトグルは Camera タブに置く。既定はオン。値は `editor_settings.yaml` の
   `Preferences.CopySceneCameraSpeeds` に保存する。トグルがオンのときだけ、`User.Camera` の
   `RotationSpeed`、`MouseRotationSpeed`、`ZoomSpeed`、`MouseZoomSpeed` を内部 FreeCamera へコピーする。
   コピー時機はシーン bind のあと、Play スナップショット復元のあと、Free へ入ったとき、および編集中に
@@ -744,6 +744,7 @@ default back framebufferをphysical pixel sizeでRGBA PNGとして保存する�
 - 移動は各軸の両方向の円錐矢印と、2 軸移動用の半透明の四角。回転は軸ごとのリングと外周の画面回転リング。リサイズは 6 面中央の半透明の球。
 - ドラッグ中は開始位置からの実際の変化量を表示する。移動とリサイズは stud、回転は度。リサイズは変化後のサイズも出す。
 - 移動と回転の大きさは `GizmoSize` に従う。リサイズの球は画面上で一定の大きさ。
+- Settings ウィンドウの Gizmo タブで `GizmoSize` と衝突フィットの通過距離を編集する。数値はテキストボックスで入力し、単位はボックスの外に出す。通過距離の単位は `studs` で、既定は 1 stud、`Preferences.CollisionFitPassStuds` に保存する。衝突フィットは、要求位置が障害物の手前側にあり、押し込み量がこの距離以下なら手前の接触位置に留める。
 - `editor_settings.yaml` の `GizmoOp` は Move=7、Rotate=120、Resize=896。`GizmoMode` は Local=0、World=1。
 - 視線とほぼ平行な移動軸、真横から見た移動平面と回転リングは表示せず、つかめない。
 - 回転は開始時の姿勢を固定した中心まわりに回す。Model の回転中に中心はずれない。
@@ -760,10 +761,12 @@ default back framebufferをphysical pixel sizeでRGBA PNGとして保存する�
 - ようこそタブは保存対象外で、起動時に毎回必ず表示する。クラッシュ復旧候補があり復旧ダイアログを
   出す場合も表示する。異常終了後に復元を選び、シーンの読込が成功した場合は閉じる。破棄を選んだ場合は、
   正式Sceneまたは新規Sceneへ切り替わっても開いたままにする。
-- エディターのテーマは`Preferences.Theme`(`Classic` / `Frutiger`)に保存し、設定メニューから
+- エディターのテーマは`Preferences.Theme`(`Classic` / `Frutiger`)に保存し、Settings ウィンドウの General タブから
   即時切替する。未指定はClassic。Classicは紺色、Frutigerは淡い空色のガラス調（アクティブタブ・
   タイトルバーは青、非アクティブは灰色）。ボタンの光沢は`EditorUi::GlassPalette`で切り替える。
 - エディター UI 文字列は `assets/editor/localization.yaml` から読み込む。キーは `Loc::LocKey` の列挙名で、文言変更に再ビルドは不要。キー追加はコード変更が必要。ファイル欠落、壊れた YAML、欠落キー、空の `ja` / `en` はキー名またはパスをログへ出し、表示にはキー名を使う。
+- Settings の VSync ラベルは `垂直同期` / `Vertical Sync` とし、診断専用の文言はツールチップへ移す。
+- Settings の Editor タブでコードエディタの文字サイズ、インデント幅、スペースインデントを編集する。文字サイズとインデント幅はテキストボックスで入力し、文字サイズの単位 `px` はボックスの外に出す。値は `Preferences.CodeFontSize`、`Preferences.CodeIndentSize`、`Preferences.CodeUseSpaces` に保存する。
 
 ## Scene Autosave / Crash Recovery
 
