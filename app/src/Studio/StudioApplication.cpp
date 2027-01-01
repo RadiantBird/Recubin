@@ -46,6 +46,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <memory>
@@ -108,6 +109,9 @@ public:
     void savePanelVisibility(EditorManager* editor);
     void loadEditorPreferences(EditorManager* editor, User* user);
     void saveEditorPreferences(EditorManager* editor, User* user);
+    bool hasSceneCamera(const std::string& scenePath);
+    void saveSceneCamera(const std::string& scenePath, User* user);
+    bool restoreSceneCamera(const std::string& scenePath, User* user);
     std::string loadProcessCompilerPath();
     void saveProcessCompilerPath(const std::string& path);
 
@@ -288,7 +292,8 @@ void EditorSettings::loadEditorPreferences(EditorManager* ed, User* user) {
         else if (theme == "Classic") ed->setTheme(EditorTheme::Classic);
     }
 
-    if (p["Camera"]) {
+    // シーン別項目があるときは、旧グローバル Preferences.Camera で内部カメラを上書きしない。
+    if (!hasSceneCamera(ed->scenePath) && p["Camera"]) {
         YAML::Node c = p["Camera"];
         if (c["Pos"] && c["Pos"].IsSequence() && c["Pos"].size() == 3 &&
             c["Rot"] && c["Rot"].IsSequence() && c["Rot"].size() == 4) {
@@ -412,6 +417,193 @@ void EditorSettings::saveEditorPreferences(EditorManager* ed, User* user) {
 
     root["Preferences"] = p;
     writeEditorSettings(root);
+}
+
+bool readSceneCameraCFrame(const YAML::Node& entry, CFrame& out, const std::string& scenePath)
+{
+    if (!entry["Pos"] || !entry["Pos"].IsSequence() || entry["Pos"].size() != 3 ||
+        !entry["Rot"] || !entry["Rot"].IsSequence() || entry["Rot"].size() != 4) {
+        RCBN_ERROR("Invalid scene camera CFrame in editor settings for " << scenePath);
+        return false;
+    }
+
+    const Vector3 pos(
+        entry["Pos"][0].as<float>(),
+        entry["Pos"][1].as<float>(),
+        entry["Pos"][2].as<float>());
+    if (!std::isfinite(pos.x) || !std::isfinite(pos.y) || !std::isfinite(pos.z)) {
+        RCBN_ERROR("Non-finite scene camera position in editor settings for " << scenePath);
+        return false;
+    }
+
+    Quaternion rot;
+    if (!Quaternion::tryFromComponents(
+            entry["Rot"][3].as<float>(),
+            entry["Rot"][0].as<float>(),
+            entry["Rot"][1].as<float>(),
+            entry["Rot"][2].as<float>(),
+            rot)) {
+        RCBN_ERROR("Invalid scene camera rotation in editor settings for " << scenePath);
+        return false;
+    }
+
+    out = CFrame(pos, rot);
+    return true;
+}
+
+YAML::Node writeSceneCameraCFrame(const CFrame& cameraCFrame)
+{
+    YAML::Node entry;
+    YAML::Node posNode;
+    posNode.push_back(cameraCFrame.Position.x);
+    posNode.push_back(cameraCFrame.Position.y);
+    posNode.push_back(cameraCFrame.Position.z);
+    entry["Pos"] = posNode;
+
+    YAML::Node rotNode;
+    rotNode.push_back(cameraCFrame.Rotation.x);
+    rotNode.push_back(cameraCFrame.Rotation.y);
+    rotNode.push_back(cameraCFrame.Rotation.z);
+    rotNode.push_back(cameraCFrame.Rotation.w);
+    entry["Rot"] = rotNode;
+    return entry;
+}
+
+bool EditorSettings::hasSceneCamera(const std::string& scenePath)
+{
+    if (scenePath.empty()) {
+        return false;
+    }
+
+    YAML::Node root = loadEditorSettings();
+    try {
+        if (!root || !root["SceneCameras"]) {
+            return false;
+        }
+        YAML::Node scenes = root["SceneCameras"];
+        if (!scenes.IsMap()) {
+            m_loadFailed = true;
+            RCBN_ERROR("Invalid SceneCameras in editor settings: expected a YAML map");
+            return false;
+        }
+        YAML::Node entry = scenes[scenePath];
+        return entry && entry.IsMap();
+    } catch (const std::exception& error) {
+        m_loadFailed = true;
+        RCBN_ERROR("Invalid SceneCameras in editor settings: " << error.what());
+        return false;
+    }
+}
+
+void EditorSettings::saveSceneCamera(const std::string& scenePath, User* user)
+{
+    if (scenePath.empty()) {
+        return;
+    }
+    if (!user) {
+        RCBN_ERROR("Cannot save scene camera: User is unset for " << scenePath);
+        return;
+    }
+    auto freeCamera = user->getFreeCamera();
+    if (!freeCamera) {
+        RCBN_ERROR("Cannot save scene camera: FreeCamera is unset for " << scenePath);
+        return;
+    }
+
+    YAML::Node root = loadEditorSettings();
+    YAML::Node scenes;
+    try {
+        scenes = root["SceneCameras"];
+    } catch (const std::exception& error) {
+        m_loadFailed = true;
+        RCBN_ERROR("Invalid SceneCameras in editor settings: " << error.what());
+        return;
+    }
+    if (scenes && !scenes.IsMap()) {
+        m_loadFailed = true;
+        RCBN_ERROR("Invalid SceneCameras in editor settings: expected a YAML map");
+        return;
+    }
+    if (!scenes) {
+        scenes = YAML::Node(YAML::NodeType::Map);
+    }
+
+    YAML::Node entry = writeSceneCameraCFrame(freeCamera->getCFrame());
+    entry["Workspace"] = freeCamera->WorkspacePath;
+    scenes[scenePath] = entry;
+    root["SceneCameras"] = scenes;
+    writeEditorSettings(root);
+}
+
+bool EditorSettings::restoreSceneCamera(const std::string& scenePath, User* user)
+{
+    if (scenePath.empty()) {
+        return false;
+    }
+    if (!user) {
+        RCBN_ERROR("Cannot restore scene camera: User is unset for " << scenePath);
+        return false;
+    }
+    auto freeCamera = user->getFreeCamera();
+    if (!freeCamera) {
+        RCBN_ERROR("Cannot restore scene camera: FreeCamera is unset for " << scenePath);
+        return false;
+    }
+
+    YAML::Node root = loadEditorSettings();
+    YAML::Node entry;
+    try {
+        if (!root || !root["SceneCameras"]) {
+            return false;
+        }
+        YAML::Node scenes = root["SceneCameras"];
+        if (!scenes.IsMap()) {
+            m_loadFailed = true;
+            RCBN_ERROR("Invalid SceneCameras in editor settings: expected a YAML map");
+            return false;
+        }
+        entry = scenes[scenePath];
+        if (!entry) {
+            return false;
+        }
+        if (!entry.IsMap()) {
+            m_loadFailed = true;
+            RCBN_ERROR("Invalid scene camera entry in editor settings for " << scenePath);
+            return false;
+        }
+    } catch (const std::exception& error) {
+        m_loadFailed = true;
+        RCBN_ERROR("Invalid scene camera entry in editor settings for " << scenePath
+                   << ": " << error.what());
+        return false;
+    }
+
+    bool restored = false;
+    try {
+        CFrame cameraCFrame;
+        if (readSceneCameraCFrame(entry, cameraCFrame, scenePath)) {
+            freeCamera->setCFrame(cameraCFrame);
+            if (user->getControlMode() == User::ControlMode::Free) {
+                user->setCameraCFrame(cameraCFrame);
+            }
+            restored = true;
+        }
+
+        if (!entry["Workspace"] || !entry["Workspace"].IsScalar()) {
+            RCBN_ERROR("Invalid scene camera Workspace in editor settings for " << scenePath);
+        } else {
+            freeCamera->WorkspacePath = entry["Workspace"].as<std::string>();
+            freeCamera->markWorkspaceReferenceAssigned();
+            freeCamera->clearRuntimeWorkspace();
+            restored = true;
+        }
+    } catch (const std::exception& error) {
+        m_loadFailed = true;
+        RCBN_ERROR("Invalid scene camera entry in editor settings for " << scenePath
+                   << ": " << error.what());
+        return restored;
+    }
+    return restored;
 }
 
 
@@ -606,6 +798,7 @@ private:
         m_editor->initializeAutosaveRecovery();
         m_settings.loadPanelVisibility(m_editor);
         m_settings.loadEditorPreferences(m_editor, m_user.get());
+        restoreOpenSceneCamera();
         m_editor->refreshAssetRootDirectory();
         GuiAutomation::registerSaveAsHandler([this](const std::string& target, bool copyAssets) {
             return m_editor && m_editor->saveSceneAsForAutomation(target, copyAssets);
@@ -613,6 +806,7 @@ private:
         m_editor->initializeAutosaveRecovery();
         m_settings.loadPanelVisibility(m_editor);
         m_settings.loadEditorPreferences(m_editor, m_user.get());
+        restoreOpenSceneCamera();
 #if RCBN_ENABLE_PROCESS
         m_processCompilerPath = m_settings.loadProcessCompilerPath();
         m_editor->setProcessCompilerSelectionAction([this] {
@@ -699,6 +893,24 @@ private:
         }
     }
 
+    void saveOpenSceneCamera()
+    {
+        if (!m_editor || !m_user) {
+            RCBN_ERROR("Cannot save scene camera: editor or User is unset");
+            return;
+        }
+        m_settings.saveSceneCamera(m_editor->scenePath, m_user.get());
+    }
+
+    void restoreOpenSceneCamera()
+    {
+        if (!m_editor || !m_user) {
+            RCBN_ERROR("Cannot restore scene camera: editor or User is unset");
+            return;
+        }
+        m_settings.restoreSceneCamera(m_editor->scenePath, m_user.get());
+    }
+
     bool loadPendingScene()
     {
         if (!m_editor || !m_editor->pendingScene.active || !m_editor->isEditMode()) {
@@ -718,6 +930,7 @@ private:
 
         m_editor->pendingScene = {};
         m_editor->endAutosaveSessionNormally();
+        saveOpenSceneCamera();
         clearSceneForReplacement();
         // Studio 編集 bind は内部 FreeCamera の姿勢を保持する。
         if (!installScene(SceneRuntime::commitAndBind(
@@ -728,6 +941,7 @@ private:
             m_editor->welcomePanel->isOpen = false;
         }
         m_editor->scenePath = request.logicalPath;
+        restoreOpenSceneCamera();
         m_editor->refreshAssetRootDirectory();
         m_editor->beginAutosaveSession();
         if (request.markDirty) {
@@ -921,6 +1135,7 @@ private:
         updateWindowTitle(path, dirty);
         if (path != m_lastTitlePath && !path.empty()) {
             m_settings.saveLastScenePath(path);
+            saveOpenSceneCamera();
         }
         m_lastDirty = dirty;
         m_lastTitlePath = path;
@@ -1181,6 +1396,7 @@ private:
             restoreObserverBinding();
             restorePlaySnapshot();
             returnToEdit();
+            saveOpenSceneCamera();
             return false;
         }
 
@@ -1189,6 +1405,7 @@ private:
             clearEditorNetwork();
             restorePlaySnapshot();
             returnToEdit();
+            saveOpenSceneCamera();
             return false;
         }
 
@@ -1256,6 +1473,7 @@ private:
             clearEditorNetwork();
         }
         restorePlaySnapshot();
+        saveOpenSceneCamera();
     }
 
     bool selectProcessCompiler(bool reportCancellation)
@@ -1839,6 +2057,7 @@ private:
         RCBN_LOG("Shutting down...");
         if (m_editor) {
             m_settings.savePanelVisibility(m_editor);
+            saveOpenSceneCamera();
             m_settings.saveEditorPreferences(m_editor, m_user.get());
             stopLocalServerForExit();
             m_editor->endAutosaveSessionNormally();
