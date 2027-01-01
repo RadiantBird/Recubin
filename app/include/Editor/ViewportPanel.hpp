@@ -1,5 +1,6 @@
 #pragma once
 #include <Editor/EditorPanel.hpp>
+#include <Editor/ResizeGizmo.hpp>
 #include <Editor/ViewportGeometry.hpp>
 #include <Editor/ViewportSceneRenderer.hpp>
 #include <memory>
@@ -9,6 +10,7 @@ struct DecalPlaceState;    // PropertiesPanel.hpp で定義
 class CommandHistory;
 class BaseCube;
 class ScreenGuiObject;
+class Spatial;
 struct ViewportRenderDesc;
 
 struct WeldModeState {
@@ -118,9 +120,10 @@ public:
     std::vector<MultiGizmoCommand::Entry> m_gizmoEntries;
     std::vector<MultiGizmoCommand::Entry> m_freeDragEntries;
 
-    // Roblox スタイルリサイズ: SCALE ドラッグ開始時の状態
+    // 面ハンドル Resize: ドラッグ開始時の状態
     Vector3 m_scaleBeforeSize;
     Vector3 m_scaleBeforeWorldPos;
+    ResizeGizmo m_resizeGizmo;
 
     // 複数選択 ROTATE: ドラッグ中の回転中心とギズモ回転状態
     Vector3 m_multiRotatePivot;
@@ -236,6 +239,7 @@ private:
     void updateBoxSelection(const ViewportLayout& layout);
     void drawFocusBorder();
     void updateGizmo(const ViewportLayout& layout);
+    void updateResizeGizmo(const ViewportLayout& layout);
     void drawHoverHighlight(const ViewportLayout& layout);
     void updateFreeDrag(const ViewportLayout& layout);
     void moveFreeDragSelection(const ViewportLayout& layout);
@@ -245,5 +249,13 @@ private:
     void drawNoSignal(const ViewportLayout& layout);
 
     ViewportGeometry::Ray makeMouseRay(const ViewportLayout& layout) const;
-    static float scaleGrabSign(int axis);
+    Matrix4 viewportViewProjection(const ViewportLayout& layout) const;
+    bool isGizmoInteractionActive() const;
+    bool isPointerOverGizmo(const ViewportLayout& layout);
+    bool configureResizeGizmo(const ViewportLayout& layout);
+    void captureGizmoUndoEntries(Instance* inst);
+    void recordGizmoUndo();
+    void finishResizeGizmoDrag();
+    void applyResizeDrag(Instance* inst, Spatial& spatial, const ResizeGizmo::DragResult& drag);
+    ViewportGeometry::WorldAabb collectResizeWorldAabb(Instance& inst, Spatial& spatial) const;
 };

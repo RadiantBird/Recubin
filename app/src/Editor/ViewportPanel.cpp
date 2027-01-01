@@ -3,6 +3,7 @@
 #include <Editor/ViewportFocusManager.hpp>
 #include <Editor/CommandHistory.hpp>
 #include <Editor/SceneHierarchyPanel.hpp>
+#include <Editor/ResizeGizmo.hpp>
 #include <Editor/ViewportGeometry.hpp>
 #include <Editor/ViewportSceneQueries.hpp>
 #include <Math/Matrix4.hpp>
@@ -464,9 +465,164 @@ ViewportGeometry::Ray ViewportPanel::makeMouseRay(const ViewportLayout& layout) 
         Vector2(static_cast<float>(layout.width), static_cast<float>(layout.height)));
 }
 
-float ViewportPanel::scaleGrabSign(int axis) {
-    const float sign = ImGuizmo::GetScaleGrabSign(axis);
-    return sign != 0.0f ? sign : (ImGuizmo::IsScaleNegative(axis) ? -1.0f : 1.0f);
+Matrix4 ViewportPanel::viewportViewProjection(const ViewportLayout& layout) const {
+    const float aspect = (layout.height > 0)
+        ? static_cast<float>(layout.width) / static_cast<float>(layout.height)
+        : 1.0f;
+    const Matrix4 proj = Matrix4::Perspective(45.0f, aspect, 0.1f, 10000.0f);
+    const Vector3 target = camPos() + camForward();
+    const Matrix4 view = Matrix4::LookAt(camPos(), target, camUp());
+    return proj * view;
+}
+
+bool ViewportPanel::isGizmoInteractionActive() const {
+    if (m_resizeGizmo.isDragging()) {
+        return true;
+    }
+    return ImGuizmo::IsUsing();
+}
+
+bool ViewportPanel::configureResizeGizmo(const ViewportLayout& layout) {
+    if (!isResizeMode() || !selectedInstance || !*selectedInstance || !user) {
+        if (!m_resizeGizmo.isDragging()) {
+            m_resizeGizmo.clear();
+        }
+        return false;
+    }
+
+    Instance* inst = *selectedInstance;
+    if (ViewportSceneQueries::isLockedBaseCube(inst) || inst->IsA("Model") || !inst->IsA("Spatial")) {
+        if (!m_resizeGizmo.isDragging()) {
+            m_resizeGizmo.clear();
+        }
+        return false;
+    }
+
+    Spatial* spatial = static_cast<Spatial*>(inst);
+    const Vector3 size = spatial->Size;
+    if (size.x <= 0.0f || size.y <= 0.0f || size.z <= 0.0f) {
+        if (inst->IsA("BaseCube") || inst->IsA("SurfaceMark")) {
+            RCBN_WARN("ViewportPanel::configureResizeGizmo: resize target size is not positive");
+        }
+        if (!m_resizeGizmo.isDragging()) {
+            m_resizeGizmo.clear();
+        }
+        return false;
+    }
+
+    const Matrix4 viewProjection = viewportViewProjection(layout);
+    const Vector2 viewportOrigin(layout.contentOrigin.x, layout.contentOrigin.y);
+    const Vector2 viewportSize(
+        static_cast<float>(layout.width),
+        static_cast<float>(layout.height));
+    const Quaternion worldRotation = spatial->getWorldCFrame().Rotation;
+    const bool useWorldHandles = hasMultiSelection() || gizmoMode == ImGuizmo::WORLD;
+    if (useWorldHandles) {
+        const ViewportGeometry::WorldAabb aabb = collectResizeWorldAabb(*inst, *spatial);
+        if (!aabb.valid) {
+            RCBN_WARN("ViewportPanel::configureResizeGizmo: world AABB is invalid");
+            if (!m_resizeGizmo.isDragging()) {
+                m_resizeGizmo.clear();
+            }
+            return false;
+        }
+        return m_resizeGizmo.configureWorld(
+            aabb, worldRotation, viewProjection, viewportOrigin, viewportSize);
+    }
+
+    const Vector3 localCenterFactor = inst->IsA("SurfaceMark")
+        ? Vector3(0.0f, 0.0f, -0.5f)
+        : Vector3(0.0f, 0.0f, 0.0f);
+    return m_resizeGizmo.configureLocal(
+        spatial->getWorldPosition(),
+        worldRotation,
+        size,
+        localCenterFactor,
+        viewProjection,
+        viewportOrigin,
+        viewportSize);
+}
+
+bool ViewportPanel::isPointerOverGizmo(const ViewportLayout& layout) {
+    if (!isGizmoMode()) {
+        return false;
+    }
+    if (isResizeMode()) {
+        configureResizeGizmo(layout);
+        const ImVec2 mousePosition = ImGui::GetMousePos();
+        return m_resizeGizmo.isOver(Vector2(mousePosition.x, mousePosition.y));
+    }
+    return ImGuizmo::IsOver();
+}
+
+ViewportGeometry::WorldAabb ViewportPanel::collectResizeWorldAabb(
+        Instance& inst,
+        Spatial& spatial) const {
+    ViewportGeometry::WorldAabb aabb;
+    if (hasMultiSelection() && selectedInstances) {
+        for (Instance* other : *selectedInstances) {
+            if (!other || other->Parent.expired() || !other->IsA("BaseCube") ||
+                    ViewportSceneQueries::isLockedBaseCube(other)) {
+                continue;
+            }
+            Spatial* selectedSpatial = static_cast<Spatial*>(other);
+            ViewportGeometry::accumulateWorldAabb(
+                aabb,
+                selectedSpatial->getWorldCFrame(),
+                selectedSpatial->Size);
+        }
+        return aabb;
+    }
+
+    CFrame worldCFrame = spatial.getWorldCFrame();
+    if (inst.IsA("SurfaceMark")) {
+        worldCFrame.Position = worldCFrame.Position + worldCFrame.Rotation.rotate(
+            Vector3(0.0f, 0.0f, -spatial.Size.z * 0.5f));
+    }
+    ViewportGeometry::accumulateWorldAabb(aabb, worldCFrame, spatial.Size);
+    return aabb;
+}
+
+void ViewportPanel::captureGizmoUndoEntries(Instance* inst) {
+    m_gizmoEntries.clear();
+    if (!inst) {
+        RCBN_WARN("ViewportPanel::captureGizmoUndoEntries: instance is null");
+        return;
+    }
+    std::vector<Instance*> targets = hasMultiSelection()
+        ? *selectedInstances : std::vector<Instance*>{ inst };
+    for (Instance* tgt : targets) {
+        if (tgt && !tgt->Parent.expired() && tgt->IsA("Spatial") &&
+                !ViewportSceneQueries::isLockedBaseCube(tgt)) {
+            Spatial* sp = static_cast<Spatial*>(tgt);
+            m_gizmoEntries.push_back({
+                std::static_pointer_cast<Spatial>(tgt->shared_from_this()),
+                { sp->getPosition(), sp->Size, sp->getRotation() }, {}
+            });
+        }
+    }
+}
+
+void ViewportPanel::recordGizmoUndo() {
+    if (m_history && !m_gizmoEntries.empty()) {
+        for (auto& e : m_gizmoEntries) {
+            if (e.target && !e.target->Parent.expired()) {
+                e.after = { e.target->getPosition(), e.target->Size, e.target->getRotation() };
+            }
+        }
+        m_history->record(std::make_unique<MultiGizmoCommand>(std::move(m_gizmoEntries)));
+    }
+    m_gizmoEntries.clear();
+}
+
+void ViewportPanel::finishResizeGizmoDrag() {
+    if (!m_resizeGizmo.isDragging()) {
+        return;
+    }
+    m_multiScalePivotActive = false;
+    recordGizmoUndo();
+    m_resizeGizmo.endDrag();
+    m_wasUsingGizmo = false;
 }
 
 bool ViewportPanel::updateTerrainBrush(const ViewportLayout& layout) {
@@ -580,7 +736,7 @@ bool ViewportPanel::updateWeldMode(const ViewportLayout& layout) {
     const ImVec2 mousePosition = ImGui::GetMousePos();
     const bool contentHovered = layout.contains(mousePosition);
     if (m_weldMode && m_weldMode->active && isHoveringViewport && contentHovered && user && workspace) {
-        weldModeConsumedClick = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsUsing();
+        weldModeConsumedClick = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !isGizmoInteractionActive();
         const ViewportGeometry::Ray ray = makeMouseRay(layout);
         const ViewportSceneQueries::PickerRayHit hoverHit =
             ViewportSceneQueries::findPickerTarget(
@@ -593,7 +749,7 @@ bool ViewportPanel::updateWeldMode(const ViewportLayout& layout) {
         }
 
 
-        if (hoveredCube && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsUsing()) {
+        if (hoveredCube && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !isGizmoInteractionActive()) {
             auto cube = std::static_pointer_cast<BaseCube>(hoveredCube->shared_from_this());
             auto cube0 = m_weldMode->cube0.lock();
             if (cube0 && cube0->findFirstAncestorWorkspace() != workspace) {
@@ -627,7 +783,7 @@ void ViewportPanel::handleViewportClick(
     const bool contentHovered = layout.contains(mousePosition);
     if (!terrainBrushActive && !weldModeConsumedClick && !isNoToolMode() &&
         isHoveringViewport && contentHovered && ImGui::IsMouseClicked(0) &&
-        !ImGuizmo::IsUsing() && user && workspace) {
+        !isGizmoInteractionActive() && user && workspace) {
         const ViewportGeometry::Ray ray = makeMouseRay(layout);
 
         // ---- ピッカーモード: Pick ボタン押下中はクリックをキューブ/Attachment指定に横取り ----
@@ -690,7 +846,7 @@ void ViewportPanel::handleViewportClick(
             bool ctrlHeld = ImGui::GetIO().KeyCtrl;
             bool clickFoundSomething = false;
             bool clickHitLockedObject = false;
-            const bool clickOnGizmo = isGizmoMode() && ImGuizmo::IsOver();
+            const bool clickOnGizmo = isPointerOverGizmo(layout);
             if ((selectOnly || ctrlHeld || (isGizmoMode() && !clickOnGizmo)) && selectedInstance) {
                 const ViewportSceneQueries::SelectionRayHit selectionHit =
                     ViewportSceneQueries::findSelectionTarget(*workspace, ray);
@@ -863,23 +1019,30 @@ void ViewportPanel::updateGizmo(const ViewportLayout& layout) {
             m_pivotActive = false;
         // ホールド式: Tab を離したらピボット解除。ただしドラッグ中はギズモ行列が
         // 途中で切り替わると delta 計算が破綻するため、ドラッグ終了まで維持する
-        if (m_pivotActive && !ImGui::IsKeyDown(ImGuiKey_Tab) && !ImGuizmo::IsUsing())
+        if (m_pivotActive && !ImGui::IsKeyDown(ImGuiKey_Tab) && !isGizmoInteractionActive())
             m_pivotActive = false;
+
+        if (isResizeMode()) {
+            updateResizeGizmo(layout);
+            return;
+        }
+
+        if (m_resizeGizmo.isDragging()) {
+            finishResizeGizmoDrag();
+        }
+        m_resizeGizmo.clear();
 
         if (inst->IsA("Spatial")) {
             Spatial* s = static_cast<Spatial*>(inst);
             bool isModelTarget = inst->IsA("Model");
-            // Model の SCALE はギズモを描画しない（子孫のBaseCubeを直接スケールする概念がないため）
-            bool skipGizmoForModelScale = (isModelTarget && gizmoOp == ImGuizmo::SCALE);
 
-            if (!skipGizmoForModelScale) {
             // Gizmo Undo: ドラッグ開始/終了を検知して MultiGizmoCommand を記録
             bool isUsingGizmo = ImGuizmo::IsUsing();
 
-            // 複数選択の集合中心（TRANSLATE/ROTATE/SCALE、Model 以外）
+            // 複数選択の集合中心（TRANSLATE/ROTATE、Model 以外）
             Vector3 multiCenter;
             bool haveMultiCenter = false;
-            if (!isModelTarget && (gizmoOp == ImGuizmo::TRANSLATE || gizmoOp == ImGuizmo::ROTATE || gizmoOp == ImGuizmo::SCALE)
+            if (!isModelTarget && (gizmoOp == ImGuizmo::TRANSLATE || gizmoOp == ImGuizmo::ROTATE)
                 && hasMultiSelection()) {
                 ViewportGeometry::WorldAabb selectionAabb;
                 for (Instance* o : *selectedInstances) {
@@ -921,18 +1084,9 @@ void ViewportPanel::updateGizmo(const ViewportLayout& layout) {
                     m_multiRotateGizmoCurRot = m_multiRotateGizmoStartRot;
                     m_multiRotatePivotActive = true;
                 }
-                // 複数Resizeはモードに関係なく、ドラッグ開始時の集合中心を
-                // ImGuizmoの基準点として固定する。Individualでも各Cubeの
-                // サイズ・位置更新で集合AABBが変わるため、毎フレーム中心を
-                // 渡すとImGuizmoの内部基準とずれて操作が暴れる。
-                if (gizmoOp == ImGuizmo::SCALE && hasMultiSelection() && haveMultiCenter) {
-                    m_multiScalePivot = multiCenter;
-                    m_multiScalePivotActive = true;
-                }
             }
             if (m_wasUsingGizmo && !isUsingGizmo) {
                 m_multiRotatePivotActive = false;
-                m_multiScalePivotActive = false;
                 if (m_history && !m_gizmoEntries.empty()) {
                     for (auto& e : m_gizmoEntries) {
                         if (e.target && !e.target->Parent.expired())
@@ -949,14 +1103,6 @@ void ViewportPanel::updateGizmo(const ViewportLayout& layout) {
             Vector3 target = camPos() + camForward();
             Matrix4 view   = Matrix4::LookAt(camPos(), target, camUp());
 
-            // Roblox スタイルリサイズ用: ドラッグ中でない間は常に最新状態を保持
-            // IsUsing() は Manipulate() 呼び出し前の状態を返すため、
-            // ドラッグ開始の最初フレームでは !isUsingGizmo が true になり正確な初期値を確保できる
-            if (!isUsingGizmo && gizmoOp == ImGuizmo::SCALE) {
-                m_scaleBeforeSize     = s->Size;
-                m_scaleBeforeWorldPos = s->getWorldPosition();
-            }
-
             // Model のバウンディングボックス中心（TRANSLATE/ROTATE のピボットに使う）
             ViewportGeometry::WorldAabb modelAabb;
             Vector3 modelPivotCenter;
@@ -970,8 +1116,6 @@ void ViewportPanel::updateGizmo(const ViewportLayout& layout) {
             Vector3    modelOldWorldPos = isModelTarget ? s->getWorldPosition()          : Vector3();
             Quaternion modelOldWorldRot = isModelTarget ? s->getWorldCFrame().Rotation   : Quaternion();
 
-            // SCALE ドラッグ中は開始時の不変行列を ImGuizmo に渡す
-            // 毎フレーム変化する行列を渡すと ImGuizmo の内部参照がずれて特異点が生まれるため
             Matrix4 model;
             if (isModelTarget) {
                 // Model: 位置・回転のみ（Sizeベースのスケールはかけない）
@@ -989,21 +1133,6 @@ void ViewportPanel::updateGizmo(const ViewportLayout& layout) {
                     ? m_multiRotateGizmoCurRot
                     : ((gizmoMode == ImGuizmo::LOCAL) ? s->getWorldCFrame().Rotation : Quaternion());
                 model = CFrame(pivot, gizmoRot).toMatrix4();
-            } else if (gizmoOp == ImGuizmo::SCALE && haveMultiCenter && hasMultiSelection()) {
-                model = CFrame(m_multiScalePivotActive ? m_multiScalePivot : multiCenter).toMatrix4();
-            } else if (gizmoOp == ImGuizmo::SCALE) {
-                CFrame stableCF = s->getWorldCFrame();
-                // SurfaceMark の Position は volume 中心ではなく near plane 原点。
-                // SCALE 中も ImGuizmo の基準点は投影 volume 中心で安定させる。
-                if (inst->IsA("SurfaceMark")) {
-                    stableCF.Position = m_scaleBeforeWorldPos + stableCF.Rotation.rotate(
-                        Vector3(0.0f, 0.0f, -m_scaleBeforeSize.z * 0.5f));
-                } else {
-                    stableCF.Position = m_scaleBeforeWorldPos;
-                }
-                // ImGuizmoの倍率をそのままSizeへ掛けず、1.0からの差を
-                // ワールド単位の加算量として解釈するため単位スケールを渡す。
-                model = stableCF.toMatrix4();
             } else if (inst->IsA("Attachment")) {
                 // Attachment は Spatial の Size がゼロなので、そのまま Scale を掛けると
                 // 単体選択時の ImGuizmo のモデル行列もゼロスケールになり表示されない。
@@ -1024,21 +1153,14 @@ void ViewportPanel::updateGizmo(const ViewportLayout& layout) {
             const float* snap = nullptr;
             if      (gizmoOp == ImGuizmo::TRANSLATE && snapTranslate) snap = snapArr;
             else if (gizmoOp == ImGuizmo::ROTATE    && snapRotate)    snap = rotSnap;
-            // SCALE snap は newSize 抽出後に絶対値で適用するため ImGuizmo には渡さない
 
-            if (ImGuizmo::Manipulate(view.m, proj.m, gizmoOp,
-                                     (gizmoOp == ImGuizmo::SCALE) ? ImGuizmo::WORLD : gizmoMode,
+            if (ImGuizmo::Manipulate(view.m, proj.m, gizmoOp, gizmoMode,
                                      model.m, nullptr, snap)) {
                 // モデル行列から TRS を分解
                 float sx = std::sqrt(model.m[0]*model.m[0] + model.m[1]*model.m[1] + model.m[2]*model.m[2]);
                 float sy = std::sqrt(model.m[4]*model.m[4] + model.m[5]*model.m[5] + model.m[6]*model.m[6]);
                 float sz = std::sqrt(model.m[8]*model.m[8] + model.m[9]*model.m[9] + model.m[10]*model.m[10]);
                 Vector3 newPos(model.m[12], model.m[13], model.m[14]);
-                Vector3 newSize = ViewportGeometry::additiveResize(
-                    m_scaleBeforeSize,
-                    Vector3(sx, sy, sz),
-                    snapScale,
-                    snapScaleVal);
 
                 // 正規化した回転行列からクォータニオンを抽出
                 float rotM[16] = {0};
@@ -1148,75 +1270,6 @@ void ViewportPanel::updateGizmo(const ViewportLayout& layout) {
                                 CFrame(nw, otherSpatial->getWorldCFrame().Rotation));
                         }
                     }
-                } else if (gizmoOp == ImGuizmo::SCALE) {
-                    // Roblox スタイル: size デルタの半分だけ position をオフセット
-                    // 負方向ハンドルのときは符号を反転して逆面を固定する
-                    // 固定面の符号は「掴み点が軸のどちら側か」のワールド幾何で決める（カメラ非依存）。
-                    // 背面に回っても反転しない。単一軸以外は従来の IsScaleNegative にフォールバック。
-                    float signX = scaleGrabSign(0);
-                    float signY = scaleGrabSign(1);
-                    float signZ = scaleGrabSign(2);
-                    // オフセットはオブジェクトのローカル軸に沿って行う。回転していても反対面が
-                    // 正しく固定される（未回転ならワールド軸と一致＝従来と同等）
-                    const Vector3 factors(sx, sy, sz);
-                    const bool multiScale = hasMultiSelection() && haveMultiCenter;
-                    if (multiScale) {
-                        // The primary drag supplies either a common additive delta
-                        // (Individual) or world-axis factors (GroupScale).
-                        Vector3 effectiveFactors = factors;
-                        if (multiResizeMode == MultiResizeMode::GroupScale) {
-                            std::vector<Vector3> initialSizes;
-                            initialSizes.reserve(m_gizmoEntries.size());
-                            for (const auto& entry : m_gizmoEntries) {
-                                if (entry.target && !entry.target->Parent.expired() &&
-                                    entry.target->IsA("BaseCube"))
-                                    initialSizes.push_back(entry.before.size);
-                            }
-                            effectiveFactors = ViewportGeometry::effectiveGroupScaleFactors(
-                                initialSizes, factors, snapScale, snapScaleVal);
-                        }
-                        for (auto& e : m_gizmoEntries) {
-                            if (!e.target || e.target->Parent.expired() || !e.target->IsA("BaseCube")) continue;
-                            BaseCube* bc = static_cast<BaseCube*>(e.target.get());
-                            const Vector3 oldSize = e.before.size;
-                            Vector3 targetSize = (multiResizeMode == MultiResizeMode::GroupScale)
-                                ? ViewportGeometry::groupScaleSize(oldSize, effectiveFactors, false, 0.0f)
-                                : ViewportGeometry::additiveResize(oldSize, factors, snapScale, snapScaleVal);
-                            CFrame oldWorld(e.before.position, e.before.rotation);
-                            if (auto* parent = e.target->getCoordinateParent())
-                                oldWorld = parent->getWorldCFrame() * oldWorld;
-                            Vector3 targetWorld = oldWorld.Position;
-                            if (multiResizeMode == MultiResizeMode::GroupScale) {
-                                targetWorld = ViewportGeometry::groupScalePosition(
-                                    oldWorld.Position, m_multiScalePivot, effectiveFactors);
-                            } else {
-                                targetWorld = ViewportGeometry::fixedFaceResizeOrigin(
-                                    oldWorld.Position, oldWorld.Rotation, oldSize, targetSize,
-                                    Vector3(signX, signY, signZ), Vector3(0.0f, 0.0f, 0.0f));
-                            }
-                            ViewportGeometry::applyEditorWorldCFrame(
-                                *bc, CFrame(targetWorld, oldWorld.Rotation));
-                            bc->setSize(targetSize);
-                        }
-                    } else {
-                        Quaternion wr = s->getWorldCFrame().Rotation;
-                        const Vector3 localCenterFactor = inst->IsA("SurfaceMark")
-                            ? Vector3(0.0f, 0.0f, -0.5f) : Vector3(0.0f, 0.0f, 0.0f);
-                        const Vector3 newWorldPos = ViewportGeometry::fixedFaceResizeOrigin(
-                            m_scaleBeforeWorldPos, wr, m_scaleBeforeSize, newSize,
-                            Vector3(signX, signY, signZ), localCenterFactor);
-                        if (inst->IsA("BaseCube")) {
-                            BaseCube* bc = static_cast<BaseCube*>(inst);
-                            ViewportGeometry::applyEditorWorldCFrame(
-                                *bc, CFrame(newWorldPos, s->getWorldCFrame().Rotation));
-                            bc->setSize(newSize);
-                        } else {
-                            ViewportGeometry::applyEditorWorldCFrame(
-                                *s, CFrame(newWorldPos, s->getWorldCFrame().Rotation));
-                            s->Size = newSize;
-                            Spatial::notifyBoundsChanged(); // Sizeの直接書き込み(空間インデックスの無効化)
-                        }
-                    }
                 } else if (gizmoOp == ImGuizmo::ROTATE && haveMultiCenter) {
                     // 複数選択中心経路: 集合中心を軸に全選択 Spatial を回転
                     if (m_gizmoEntries.empty()) {
@@ -1262,8 +1315,206 @@ void ViewportPanel::updateGizmo(const ViewportLayout& layout) {
                         *s, CFrame(s->getWorldPosition(), newRot));
                 }
             }
-            } // end if (!skipGizmoForModelScale)
         }
+    } else {
+        if (m_resizeGizmo.isDragging()) {
+            finishResizeGizmoDrag();
+        }
+        if (!m_resizeGizmo.isDragging()) {
+            m_resizeGizmo.clear();
+        }
+    }
+}
+
+void ViewportPanel::updateResizeGizmo(const ViewportLayout& layout) {
+    if (!selectedInstance || !*selectedInstance || !(*selectedInstance)->IsA("Spatial")) {
+        if (m_resizeGizmo.isDragging()) {
+            finishResizeGizmoDrag();
+        }
+        m_resizeGizmo.clear();
+        return;
+    }
+
+    Instance* inst = *selectedInstance;
+    Spatial* spatial = static_cast<Spatial*>(inst);
+    // Model の Resize はギズモを描画しない（子孫のBaseCubeを直接スケールする概念がないため）
+    if (inst->IsA("Model")) {
+        if (m_resizeGizmo.isDragging()) {
+            finishResizeGizmoDrag();
+        }
+        m_resizeGizmo.clear();
+        return;
+    }
+
+    configureResizeGizmo(layout);
+
+    const ImVec2 mousePosition = ImGui::GetMousePos();
+    const Vector2 mouseScreen(mousePosition.x, mousePosition.y);
+    if (!m_resizeGizmo.isDragging() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+            layout.contains(mousePosition) && m_resizeGizmo.isConfigured()) {
+        const ViewportGeometry::Ray startRay = makeMouseRay(layout);
+        if (m_resizeGizmo.beginDrag(mouseScreen, startRay)) {
+            captureGizmoUndoEntries(inst);
+            if (m_gizmoEntries.empty()) {
+                RCBN_WARN("ViewportPanel::updateResizeGizmo: no undo entries captured for resize drag");
+            }
+            m_scaleBeforeSize = spatial->Size;
+            m_scaleBeforeWorldPos = spatial->getWorldPosition();
+            if (hasMultiSelection()) {
+                const ViewportGeometry::WorldAabb& startAabb = m_resizeGizmo.startAabb();
+                if (startAabb.valid) {
+                    m_multiScalePivot = (startAabb.minimum + startAabb.maximum) * 0.5f;
+                    m_multiScalePivotActive = true;
+                } else {
+                    RCBN_WARN("ViewportPanel::updateResizeGizmo: start AABB is invalid");
+                    m_multiScalePivot = spatial->getWorldPosition();
+                    m_multiScalePivotActive = true;
+                }
+            }
+            m_wasUsingGizmo = true;
+        }
+    }
+
+    if (m_resizeGizmo.isDragging() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        const ResizeGizmo::DragResult drag = m_resizeGizmo.updateDrag(makeMouseRay(layout));
+        if (drag.valid) {
+            applyResizeDrag(inst, *spatial, drag);
+        }
+    }
+
+    if (m_resizeGizmo.isDragging() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        finishResizeGizmoDrag();
+        configureResizeGizmo(layout);
+    }
+
+    if (m_resizeGizmo.isConfigured()) {
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        if (!drawList) {
+            RCBN_WARN("ViewportPanel::updateResizeGizmo: window draw list is null");
+            return;
+        }
+        m_resizeGizmo.draw(*drawList, mouseScreen);
+    }
+}
+
+void ViewportPanel::applyResizeDrag(
+        Instance* inst,
+        Spatial& spatial,
+        const ResizeGizmo::DragResult& drag) {
+    if (!inst) {
+        RCBN_WARN("ViewportPanel::applyResizeDrag: instance is null");
+        return;
+    }
+    if (!drag.active || !drag.valid) {
+        RCBN_WARN("ViewportPanel::applyResizeDrag: drag result is inactive or invalid");
+        return;
+    }
+
+    const bool multiScale = hasMultiSelection();
+    if (multiScale) {
+        Vector3 factors(1.0f, 1.0f, 1.0f);
+        Vector3 grabSigns;
+        if (drag.axis == 0) {
+            grabSigns.x = drag.sign;
+        } else if (drag.axis == 1) {
+            grabSigns.y = drag.sign;
+        } else if (drag.axis == 2) {
+            grabSigns.z = drag.sign;
+        } else {
+            RCBN_WARN("ViewportPanel::applyResizeDrag: drag axis is invalid");
+            return;
+        }
+
+        if (multiResizeMode == MultiResizeMode::GroupScale) {
+            const float startLength = m_resizeGizmo.startAabbAxisLength();
+            if (!std::isfinite(startLength) || startLength <= 0.0f) {
+                RCBN_WARN("ViewportPanel::applyResizeDrag: start AABB axis length is invalid");
+                return;
+            }
+            const float factor = (startLength + drag.sizeDelta) / startLength;
+            if (!std::isfinite(factor)) {
+                RCBN_WARN("ViewportPanel::applyResizeDrag: group scale factor is non-finite");
+                return;
+            }
+            if (drag.axis == 0) {
+                factors.x = factor;
+            } else if (drag.axis == 1) {
+                factors.y = factor;
+            } else {
+                factors.z = factor;
+            }
+        }
+
+        Vector3 effectiveFactors = factors;
+        if (multiResizeMode == MultiResizeMode::GroupScale) {
+            std::vector<Vector3> initialSizes;
+            initialSizes.reserve(m_gizmoEntries.size());
+            for (const auto& entry : m_gizmoEntries) {
+                if (entry.target && !entry.target->Parent.expired() &&
+                    entry.target->IsA("BaseCube")) {
+                    initialSizes.push_back(entry.before.size);
+                }
+            }
+            effectiveFactors = ViewportGeometry::effectiveGroupScaleFactors(
+                initialSizes, factors, snapScale, snapScaleVal);
+        }
+
+        for (auto& e : m_gizmoEntries) {
+            if (!e.target || e.target->Parent.expired() || !e.target->IsA("BaseCube")) {
+                continue;
+            }
+            if (ViewportSceneQueries::isLockedBaseCube(e.target.get())) {
+                continue;
+            }
+            BaseCube* bc = static_cast<BaseCube*>(e.target.get());
+            const Vector3 oldSize = e.before.size;
+            Vector3 targetSize = oldSize;
+            if (multiResizeMode == MultiResizeMode::GroupScale) {
+                targetSize = ViewportGeometry::groupScaleSize(
+                    oldSize, effectiveFactors, false, 0.0f);
+            } else {
+                targetSize = ViewportGeometry::additiveAxisResize(
+                    oldSize, drag.axis, drag.sizeDelta, snapScale, snapScaleVal);
+            }
+            CFrame oldWorld(e.before.position, e.before.rotation);
+            if (auto* parent = e.target->getCoordinateParent()) {
+                oldWorld = parent->getWorldCFrame() * oldWorld;
+            }
+            Vector3 targetWorld = oldWorld.Position;
+            if (multiResizeMode == MultiResizeMode::GroupScale) {
+                targetWorld = ViewportGeometry::groupScalePosition(
+                    oldWorld.Position, m_multiScalePivot, effectiveFactors);
+            } else {
+                targetWorld = ViewportGeometry::fixedFaceResizeOrigin(
+                    oldWorld.Position, oldWorld.Rotation, oldSize, targetSize,
+                    grabSigns, Vector3(0.0f, 0.0f, 0.0f));
+            }
+            ViewportGeometry::applyEditorWorldCFrame(
+                *bc, CFrame(targetWorld, oldWorld.Rotation));
+            bc->setSize(targetSize);
+        }
+        return;
+    }
+
+    const Vector3 newSize = ViewportGeometry::additiveAxisResize(
+        m_scaleBeforeSize, drag.localAxis, drag.sizeDelta, snapScale, snapScaleVal);
+    const Quaternion worldRotation = spatial.getWorldCFrame().Rotation;
+    const Vector3 localCenterFactor = inst->IsA("SurfaceMark")
+        ? Vector3(0.0f, 0.0f, -0.5f)
+        : Vector3(0.0f, 0.0f, 0.0f);
+    const Vector3 newWorldPos = ViewportGeometry::fixedFaceResizeOrigin(
+        m_scaleBeforeWorldPos, worldRotation, m_scaleBeforeSize, newSize,
+        drag.grabSigns, localCenterFactor);
+    if (inst->IsA("BaseCube")) {
+        BaseCube* bc = static_cast<BaseCube*>(inst);
+        ViewportGeometry::applyEditorWorldCFrame(
+            *bc, CFrame(newWorldPos, spatial.getWorldCFrame().Rotation));
+        bc->setSize(newSize);
+    } else {
+        ViewportGeometry::applyEditorWorldCFrame(
+            spatial, CFrame(newWorldPos, spatial.getWorldCFrame().Rotation));
+        spatial.Size = newSize;
+        Spatial::notifyBoundsChanged(); // Sizeの直接書き込み(空間インデックスの無効化)
     }
 }
 
@@ -1272,8 +1523,14 @@ void ViewportPanel::drawHoverHighlight(const ViewportLayout& layout) {
     const int h = layout.height;
     const ImVec2 mousePosition = ImGui::GetMousePos();
     const bool contentHovered = layout.contains(mousePosition);
-    if ((!isSelectMode() && !isGizmoMode()) || !isHoveringViewport || !contentHovered || ImGuizmo::IsUsing()
-            || (isGizmoMode() && ImGuizmo::IsOver(gizmoOp)) || !user || !workspace
+    bool overGizmo = false;
+    if (isResizeMode()) {
+        overGizmo = isPointerOverGizmo(layout);
+    } else if (isGizmoMode()) {
+        overGizmo = ImGuizmo::IsOver(gizmoOp);
+    }
+    if ((!isSelectMode() && !isGizmoMode()) || !isHoveringViewport || !contentHovered || isGizmoInteractionActive()
+            || overGizmo || !user || !workspace
             || !m_sceneRenderer
             || (m_weldMode && m_weldMode->active)
             || (m_terrainBrush && m_terrainBrush->active)
@@ -1394,7 +1651,7 @@ void ViewportPanel::collapseToPendingSingleSelect() {
 }
 
 void ViewportPanel::moveFreeDragSelection(const ViewportLayout& layout) {
-    if ((!isMoveMode() && !isSelectMode()) || !m_isDraggingSelected || ImGuizmo::IsUsing()
+    if ((!isMoveMode() && !isSelectMode()) || !m_isDraggingSelected || isGizmoInteractionActive()
             || !selectedInstance || !*selectedInstance || !user || !workspace
             || ViewportSceneQueries::isLockedBaseCube(*selectedInstance)) {
         return;
@@ -1501,7 +1758,7 @@ void ViewportPanel::moveFreeDragSelection(const ViewportLayout& layout) {
 void ViewportPanel::handlePivotShortcut(const ViewportLayout& layout) {
     if (isViewportFocused && ImGui::IsKeyPressed(ImGuiKey_Tab, false) && !ImGui::GetIO().WantTextInput
             && layout.contains(ImGui::GetMousePos()) && isHoveringViewport
-            && !ImGuizmo::IsUsing() && selectedInstance && *selectedInstance
+            && !isGizmoInteractionActive() && selectedInstance && *selectedInstance
             && (*selectedInstance)->IsA("Spatial") && user && workspace &&
             !ViewportSceneQueries::isLockedBaseCube(*selectedInstance)) {
         Instance* inst = *selectedInstance;
