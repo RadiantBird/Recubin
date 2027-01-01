@@ -1862,3 +1862,8 @@
 - 変更: `ViewportPanel.cpp`、`ViewportSceneRenderer.hpp`、`SdlStudioViewportRenderer.cpp`、`SdlScenePreview.hpp/.cpp`、`doc/engine/Editor/ViewportPanel.md`。
 - Windows/MSVC Release の `xmake build Recubin` と `git diff --check` が成功。GCC 構文検査は Windows/MSVC 依存のため省略。対応する回帰テストは無い。Studio 実画面は未確認。
 - 次の確認は Studio で描画デバッグをオンにし、Free では `User.Camera` の錐台が出ること、Character では視点カメラの錐台が出ないこと。
+
+## 2027-01-02 Viewport letterbox from singleton System
+
+- ビューポートは Editor が渡したシングルトン `System` から `BaseResolution` と `UseFixedResolution` を読む。参照が無い場合は `assert(system != nullptr)` で止める。
+- Studio 実画面での黒帯表示は未確認。

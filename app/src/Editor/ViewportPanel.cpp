@@ -28,6 +28,7 @@
 #include <Util/Logger.hpp>
 #include <Core/SceneRuntime.hpp>
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 
 // ===================================================
@@ -254,18 +255,12 @@ ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
         m_lastSignalLog.clear();
     }
 
-    // System.BaseResolution のアスペクト比を維持したレターボックスサイズを計算
-    // (System が見つからない/不正な場合は既定 1920x1080 のアスペクトにフォールバック)
+    // System はシングルトン。BaseResolution と UseFixedResolution はここから読む
+    assert(system != nullptr);
     float baseW = 1920.f, baseH = 1080.f;
-    bool useFixedResolution = true;
-    if (renderWorkspace) {
-        if (auto parent = renderWorkspace->Parent.lock(); parent && parent->IsA("System")) {
-            auto* sys = static_cast<System*>(parent.get());
-            if (sys->BaseResolution.x > 0.f) baseW = sys->BaseResolution.x;
-            if (sys->BaseResolution.y > 0.f) baseH = sys->BaseResolution.y;
-            useFixedResolution = sys->UseFixedResolution;
-        }
-    }
+    if (system->BaseResolution.x > 0.f) baseW = system->BaseResolution.x;
+    if (system->BaseResolution.y > 0.f) baseH = system->BaseResolution.y;
+    const bool useFixedResolution = system->UseFixedResolution;
     // System.UseFixedResolution が false なら黒帯を付けず、パネルの実サイズをそのまま描画解像度にする
     float letterboxScale = (std::min)(avail.x / baseW, avail.y / baseH);
     int w = useFixedResolution ? (int)(baseW * letterboxScale) : (int)avail.x;

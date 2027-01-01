@@ -20,6 +20,7 @@ Secondary では独立カメラが対象である。Ctrl 押下中の F は実�
 そのビューを現在動かしているカメラは含めない。Primary の Free では内部 FreeCamera、
 Character / Program では `User.Camera` を除外する。Secondary の独立カメラはシーン Camera ではないので、
 参照が一致するシーン Camera はすべて描く。内部 FreeCamera はシーン木へ追加しない。
+
 `onRender()` は ImGui ウィンドウのスコープを所有するフレームオーケストレーターであり、
 個々の機能は private メソッドへ分割されている。表示領域は private 値型 `ViewportLayout` に
 まとめ、レターボックス後の画像原点とサイズをすべての投影・入力処理で共有する。カメラ値は
@@ -66,6 +67,8 @@ private メソッドは次の責務に分かれる。
 
 ## 固定解像度
 
+`System` はシングルトンで、ビューポートは Editor が渡したその参照から `BaseResolution` と
+`UseFixedResolution` を読む。参照が無い場合は `assert(system != nullptr)` で止める。
 `System.UseFixedResolution` が true（既定）なら、`BaseResolution` の縦横比を保つ黒帯付きの領域に
 描画する。false なら黒帯を付けず、パネルの実サイズをそのまま描画解像度にする。このとき
 縦横比が `BaseResolution` と一致しないため、`Norm::Pixel` の画面GUIは縦横同率で拡大縮小する

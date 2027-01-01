@@ -308,6 +308,7 @@ EditorManager::EditorManager(Workspace* workspace, User* user, Instance* system,
     hierarchyPanel->m_user      = user;
     viewportPanel->user         = user;
     viewportPanel->workspace    = workspace;
+    viewportPanel->system       = dynamic_cast<System*>(system);
 
     // selectedInstance ポインタを共有（SceneHierarchy が書き、Properties/Viewport が読む）
     propertiesPanel->selectedInstance  = &hierarchyPanel->selectedInstance;
@@ -764,6 +765,7 @@ void EditorManager::openSecondaryViewport(Workspace* ws) {
     panel->isOpen = true;
     panel->setSceneRenderer(viewportPanel ? viewportPanel->sceneRenderer() : nullptr);
     panel->user = m_user;
+    panel->system = dynamic_cast<System*>(m_system);
     panel->selectedInstance = &hierarchyPanel->selectedInstance;
     panel->selectedInstances = &hierarchyPanel->selectedInstances;
     panel->m_history = &m_history;

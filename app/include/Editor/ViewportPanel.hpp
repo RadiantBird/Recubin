@@ -14,6 +14,7 @@ class CommandHistory;
 class BaseCube;
 class ScreenGuiObject;
 class Spatial;
+class System;
 struct ViewportRenderDesc;
 
 struct WeldModeState {
@@ -56,6 +57,7 @@ public:
     std::vector<Instance*>* selectedInstances = nullptr;  // 複数選択セット
     User*      user             = nullptr;
     Workspace* workspace        = nullptr;
+    System*    system           = nullptr;
 
     // フォーカス状態管理フラグ
     bool isViewportFocused   = false;  // このViewportが現在フォーカスされているか
