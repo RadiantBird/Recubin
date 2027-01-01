@@ -8084,6 +8084,25 @@ int runJointCreationFailureRegression() {
     }
     expect(attempts[motor.get()] == 1 && !motor->getConstraintHandle(),
            "reassigning identical endpoints preserves failure suppression");
+    auto outside = std::make_shared<Cube>(Vector3(), Vector3(1, 1, 1));
+    auto gyro = std::make_shared<Gyro>();
+    workspace->addChild(gyro);
+    gyro->setCubes(first, outside);
+    physics.update(*workspace, 0.0f);
+    expect(static_cast<bool>(gyro->getConstraintHandle()),
+           "Gyro binds its Part even when Cube1 is outside the Workspace");
+
+    const int beforeEdits = attempts[spring.get()];
+    for (int i = 0; i < 10; ++i) {
+        spring->setCube1(third);
+        physics.update(*workspace, 0.0f);
+        spring->setCube1(second);
+        physics.update(*workspace, 0.0f);
+    }
+    expect(attempts[spring.get()] > beforeEdits &&
+               attempts[spring.get()] < beforeEdits + 20,
+           "alternating endpoints preserves joint creation backoff");
+
     const int animatedBefore = attempts[motor6d.get()];
     for (int i = 1; i <= 20; ++i) {
         motor6d->Transform.Position.x = static_cast<float>(i);

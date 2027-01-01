@@ -59,8 +59,10 @@ bool PhysicsConstraint::IsA(std::string className) {
 
 void PhysicsConstraint::setCubes(std::shared_ptr<BaseCube> cube0,
                                  std::shared_ptr<BaseCube> cube1) {
-    if (m_cube0.lock() != cube0 || m_cube1.lock() != cube1)
+    // Unbound joints retain their failure backoff across endpoint edits.
+    if (m_constraintHandle && (m_cube0.lock() != cube0 || m_cube1.lock() != cube1)) {
         invalidateBinding();
+    }
     m_cube0 = cube0;
     m_cube1 = cube1;
     m_cube0Name = cube0 ? cube0->getWorkspaceRelativePath() : "";
@@ -69,16 +71,18 @@ void PhysicsConstraint::setCubes(std::shared_ptr<BaseCube> cube0,
 }
 
 void PhysicsConstraint::setCube0(std::shared_ptr<BaseCube> cube) {
-    if (m_cube0.lock() != cube)
+    if (m_constraintHandle && (m_cube0.lock() != cube)) {
         invalidateBinding();
+    }
     m_cube0 = cube;
     m_cube0Name = cube ? cube->getWorkspaceRelativePath() : "";
     registerIfReady();
 }
 
 void PhysicsConstraint::setCube1(std::shared_ptr<BaseCube> cube) {
-    if (m_cube1.lock() != cube)
+    if (m_constraintHandle && (m_cube1.lock() != cube)) {
         invalidateBinding();
+    }
     m_cube1 = cube;
     m_cube1Name = cube ? cube->getWorkspaceRelativePath() : "";
     registerIfReady();

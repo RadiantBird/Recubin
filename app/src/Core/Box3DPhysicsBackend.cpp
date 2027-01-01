@@ -4484,13 +4484,17 @@ void Box3DPhysicsBackend::createPendingConstraints(Workspace& workspace) {
         if (!value || !value->IsA("PhysicsConstraint")) return false;
         const auto constraint = std::static_pointer_cast<PhysicsConstraint>(value);
         const auto first = constraint->getCube0();
-        const auto second = constraint->getCube1();
-        const bool outside = !first || (!second && !value->IsA("Gyro")) ||
-            first->findFirstAncestorWorkspace() != &workspace ||
-            (second && second->findFirstAncestorWorkspace() != &workspace);
-        if (outside) return true;
-        const bool waiting = B3_IS_NULL(bodyId(*first)) ||
-            (second && B3_IS_NULL(bodyId(*second)));
+        if (!first || first->findFirstAncestorWorkspace() != &workspace) {
+            return true;
+        }
+        bool waiting = B3_IS_NULL(bodyId(*first));
+        if (!value->IsA("Gyro")) {
+            const auto second = constraint->getCube1();
+            if (!second || second->findFirstAncestorWorkspace() != &workspace) {
+                return true;
+            }
+            waiting = waiting || B3_IS_NULL(bodyId(*second));
+        }
         if (waiting) deferred.push_back(value);
         return waiting;
     });
