@@ -12631,6 +12631,183 @@ static int runDefaultCameraModeRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+static int runEngineFreeCameraInitRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[EngineFreeCameraInit] " << (condition ? "PASS: " : "FAIL: ")
+                  << message << '\n';
+        if (!condition) ++failures;
+    };
+    auto writeScene = [&](const std::filesystem::path& path,
+                          const std::string& yaml) {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << yaml;
+        return static_cast<bool>(out);
+    };
+    auto samePose = [](const Camera& left, const Camera& right) {
+        return left.getPosition() == right.getPosition() &&
+               (left.getRotation().getForward() - right.getRotation().getForward())
+                       .lengthSquared() < 0.0001f;
+    };
+    auto freeMatchesSceneCamera = [](const User& user) {
+        return user.getCamera() && user.getFreeCamera() &&
+               user.getFreeCamera()->getPosition() == user.getCamera()->getPosition() &&
+               (user.getFreeCamera()->getRotation().getForward() -
+                user.getCamera()->getRotation().getForward())
+                       .lengthSquared() < 0.0001f;
+    };
+
+    const auto suffix = std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto freeScenePath = std::filesystem::temp_directory_path() /
+        ("recubin_engine_free_camera_init_" + suffix + ".yaml");
+    const auto noCharacterScenePath = std::filesystem::temp_directory_path() /
+        ("recubin_engine_free_camera_init_nospawn_" + suffix + ".yaml");
+    const Vector3 scenePosition(12.0f, 34.0f, 56.0f);
+    const Vector3 defaultPosition(0.0f, -2.0f, 5.0f);
+
+    const std::string freeSceneYaml =
+        "Root:\n"
+        "  ClassName: System\n"
+        "  Properties:\n"
+        "    DefaultCameraMode: Free\n"
+        "    AutoSpawnPlayerCharacter: true\n"
+        "  Children:\n"
+        "    - ClassName: Users\n"
+        "      Name: Users\n"
+        "      Children:\n"
+        "        - ClassName: User\n"
+        "          Name: User\n"
+        "          Children:\n"
+        "            - ClassName: Camera\n"
+        "              Name: Camera\n"
+        "              Properties:\n"
+        "                Position: [12, 34, 56]\n"
+        "                Rotation: [0, 0.70710678, 0, 0.70710678]\n"
+        "                Workspace: Workspace\n"
+        "    - ClassName: Workspace\n"
+        "      Name: Workspace\n";
+    const std::string noCharacterSceneYaml =
+        "Root:\n"
+        "  ClassName: System\n"
+        "  Properties:\n"
+        "    DefaultCameraMode: Program\n"
+        "    AutoSpawnPlayerCharacter: false\n"
+        "  Children:\n"
+        "    - ClassName: Users\n"
+        "      Name: Users\n"
+        "      Children:\n"
+        "        - ClassName: User\n"
+        "          Name: User\n"
+        "          Children:\n"
+        "            - ClassName: Camera\n"
+        "              Name: Camera\n"
+        "              Properties:\n"
+        "                Position: [12, 34, 56]\n"
+        "                Rotation: [0, 0.70710678, 0, 0.70710678]\n"
+        "                Workspace: Workspace\n"
+        "    - ClassName: Workspace\n"
+        "      Name: Workspace\n";
+
+    expect(writeScene(freeScenePath, freeSceneYaml),
+           "Free-start scene fixture is written");
+    expect(writeScene(noCharacterScenePath, noCharacterSceneYaml),
+           "AutoSpawnPlayerCharacter false scene fixture is written");
+
+    {
+        auto system = std::make_shared<System>();
+        auto user = std::make_shared<User>(std::make_unique<NullInputBackend>());
+        LuauEngine engine;
+        const auto bound = SceneRuntime::loadAndBind(
+            freeScenePath.string(), system, user, engine);
+        expect(bound.loadStatus == SceneLoader::LoadStatus::Success &&
+                   bound.workspace && user->getCamera() && user->getFreeCamera(),
+               "Engine loadAndBind loads the Free-start scene");
+        SceneRuntime::applyDefaultCameraMode(*system, *user);
+        expect(system->DefaultCameraMode == System::CameraMode::Free &&
+                   system->AutoSpawnPlayerCharacter,
+               "Free-start scene keeps DefaultCameraMode Free");
+        expect(user->getControlMode() == User::ControlMode::Free,
+               "Engine Free start applies Free control mode");
+        expect(user->getCamera() &&
+                   user->getCamera()->getPosition() == scenePosition,
+               "Engine Free start keeps the scene User.Camera CFrame");
+        expect(freeMatchesSceneCamera(*user),
+               "Engine Free start initializes FreeCamera from scene User.Camera including CFrame");
+        expect(user->getFreeCamera() &&
+                   !(user->getFreeCamera()->getPosition() == defaultPosition),
+               "Engine Free start does not keep the Camera default pose on FreeCamera");
+    }
+
+    {
+        auto system = std::make_shared<System>();
+        auto user = std::make_shared<User>(std::make_unique<NullInputBackend>());
+        LuauEngine engine;
+        const auto bound = SceneRuntime::loadAndBind(
+            noCharacterScenePath.string(), system, user, engine);
+        expect(bound.loadStatus == SceneLoader::LoadStatus::Success &&
+                   bound.workspace && user->getCamera() && user->getFreeCamera(),
+               "Engine loadAndBind loads the AutoSpawnPlayerCharacter false scene");
+        SceneRuntime::applyDefaultCameraMode(*system, *user);
+        expect(!system->AutoSpawnPlayerCharacter &&
+                   user->getControlMode() == User::ControlMode::Free,
+               "AutoSpawnPlayerCharacter false starts Free even when DefaultCameraMode is Program");
+        expect(freeMatchesSceneCamera(*user),
+               "Engine Free start from AutoSpawnPlayerCharacter false initializes FreeCamera from User.Camera");
+    }
+
+    {
+        auto system = std::make_shared<System>();
+        auto user = std::make_shared<User>(std::make_unique<NullInputBackend>());
+        auto staged = SceneRuntime::stageSceneLoad(
+            freeScenePath.string(), system, user);
+        expect(static_cast<bool>(staged), "Runtime Free-start scene stages");
+        if (staged) {
+            LuauEngine engine;
+            const auto bound = SceneRuntime::commitAndBind(
+                std::move(staged), system, user, engine);
+            expect(bound.loadStatus == SceneLoader::LoadStatus::Success &&
+                       bound.workspace && user->getCamera() && user->getFreeCamera(),
+                   "Runtime commitAndBind loads the Free-start scene");
+            SceneRuntime::applyDefaultCameraMode(*system, *user);
+            expect(user->getControlMode() == User::ControlMode::Free,
+                   "Runtime Free start applies Free control mode");
+            expect(freeMatchesSceneCamera(*user),
+                   "Runtime Free start initializes FreeCamera from scene User.Camera including CFrame");
+        }
+    }
+
+    {
+        auto system = std::make_shared<System>();
+        auto user = std::make_shared<User>(std::make_unique<NullInputBackend>());
+        const CFrame editorPose(Vector3(-20.0f, 18.0f, -68.0f), Quaternion());
+        user->getFreeCamera()->setCFrame(editorPose);
+        LuauEngine engine;
+        const auto bound = SceneRuntime::loadAndBind(
+            freeScenePath.string(), system, user, engine, false);
+        expect(bound.loadStatus == SceneLoader::LoadStatus::Success &&
+                   bound.workspace && user->getCamera() && user->getFreeCamera(),
+               "Studio-style bind loads the same Free-start scene");
+        expect(user->getCamera() &&
+                   user->getCamera()->getPosition() == scenePosition,
+               "Studio-style bind still loads the scene User.Camera CFrame");
+        expect(user->getFreeCamera() &&
+                   user->getFreeCamera()->getCFrame().Position == editorPose.Position,
+               "Studio-style bind does not copy User.Camera CFrame onto FreeCamera");
+        expect(user->getCamera() && user->getFreeCamera() &&
+                   !samePose(*user->getFreeCamera(), *user->getCamera()),
+               "Studio edit restore does not use the Engine Free-start User.Camera copy");
+    }
+
+    std::error_code removeError;
+    std::filesystem::remove(freeScenePath, removeError);
+    std::filesystem::remove(noCharacterScenePath, removeError);
+
+    std::cout << "[EngineFreeCameraInit] failures=" << failures
+              << " result=" << (failures == 0 ? "PASS" : "FAIL") << '\n';
+    return failures == 0 ? 0 : 1;
+}
+
 static int runAssetRepairHighlightRegression() {
     int failures = 0;
     auto expect = [&](bool condition, const char* message) {
@@ -24028,6 +24205,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--character-cube-fling-probe", runCharacterCubeFlingProbe),
         REG("--character-cube-gap-regression", runCharacterCubeGapRegression),
         REG("--default-camera-mode-regression", runDefaultCameraModeRegression),
+        REG("--engine-free-camera-init-regression", runEngineFreeCameraInitRegression),
         REG("--scene-load-transaction-regression", runSceneLoadTransactionRegression),
         REG("--system-extension-regression", runSystemExtensionRegression),
         REG("--luau-optimize-regression", runLuauOptimizeRegression),
