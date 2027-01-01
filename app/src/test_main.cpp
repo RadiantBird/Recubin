@@ -320,6 +320,20 @@ struct ReplicationTestAccess {
         replication.hostRescanWorld();
     }
 
+    static std::vector<std::uint8_t> encodeWorldMapping(ReplicationManager& replication) {
+        return replication.encodeWorldMapping();
+    }
+
+    static void clientApplyWorldMapping(
+        ReplicationManager& replication, const std::vector<std::uint8_t>& payload) {
+        if (payload.empty()) return;
+        replication.clientApplyWorldMapping(payload.data() + 1, payload.size() - 1);
+    }
+
+    static bool clientHasObject(ReplicationManager& replication, std::uint32_t netId) {
+        return replication.m_clientObjects.contains(netId);
+    }
+
     static void ensurePreStepCallback(ReplicationManager& replication) {
         replication.ensurePreStepCallback();
     }
@@ -7003,6 +7017,226 @@ int runSoundStretchRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+struct NetworkManagerTestAccess {
+    static void enableNatTimeouts(NetworkManager& network) {
+        network.m_natMode = true;
+        network.m_connectionState = ConnectionState::Connected;
+    }
+
+    static void handleRendezvous(
+        NetworkManager& network, const NatProtocol::RendezvousPacket& packet) {
+        network.handleRendezvous(packet);
+    }
+
+    static bool hasPendingPunch(NetworkManager& network, PeerId peerId) {
+        return network.m_pendingPunches.contains(peerId);
+    }
+
+    static bool hasPeerToken(NetworkManager& network, PeerId peerId) {
+        return network.m_peerTokens.contains(peerId);
+    }
+
+    static bool firstPendingAdmissionAddress(
+        NetworkManager& network, uint32_t& host, uint16_t& port) {
+        if (network.m_pendingAdmissions.empty()) return false;
+        ENetPeer* peer = network.m_pendingAdmissions.begin()->first;
+        if (!peer) return false;
+        host = peer->address.host;
+        port = peer->address.port;
+        return true;
+    }
+};
+
+int runNatPeerJoinedRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[NatPeerJoined] " << (condition ? "PASS: " : "FAIL: ")
+                  << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto& network = NetworkManager::get();
+    network.shutdown();
+    expect(network.startHost(0, true), "host starts for NAT PeerJoined regression");
+    NetworkManagerTestAccess::enableNatTimeouts(network);
+
+    AdmissionToken token{};
+    token.fill(0x5a);
+    NetworkCandidate candidate;
+    candidate.type = CandidateType::Local;
+    candidate.host = 0x7f000001;
+    candidate.port = 40000;
+    std::vector<uint8_t> encodedCandidates;
+    expect(NatProtocol::encodeCandidates({candidate}, encodedCandidates),
+           "PeerJoined candidate list encodes");
+
+    NatProtocol::RendezvousPacket packet;
+    packet.type = NatProtocol::RendezvousMessageType::PeerJoined;
+    packet.payload.resize(20 + encodedCandidates.size());
+    packet.payload[0] = 0;
+    packet.payload[1] = 0;
+    packet.payload[2] = 0;
+    packet.payload[3] = 2;
+    std::copy(token.begin(), token.end(), packet.payload.begin() + 4);
+    std::copy(encodedCandidates.begin(), encodedCandidates.end(),
+              packet.payload.begin() + 20);
+    NetworkManagerTestAccess::handleRendezvous(network, packet);
+
+    const auto& rosterAfterJoin = network.getRoster();
+    const bool ghostInRoster = std::any_of(
+        rosterAfterJoin.begin(), rosterAfterJoin.end(),
+        [](const PeerInfo& info) { return info.id == 2; });
+    expect(!ghostInRoster,
+           "PeerJoined does not add a Hello-incomplete peer to the roster");
+    expect(NetworkManagerTestAccess::hasPendingPunch(network, 2) &&
+               NetworkManagerTestAccess::hasPeerToken(network, 2),
+           "PeerJoined still records punch candidates and admission token");
+
+    network.update(8.1f);
+    expect(!NetworkManagerTestAccess::hasPendingPunch(network, 2) &&
+               !NetworkManagerTestAccess::hasPeerToken(network, 2),
+           "unadmitted punch and token expire after the punch timeout");
+    expect(network.getRoster().size() == 1 && network.getRoster().front().id == 1,
+           "timed-out PeerJoined leaves only the local host in the roster");
+
+    network.shutdown();
+    expect(network.startHost(0, true), "host restarts for rejected Hello regression");
+    NetworkManagerTestAccess::enableNatTimeouts(network);
+
+    auto injectPeerJoined = [&](PeerId peerId, const AdmissionToken& peerToken,
+                                uint32_t host, uint16_t port) {
+        NetworkCandidate joined;
+        joined.type = CandidateType::Local;
+        joined.host = host;
+        joined.port = port;
+        std::vector<uint8_t> encoded;
+        if (!NatProtocol::encodeCandidates({joined}, encoded)) return false;
+        NatProtocol::RendezvousPacket joinedPacket;
+        joinedPacket.type = NatProtocol::RendezvousMessageType::PeerJoined;
+        joinedPacket.payload.resize(20 + encoded.size());
+        joinedPacket.payload[0] = static_cast<uint8_t>(peerId >> 24);
+        joinedPacket.payload[1] = static_cast<uint8_t>(peerId >> 16);
+        joinedPacket.payload[2] = static_cast<uint8_t>(peerId >> 8);
+        joinedPacket.payload[3] = static_cast<uint8_t>(peerId);
+        std::copy(peerToken.begin(), peerToken.end(), joinedPacket.payload.begin() + 4);
+        std::copy(encoded.begin(), encoded.end(), joinedPacket.payload.begin() + 20);
+        NetworkManagerTestAccess::handleRendezvous(network, joinedPacket);
+        return NetworkManagerTestAccess::hasPendingPunch(network, peerId) &&
+            NetworkManagerTestAccess::hasPeerToken(network, peerId);
+    };
+
+    auto connectRawClient = [&](ENetHost*& client, ENetPeer*& peer) {
+        client = enet_host_create(
+            nullptr, 1, static_cast<size_t>(NetworkChannel::Count), 0, 0);
+        if (!client) return false;
+        ENetAddress address{};
+        if (enet_address_set_host(&address, "127.0.0.1") != 0) return false;
+        address.port = network.getListenPort();
+        peer = enet_host_connect(
+            client, &address, static_cast<size_t>(NetworkChannel::Count), 0);
+        if (!peer) return false;
+        for (int attempt = 0; attempt < 300; ++attempt) {
+            network.update(0.01f);
+            ENetEvent event{};
+            while (enet_host_service(client, &event, 1) > 0) {
+                if (event.type == ENET_EVENT_TYPE_CONNECT) return true;
+                if (event.type == ENET_EVENT_TYPE_RECEIVE)
+                    enet_packet_destroy(event.packet);
+                if (event.type == ENET_EVENT_TYPE_DISCONNECT) return false;
+            }
+        }
+        return false;
+    };
+    auto sendRejectedHello = [&](ENetHost* client, ENetPeer* peer, uint32_t claimedPeerId) {
+        ByteWriter writer;
+        writer.writeU8(static_cast<uint8_t>(MessageType::Hello));
+        writer.writeU8(2);
+        writer.writeU32(0);
+        AdmissionToken badToken{};
+        badToken.fill(0x11);
+        writer.data.insert(writer.data.end(), badToken.begin(), badToken.end());
+        writer.writeU16(0);
+        writer.writeU32(claimedPeerId);
+        std::vector<uint8_t> encodedCandidates;
+        NatProtocol::encodeCandidates({}, encodedCandidates);
+        writer.data.insert(
+            writer.data.end(), encodedCandidates.begin(), encodedCandidates.end());
+        ENetPacket* hello = enet_packet_create(
+            writer.data.data(), writer.data.size(), ENET_PACKET_FLAG_RELIABLE);
+        if (!hello) return false;
+        if (enet_peer_send(peer, static_cast<enet_uint8>(NetworkChannel::Reliable), hello) != 0) {
+            enet_packet_destroy(hello);
+            return false;
+        }
+        enet_host_flush(client);
+        return true;
+    };
+    auto waitForDisconnect = [&](ENetHost* client) {
+        for (int attempt = 0; attempt < 300; ++attempt) {
+            network.update(0.01f);
+            ENetEvent event{};
+            bool disconnected = false;
+            while (enet_host_service(client, &event, 1) > 0) {
+                if (event.type == ENET_EVENT_TYPE_RECEIVE)
+                    enet_packet_destroy(event.packet);
+                if (event.type == ENET_EVENT_TYPE_DISCONNECT) disconnected = true;
+            }
+            if (disconnected) return true;
+        }
+        return false;
+    };
+    auto destroyRawClient = [](ENetHost*& client, ENetPeer*& peer) {
+        if (peer) enet_peer_reset(peer);
+        if (client) enet_host_destroy(client);
+        peer = nullptr;
+        client = nullptr;
+    };
+
+    AdmissionToken victimToken{};
+    victimToken.fill(0x5a);
+    ENetAddress loopback{};
+    expect(enet_address_set_host(&loopback, "127.0.0.1") == 0,
+           "loopback address resolves for PeerJoined candidates");
+    expect(injectPeerJoined(2, victimToken, loopback.host, 40000),
+           "victim peer is pending before the forged Hello");
+
+    ENetHost* rawClient = nullptr;
+    ENetPeer* rawPeer = nullptr;
+    const bool attackerConnected = connectRawClient(rawClient, rawPeer);
+    const bool forgedHelloSent = attackerConnected && sendRejectedHello(rawClient, rawPeer, 2);
+    const bool attackerDropped = forgedHelloSent && waitForDisconnect(rawClient);
+    expect(attackerConnected && forgedHelloSent && attackerDropped,
+           "host rejects a Hello that claims another peer id with a bad token");
+    expect(NetworkManagerTestAccess::hasPendingPunch(network, 2) &&
+               NetworkManagerTestAccess::hasPeerToken(network, 2),
+           "rejected Hello must not remove another pending peer's punch or token");
+    destroyRawClient(rawClient, rawPeer);
+
+    AdmissionToken localToken{};
+    localToken.fill(0x6b);
+    const bool localClientConnected = connectRawClient(rawClient, rawPeer);
+    uint32_t localHost = 0;
+    uint16_t localPort = 0;
+    const bool sawLocalAddress = localClientConnected &&
+        NetworkManagerTestAccess::firstPendingAdmissionAddress(network, localHost, localPort);
+    expect(sawLocalAddress && injectPeerJoined(3, localToken, localHost, localPort),
+           "rejected connection address is recorded as the local peer candidate");
+    const bool localHelloSent = sawLocalAddress && sendRejectedHello(rawClient, rawPeer, 2);
+    const bool localDropped = localHelloSent && waitForDisconnect(rawClient);
+    expect(localHelloSent && localDropped,
+           "host rejects the Hello from the address-bound pending peer");
+    expect(!NetworkManagerTestAccess::hasPendingPunch(network, 3) &&
+               !NetworkManagerTestAccess::hasPeerToken(network, 3),
+           "rejected Hello cleans up only the peer bound to that connection address");
+    expect(NetworkManagerTestAccess::hasPendingPunch(network, 2) &&
+               NetworkManagerTestAccess::hasPeerToken(network, 2),
+           "address-bound cleanup still leaves the unrelated pending peer intact");
+    destroyRawClient(rawClient, rawPeer);
+
+    network.shutdown();
+    return failures == 0 ? 0 : 1;
+}
+
 int runNatCodecRegression() {
     using namespace NatProtocol;
     int failures = 0;
@@ -7665,6 +7899,83 @@ int runNetworkCoreRegression() {
 
     std::cout << "[NetworkCore] failures=" << failures
               << " result=" << (failures == 0 ? "PASS" : "FAIL") << '\n';
+    return failures == 0 ? 0 : 1;
+}
+
+int runWorldMappingPathRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[WorldMappingPath] " << (condition ? "PASS: " : "FAIL: ")
+                  << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto workspace = std::make_shared<Workspace>();
+    workspace->Name = "WorldMappingWorkspace";
+    auto user = std::make_shared<User>(std::make_unique<NullInputBackend>());
+    ReplicationManager replication(workspace, user, nullptr);
+
+    auto normal = std::make_shared<Cube>(Vector3(0, 2, 0), Vector3(2, 2, 2));
+    normal->Name = "MappedCube";
+    normal->Anchored = false;
+    normal->CanCollide = true;
+    workspace->addChild(normal);
+
+    auto overlong = std::make_shared<Cube>(Vector3(4, 2, 0), Vector3(2, 2, 2));
+    overlong->Name = std::string(
+        static_cast<std::size_t>(std::numeric_limits<std::uint16_t>::max()) + 1,
+        'A');
+    overlong->Anchored = false;
+    overlong->CanCollide = true;
+    workspace->addChild(overlong);
+
+    int overlongErrors = 0;
+    const auto previousLogHook = g_logHook;
+    g_logHook = [&](const std::string& message) {
+        if (message.find("WorldMapping path longer than") != std::string::npos)
+            ++overlongErrors;
+        if (previousLogHook) previousLogHook(message);
+    };
+
+    ReplicationTestAccess::hostRescanWorld(replication);
+    const std::vector<std::uint8_t> payload =
+        ReplicationTestAccess::encodeWorldMapping(replication);
+    g_logHook = previousLogHook;
+
+    expect(overlongErrors >= 1,
+           "over-long WorldMapping paths are rejected with an error");
+    expect(payload.size() > 5, "WorldMapping payload contains the type and count");
+
+    ByteReader reader{payload.data() + 1, payload.size() - 1};
+    uint32_t count = 0;
+    expect(reader.readU32(count) && count == 1,
+           "encoded WorldMapping count excludes the over-long path");
+
+    uint32_t id = 0;
+    uint16_t pathLen = 0;
+    std::string path;
+    const bool entryOk = reader.readU32(id) && reader.readU16(pathLen) &&
+        reader.remaining >= pathLen;
+    if (entryOk) {
+        path.assign(reinterpret_cast<const char*>(reader.p), pathLen);
+        reader.p += pathLen;
+        reader.remaining -= pathLen;
+    }
+    expect(entryOk && path == "MappedCube" && reader.remaining == 0,
+           "encoded WorldMapping stays aligned after skipping the over-long path");
+
+    auto clientWorkspace = std::make_shared<Workspace>();
+    clientWorkspace->Name = "WorldMappingClient";
+    auto clientCube = std::make_shared<Cube>(Vector3(0, 2, 0), Vector3(2, 2, 2));
+    clientCube->Name = "MappedCube";
+    clientCube->Anchored = false;
+    clientWorkspace->addChild(clientCube);
+    ReplicationManager clientReplication(clientWorkspace, user, nullptr);
+    ReplicationTestAccess::clientApplyWorldMapping(clientReplication, payload);
+    expect(ReplicationTestAccess::clientHasObject(clientReplication, id) &&
+               clientCube->Anchored,
+           "client applies the remaining aligned WorldMapping entry");
+
     return failures == 0 ? 0 : 1;
 }
 
@@ -23451,6 +23762,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--yaml-error-regression", runYamlErrorRegression),
         REG("--runtime-character-serialization-regression", runRuntimeCharacterSerializationRegression),
         REG("--nat-codec-regression", runNatCodecRegression),
+        REG("--nat-peer-joined-regression", runNatPeerJoinedRegression),
         REG("--animation-clip-regression", runAnimationClipRegression),
         REG("--character-rig-v2", runAnimationClipRegression),
         REG("--motor6d-gyro-regression", runMotor6DGyroRegression),
@@ -23497,6 +23809,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--fixed-step-force-regression", runFixedStepForceRegression),
         REG("--contact-reentry-regression", runContactReentryRegression),
         REG("--network-core-regression", runNetworkCoreRegression),
+        REG("--world-mapping-path-regression", runWorldMappingPathRegression),
         REG("--multi-workspace-regression", runMultiWorkspaceRegression),
         REG("--physics-rollback-regression", runPhysicsRollbackRegression),
         REG("--box3d-hull-regression", runBox3DHullRegression),

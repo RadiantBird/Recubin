@@ -1300,6 +1300,11 @@ void ReplicationManager::hostRescanWorld() {
     std::unordered_set<std::string> currentPaths;
     for (auto& target : targets) {
         std::string path = target->getWorkspaceRelativePath();
+        if (path.size() > UINT16_MAX) {
+            RCBN_ERROR("Replication: refusing WorldMapping path longer than "
+                       << UINT16_MAX << " bytes: " << path.size());
+            continue;
+        }
         currentPaths.insert(path);
         if (m_pathToNetId.find(path) == m_pathToNetId.end()) {
             uint32_t id = m_nextNetId++;
@@ -1341,16 +1346,32 @@ void ReplicationManager::hostRescanWorld() {
     }
 }
 
-void ReplicationManager::hostBroadcastMapping() {
+std::vector<uint8_t> ReplicationManager::encodeWorldMapping() const {
+    std::vector<std::pair<uint32_t, const std::string*>> entries;
+    entries.reserve(m_pathToNetId.size());
+    for (const auto& [path, id] : m_pathToNetId) {
+        if (path.size() > UINT16_MAX) {
+            RCBN_ERROR("Replication: omitting WorldMapping path longer than "
+                       << UINT16_MAX << " bytes: " << path.size());
+            continue;
+        }
+        entries.emplace_back(id, &path);
+    }
+
     ByteWriter w;
     w.writeU8(static_cast<uint8_t>(MessageType::WorldMapping));
-    w.writeU32(static_cast<uint32_t>(m_pathToNetId.size()));
-    for (const auto& [path, id] : m_pathToNetId) {
+    w.writeU32(static_cast<uint32_t>(entries.size()));
+    for (const auto& [id, path] : entries) {
         w.writeU32(id);
-        w.writeU16(static_cast<uint16_t>(path.size()));
-        w.data.insert(w.data.end(), path.begin(), path.end());
+        w.writeU16(static_cast<uint16_t>(path->size()));
+        w.data.insert(w.data.end(), path->begin(), path->end());
     }
-    NetworkManager::get().sendBytes(w.data, NetworkChannel::Reliable);
+    return w.data;
+}
+
+void ReplicationManager::hostBroadcastMapping() {
+    const std::vector<uint8_t> payload = encodeWorldMapping();
+    NetworkManager::get().sendBytes(payload, NetworkChannel::Reliable);
     RCBN_LOG("Replication: world mapping broadcast " << m_pathToNetId.size() << " objects");
 }
 

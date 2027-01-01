@@ -160,6 +160,7 @@ private:
     void hostUpdateWorld(float dt);     // 再スキャン+マッピング配布+WorldTransforms送信
     void hostRescanWorld();             // 同期対象の列挙とnetId採番。変化があればm_worldMappingDirty
     void hostBroadcastMapping();
+    std::vector<uint8_t> encodeWorldMapping() const;
     void hostSendWorldTransforms(bool forceAll);
     void clientApplyWorldMapping(const uint8_t* payload, size_t len);
     void clientStoreWorldTransforms(const uint8_t* payload, size_t len);

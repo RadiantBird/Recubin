@@ -264,6 +264,7 @@ void NetworkManager::shutdown() {
     m_admissionToken = {};
     m_peerTokens.clear();
     m_pendingPunches.clear();
+    m_pendingPunchElapsed.clear();
     m_pendingPunchTimer = 0.0f;
     m_localCandidates.clear();
     m_haveCookie = false;
@@ -610,6 +611,9 @@ void NetworkManager::handleRendezvous(const NatProtocol::RendezvousPacket& packe
         pending.candidates = std::move(candidates);
         pending.host = pending.candidates.front().host;
         pending.listenPort = pending.candidates.front().port;
+        // Hello 完了前の PeerJoined は接続候補としてだけ保持する。
+        // 未 admission のピアを roster に載せると isPlayer 既定値で
+        // ゴーストアバターが生成され、切断経路でも掃除されない。
         bool found = false;
         for (auto& info : m_roster) {
             if (info.id == peerId) {
@@ -618,26 +622,13 @@ void NetworkManager::handleRendezvous(const NatProtocol::RendezvousPacket& packe
                 break;
             }
         }
-        if (!found && peerId != m_localPeerId) {
-            PeerInfo info;
-            info.id = peerId;
-            info.endpoint = pending;
-            m_roster.push_back(info);
-        }
+        if (found) m_rosterDirty = true;
         if (m_role == NetworkRole::Host) {
-            bool alreadyAdmitted = false;
-            for (const auto& [connectedPeer, connectedId] : m_peerIds) {
-                (void)connectedPeer;
-                if (connectedId == peerId) {
-                    alreadyAdmitted = true;
-                    break;
-                }
-            }
-            if (alreadyAdmitted) {
-                m_rosterDirty = true;
+            if (isAdmittedPeer(peerId)) {
                 return;
             }
             m_pendingPunches[peerId] = pending;
+            m_pendingPunchElapsed[peerId] = 0.0f;
             m_punchTarget = pending;
             m_punchToken = token;
             m_punchPeerId = peerId;
@@ -775,6 +766,7 @@ void NetworkManager::updateNat(float dt) {
         }
         m_pendingPunchTimer = 0.2f;
     }
+    expireUnadmittedPunches(dt);
 
     if (m_connectionState == ConnectionState::Discovering) {
         if (m_stateElapsed >= kDiscoveryTimeout) {
@@ -845,7 +837,10 @@ void NetworkManager::update(float dt) {
             it->second += dt;
             if (it->second >= 2.0f) {
                 RCBN_WARN("NetworkManager: rejected peer that did not complete Hello admission");
+                const PeerId timedOutId = findUnadmittedPeerByAddress(
+                    it->first->address.host, it->first->address.port);
                 enet_peer_disconnect_now(it->first, 0);
+                if (timedOutId != 0) dropUnadmittedPeer(timedOutId);
                 it = m_pendingAdmissions.erase(it);
             } else {
                 ++it;
@@ -1025,6 +1020,7 @@ bool NetworkManager::promoteToHost() {
     // ランデブーが停止していても、Rosterでキャッシュ済みの候補と参加tokenを使って
     // 残存ピアへ双方向パンチを開始する。Promote応答のsnapshotはこの情報を後から更新する。
     m_pendingPunches.clear();
+    m_pendingPunchElapsed.clear();
     for (const auto& info : m_roster) {
         if (info.id == m_localPeerId || info.endpoint.candidates.empty()) continue;
         auto token = m_peerTokens.find(info.id);
@@ -1247,6 +1243,11 @@ void NetworkManager::handleEvent(const ENetEvent& event) {
                             enet_peer_disconnect_now(event.peer, 0);
                             m_pendingAdmissions.erase(event.peer);
                             m_peers.erase(std::remove(m_peers.begin(), m_peers.end(), event.peer), m_peers.end());
+                            // previousPeerId は未認証の申告値なので、拒否時の掃除には使わない。
+                            // この ENet 接続の送信元に結び付いた参加候補だけを落とす。
+                            const PeerId rejectedId = findUnadmittedPeerByAddress(
+                                event.peer->address.host, event.peer->address.port);
+                            if (rejectedId != 0) dropUnadmittedPeer(rejectedId);
                             enet_packet_destroy(event.packet);
                             break;
                         }
@@ -1266,6 +1267,7 @@ void NetworkManager::handleEvent(const ENetEvent& event) {
                         m_pendingAdmissions.erase(event.peer);
                         m_peers.push_back(event.peer);
                         m_pendingPunches.erase(id);
+                        m_pendingPunchElapsed.erase(id);
 
                         PeerInfo info;
                         info.id = id;
@@ -1490,6 +1492,68 @@ const char* NetworkManager::connectionErrorToString(ConnectionError error) {
         case ConnectionError::AdmissionRejected: return "AdmissionRejected";
         case ConnectionError::EnetTimeout: return "EnetTimeout";
         default: return "Unknown";
+    }
+}
+
+bool NetworkManager::isAdmittedPeer(PeerId peerId) const {
+    for (const auto& [connectedPeer, connectedId] : m_peerIds) {
+        (void)connectedPeer;
+        if (connectedId == peerId) return true;
+    }
+    return false;
+}
+
+PeerId NetworkManager::findUnadmittedPeerByAddress(uint32_t host, uint16_t port) const {
+    for (const auto& [peerId, endpoint] : m_pendingPunches) {
+        if (isAdmittedPeer(peerId)) continue;
+        if (endpoint.host == host && endpoint.listenPort == port) return peerId;
+        for (const auto& candidate : endpoint.candidates) {
+            if (candidate.host == host && candidate.port == port) return peerId;
+        }
+    }
+    return 0;
+}
+
+void NetworkManager::dropUnadmittedPeer(PeerId peerId) {
+    if (peerId == 0 || peerId == m_localPeerId) return;
+    if (isAdmittedPeer(peerId)) return;
+
+    m_pendingPunches.erase(peerId);
+    m_pendingPunchElapsed.erase(peerId);
+    if (m_punchPeerId == peerId) {
+        m_punchPeerId = 0;
+        m_punchTarget = {};
+        m_punchToken = {};
+    }
+    m_peerTokens.erase(peerId);
+
+    const auto before = m_roster.size();
+    m_roster.erase(std::remove_if(m_roster.begin(), m_roster.end(),
+        [peerId](const PeerInfo& info) { return info.id == peerId; }), m_roster.end());
+    if (m_roster.size() != before) m_rosterDirty = true;
+}
+
+void NetworkManager::expireUnadmittedPunches(float dt) {
+    if (m_role != NetworkRole::Host || m_pendingPunches.empty()) return;
+
+    std::vector<PeerId> expired;
+    for (auto& [peerId, elapsed] : m_pendingPunchElapsed) {
+        elapsed += dt;
+        if (elapsed < kPunchTimeout) continue;
+        bool inRoster = false;
+        for (const auto& info : m_roster) {
+            if (info.id == peerId) {
+                inRoster = true;
+                break;
+            }
+        }
+        // ホスト移行中の punch は roster 上の既存ピア向けなので期限切れにしない。
+        if (!inRoster && !isAdmittedPeer(peerId)) expired.push_back(peerId);
+    }
+    for (PeerId peerId : expired) {
+        RCBN_WARN("NetworkManager: pending punch timed out for unadmitted peer "
+                  << peerId);
+        dropUnadmittedPeer(peerId);
     }
 }
 
