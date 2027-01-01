@@ -137,6 +137,9 @@ enum class LocKey {
     // ---- ViewportPanel: ギズモ軸モード切替 ----
     GizmoWorld, GizmoLocal, GizmoModeTooltip,
 
+    // ---- ViewportPanel: ギズモ数値ラベル ----
+    GizmoLabelSize, GizmoLabelScreen,
+
     // ---- PropertiesPanel: 複数選択時の一括編集 ----
     MixedValue, MultiSelectedCount,
 

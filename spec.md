@@ -738,6 +738,16 @@ default back framebufferをphysical pixel sizeでRGBA PNGとして保存する�
 `profile`はFrameProfilerの全区間・GPU時間・カウンターを1行のJSONで、`script_profile on|off|reset|dump`は
 スクリプトAPI呼び出し(`ApiProfiler`)の回数・時間(self/total)を出し、`wait_frames <n>`でnフレーム待てる。
 
+## エディターのギズモ
+
+- 移動・回転・リサイズは自前のギズモで行う。軸色は X 赤、Y 緑、Z 青で、ホバー中とドラッグ中はオレンジ。
+- 移動は各軸の両方向の円錐矢印と、2 軸移動用の半透明の四角。回転は軸ごとのリングと外周の画面回転リング。リサイズは 6 面中央の半透明の球。
+- ドラッグ中は開始位置からの実際の変化量を表示する。移動とリサイズは stud、回転は度。リサイズは変化後のサイズも出す。
+- 移動と回転の大きさは `GizmoSize` に従う。リサイズの球は画面上で一定の大きさ。
+- `editor_settings.yaml` の `GizmoOp` は Move=7、Rotate=120、Resize=896。`GizmoMode` は Local=0、World=1。
+- 視線とほぼ平行な移動軸、真横から見た移動平面と回転リングは表示せず、つかめない。
+- 回転は開始時の姿勢を固定した中心まわりに回す。Model の回転中に中心はずれない。
+
 ## Editor パネル表示とテーマ
 
 - パネルの開閉状態は`editor_settings.yaml`の`Panels`へ終了時に保存し、起動時に復元する。

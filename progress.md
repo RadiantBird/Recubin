@@ -1831,6 +1831,15 @@
 - 統合後 Windows/MSVC Release RecubinTest ビルド、--physics-creation-failure-regression、--terrain-rebuild-regression、--joint-creation-failure-regression、--physics-lifecycle-regression、--constraint-rebind-regression、--terrain-instance-regression、--motor-servo-regression が成功。
 - 統合レビューで新規の確定回帰は見つからなかった。既存の Weld compound 再構築時に native body / shape 生成が失敗すると論理 handle が残り自動回復しない経路は今回の対象外として残る。Workspace に外部 Physics の dangling pointer が残る既存の寿命前提も未解決。
 
+## 2027-01-01 Issue #32 ギズモの統一と ImGuizmo の廃止
+
+- 移動・回転・リサイズを自前ギズモへ移し、ImGuizmo をソース、xmake、サブモジュールから外した。`temp_libs/ImGuizmo` は対象外のまま。
+- 移動は円錐の矢印と平面ハンドル、回転は軸リングと画面回転リング、リサイズは半透明の球。ドラッグ中は実際の変化量を表示する。
+- 回転は開始時の姿勢を固定中心まわりに回す。`GizmoOp` / `GizmoMode` の保存値は従来と同じ。
+- `RecubinTest` がビルドできるよう、`NetworkManagerTestAccess` を匿名名前空間の外へ出した。これは NAT 回帰の既存不具合で、ギズモ本体の変更ではない。
+- Windows/MSVC Release の Recubin / RecubinEngine / RecubinTest ビルド、`--gizmo-regression`、`--viewport-helper-regression`、`--gui-viewport-edit-regression`、`--studio-editor-camera-regression`、`git diff --check` が成功。
+- Studio 実画面での見た目、複数選択、Model、Attachment、SurfaceMark、Undo、副ビューポートは未確認。全回帰は未実施。
+
 ## 2027-01-02 衝突リサイズ後のギズモ／ゴースト残留
 
 - 原因: Resize は Size 更新後に Collision Fit を適用せず、適用後も面ハンドルを置き直していなかった。シーン画像はギズモより先に描かれるため、フィットやリサイズでキューブが動いても選択アウトラインが旧位置に残る。ドラッグ中の configure 失敗では古いハンドルを残していた。

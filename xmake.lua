@@ -149,7 +149,6 @@ local vendor_sources = {
     "external/imgui/imgui_draw.cpp",
     "external/imgui/imgui_tables.cpp",
     "external/imgui/imgui_widgets.cpp",
-    "external/modded/ImGuizmo/ImGuizmo.cpp",
     "external/enet/*.c",
     "external/pugixml/src/pugixml.cpp",
     "external/xatlas/source/xatlas/xatlas.cpp",
@@ -164,7 +163,6 @@ local vendor_sources = {
 }
 
 local include_dirs = {
-    "external/modded/ImGuizmo",
     "external/modded/ImGui",
     "external/imgui",
     "external/imgui/backends",

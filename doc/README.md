@@ -49,7 +49,7 @@ main.cpp
 | ライブラリ | 用途 |
 |---|---|
 | SDL3 | ウィンドウ、入力、GPU 描画 |
-| ImGui + ImGuizmo | エディタ UI・ギズモ操作 |
+| ImGui | エディタ UI |
 | Box3D | 剛体物理シミュレーション |
 | Luau | スクリプティング VM |
 | miniaudio | オーディオ再生 |

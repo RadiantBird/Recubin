@@ -121,8 +121,13 @@
 #include <Editor/InstanceCatalog.hpp>
 #include <Editor/EditorManager.hpp>
 #include <Editor/PropertyTextInput.hpp>
-#include <Editor/ViewportGeometry.hpp>
+#include <Editor/GizmoDrawing.hpp>
+#include <Editor/GizmoMath.hpp>
+#include <Editor/GizmoTypes.hpp>
+#include <Editor/MoveGizmo.hpp>
 #include <Editor/ResizeGizmo.hpp>
+#include <Editor/RotateGizmo.hpp>
+#include <Editor/ViewportGeometry.hpp>
 #include <Editor/ViewportSceneQueries.hpp>
 #include <Instances/ObjectValue.hpp>
 #include <Instances/NumberValue.hpp>
@@ -6900,6 +6905,8 @@ float estimateFrequency(const std::vector<float>& samples, std::uint32_t sampleR
     return seconds > 0.0 ? static_cast<float>(crossings / seconds) : 0.0f;
 }
 
+} // namespace
+
 int runSoundStretchRegression() {
     constexpr std::uint32_t sampleRate = 48000;
     constexpr float frequency = 440.0f;
@@ -7047,6 +7054,8 @@ struct NetworkManagerTestAccess {
         return true;
     }
 };
+
+namespace {
 
 int runNatPeerJoinedRegression() {
     int failures = 0;
@@ -9678,6 +9687,270 @@ int runFrameRateInvarianceRegression() {
            "Free camera I/O preserves the 60 Hz zoom rate");
 
     std::cout << "[FrameRateInvariance] " << (failures == 0 ? "PASS" : "FAIL") << '\n';
+    return failures == 0 ? 0 : 1;
+}
+
+int runGizmoRegression() {
+    int failures = 0;
+    auto expect = [&failures](bool condition, const char* name) {
+        std::cout << "[GizmoRegression] " << (condition ? "PASS: " : "FAIL: ") << name << '\n';
+        if (!condition) {
+            ++failures;
+        }
+    };
+
+    expect(static_cast<int>(GizmoOperation::Move) == 7 &&
+               static_cast<int>(GizmoOperation::Rotate) == 120 &&
+               static_cast<int>(GizmoOperation::Resize) == 896 &&
+               static_cast<int>(GizmoSpace::Local) == 0 &&
+               static_cast<int>(GizmoSpace::World) == 1,
+           "saved gizmo enum values stay unchanged");
+    expect(gizmoOperationFromInt(7) == GizmoOperation::Move &&
+               gizmoOperationFromInt(120) == GizmoOperation::Rotate &&
+               gizmoOperationFromInt(896) == GizmoOperation::Resize &&
+               !gizmoOperationFromInt(1).has_value(),
+           "saved GizmoOp integers map to the current operations");
+    expect(gizmoSpaceFromInt(0) == GizmoSpace::Local &&
+               gizmoSpaceFromInt(1) == GizmoSpace::World &&
+               !gizmoSpaceFromInt(2).has_value(),
+           "saved GizmoMode integers map to the current spaces");
+
+    const Vector3 cameraPosition(0.0f, 0.0f, 12.0f);
+    const Vector3 cameraForward(0.0f, 0.0f, -1.0f);
+    const Vector3 cameraRight(1.0f, 0.0f, 0.0f);
+    const Vector3 cameraUp(0.0f, 1.0f, 0.0f);
+    const Vector2 viewportOrigin(0.0f, 0.0f);
+    const Vector2 viewportSize(800.0f, 600.0f);
+    const Matrix4 viewProjection =
+        Matrix4::Perspective(45.0f, viewportSize.x / viewportSize.y, 0.1f, 1000.0f) *
+        Matrix4::LookAt(cameraPosition, Vector3(0.0f, 0.0f, 0.0f), cameraUp);
+
+    GizmoView view;
+    view.viewProjection = viewProjection;
+    view.cameraPosition = cameraPosition;
+    view.cameraForward = cameraForward;
+    view.viewportOrigin = viewportOrigin;
+    view.viewportSize = viewportSize;
+
+    auto rayThrough = [&](const Vector3& world) {
+        const ViewportGeometry::ProjectedPoint projected = ViewportGeometry::projectWorldToScreen(
+            viewProjection, world, viewportOrigin, viewportSize);
+        return ViewportGeometry::makeScreenRay(
+            cameraPosition, cameraForward, cameraRight, cameraUp,
+            projected.position, viewportSize);
+    };
+    auto screenOf = [&](const Vector3& world) {
+        return ViewportGeometry::projectWorldToScreen(
+            viewProjection, world, viewportOrigin, viewportSize).position;
+    };
+
+    const ViewportGeometry::PlaneDragDelta axisMove = ViewportGeometry::planeDragDelta(
+        rayThrough(Vector3(0.0f, 0.0f, 0.0f)),
+        rayThrough(Vector3(2.0f, 0.0f, 0.0f)),
+        Vector3(0.0f, 0.0f, 0.0f),
+        Vector3(0.0f, 0.0f, 1.0f));
+    expect(axisMove.valid && near(axisMove.delta.x, 2.0f) && near(axisMove.delta.y, 0.0f),
+           "plane drag reports the axis movement");
+    const ViewportGeometry::PlaneDragDelta planeMove = ViewportGeometry::planeDragDelta(
+        rayThrough(Vector3(0.0f, 0.0f, 0.0f)),
+        rayThrough(Vector3(1.5f, -0.5f, 0.0f)),
+        Vector3(0.0f, 0.0f, 0.0f),
+        Vector3(0.0f, 0.0f, 1.0f));
+    expect(planeMove.valid && near(planeMove.delta.x, 1.5f) && near(planeMove.delta.y, -0.5f),
+           "plane drag reports both plane axes");
+    const ViewportGeometry::PlaneDragDelta missedPlane = ViewportGeometry::planeDragDelta(
+        rayThrough(Vector3(0.0f, 0.0f, 0.0f)),
+        ViewportGeometry::Ray{cameraPosition, Vector3(1.0f, 0.0f, 0.0f)},
+        Vector3(0.0f, 0.0f, 0.0f),
+        Vector3(0.0f, 0.0f, 1.0f));
+    expect(!missedPlane.valid, "a ray parallel to the drag plane is not a valid move");
+
+    const ViewportGeometry::RingAngle positiveAngle = ViewportGeometry::ringSignedAngle(
+        rayThrough(Vector3(0.0f, 1.0f, 0.0f)),
+        Vector3(0.0f, 0.0f, 0.0f),
+        Vector3(0.0f, 0.0f, 1.0f),
+        Vector3(1.0f, 0.0f, 0.0f));
+    const ViewportGeometry::RingAngle negativeAngle = ViewportGeometry::ringSignedAngle(
+        rayThrough(Vector3(0.0f, -1.0f, 0.0f)),
+        Vector3(0.0f, 0.0f, 0.0f),
+        Vector3(0.0f, 0.0f, 1.0f),
+        Vector3(1.0f, 0.0f, 0.0f));
+    expect(positiveAngle.valid && near(positiveAngle.angleDegrees, 90.0f, 0.2f),
+           "ring angle is positive in the right-hand direction");
+    expect(negativeAngle.valid && near(negativeAngle.angleDegrees, -90.0f, 0.2f),
+           "ring angle is negative in the opposite direction");
+    expect(near(GizmoMath::wrapDegrees(190.0f), -170.0f) &&
+               near(GizmoMath::wrapDegrees(-190.0f), 170.0f),
+           "angle steps wrap across 180 degrees");
+
+    MoveGizmo move;
+    expect(move.configure(Vector3(0.0f, 0.0f, 0.0f), Quaternion(), 0.20f, view),
+           "move gizmo configures in front of the camera");
+    const ViewportGeometry::ProjectedPoint moveCenter = ViewportGeometry::projectWorldToScreen(
+        viewProjection, Vector3(0.0f, 0.0f, 0.0f), viewportOrigin, viewportSize);
+    const float moveLength = ViewportGeometry::gizmoWorldLength(0.20f, moveCenter.depth, viewportSize);
+    const MoveGizmo::HitResult xHit = move.hitTest(screenOf(Vector3(moveLength * 0.6f, 0.0f, 0.0f)));
+    expect(xHit.hit && xHit.kind == MoveGizmo::HandleKind::Axis && xHit.axis == 0,
+           "move gizmo hits the visible X axis");
+    const MoveGizmo::HitResult zHit = move.hitTest(screenOf(Vector3(0.0f, 0.0f, moveLength * 0.6f)));
+    expect(!zHit.hit || zHit.axis != 2,
+           "move gizmo ignores the axis parallel to the view");
+
+    const Vector2 xHandle = screenOf(Vector3(moveLength * 0.6f, 0.0f, 0.0f));
+    expect(move.beginDrag(xHandle, rayThrough(Vector3(moveLength * 0.6f, 0.0f, 0.0f)), true, 1.0f),
+           "move gizmo starts an axis drag");
+    const MoveGizmo::DragResult snappedMove = move.updateDrag(
+        rayThrough(Vector3(moveLength * 0.6f + 1.4f, 0.0f, 0.0f)));
+    expect(snappedMove.valid && near(snappedMove.delta.x, 1.0f) && near(snappedMove.delta.y, 0.0f),
+           "world axis snap rounds the cumulative move");
+    const MoveGizmo::DragResult heldMove = move.updateDrag(
+        ViewportGeometry::Ray{cameraPosition, Vector3(1.0f, 0.0f, 0.0f)});
+    expect(heldMove.valid && near(heldMove.delta.x, 1.0f),
+           "move drag keeps the last value when the ray misses the plane");
+    move.endDrag();
+
+    const Quaternion localTurn = Quaternion::fromAxisAngle(Vector3(0.0f, 0.0f, 1.0f), 90.0f);
+    expect(move.configure(Vector3(0.0f, 0.0f, 0.0f), localTurn, 0.20f, view),
+           "move gizmo configures local axes");
+    const Vector3 localX = localTurn.rotate(Vector3(1.0f, 0.0f, 0.0f));
+    const Vector2 localHandle = screenOf(localX * (moveLength * 0.6f));
+    expect(move.beginDrag(localHandle, rayThrough(localX * (moveLength * 0.6f)), true, 1.0f),
+           "move gizmo starts a local axis drag");
+    const MoveGizmo::DragResult localSnap = move.updateDrag(
+        rayThrough(localX * (moveLength * 0.6f + 1.4f)));
+    const float localAmount = Vector3::Dot(localSnap.delta, localX);
+    expect(localSnap.valid && near(localAmount, 1.0f) &&
+               near(Vector3::Dot(localSnap.delta, localTurn.rotate(Vector3(0.0f, 1.0f, 0.0f))), 0.0f),
+           "local axis snap rounds along the local axis");
+    move.endDrag();
+
+    const Vector3 rotateCamera(8.0f, 6.0f, 8.0f);
+    const Vector3 rotateForward = (Vector3(0.0f, 0.0f, 0.0f) - rotateCamera).normalize();
+    const Vector3 rotateRight = Vector3::Cross(rotateForward, Vector3(0.0f, 1.0f, 0.0f)).normalize();
+    const Vector3 rotateUp = Vector3::Cross(rotateRight, rotateForward).normalize();
+    const Matrix4 rotateViewProjection =
+        Matrix4::Perspective(45.0f, viewportSize.x / viewportSize.y, 0.1f, 1000.0f) *
+        Matrix4::LookAt(rotateCamera, Vector3(0.0f, 0.0f, 0.0f), Vector3(0.0f, 1.0f, 0.0f));
+    GizmoView rotateView = view;
+    rotateView.viewProjection = rotateViewProjection;
+    rotateView.cameraPosition = rotateCamera;
+    rotateView.cameraForward = rotateForward;
+    auto rotateRay = [&](const Vector3& world) {
+        const ViewportGeometry::ProjectedPoint projected = ViewportGeometry::projectWorldToScreen(
+            rotateViewProjection, world, viewportOrigin, viewportSize);
+        return ViewportGeometry::makeScreenRay(
+            rotateCamera, rotateForward, rotateRight, rotateUp,
+            projected.position, viewportSize);
+    };
+    auto rotateScreen = [&](const Vector3& world) {
+        return ViewportGeometry::projectWorldToScreen(
+            rotateViewProjection, world, viewportOrigin, viewportSize).position;
+    };
+
+    RotateGizmo rotate;
+    expect(rotate.configure(Vector3(0.0f, 0.0f, 0.0f), Quaternion(), 0.20f, rotateView),
+           "rotate gizmo configures in front of the camera");
+    const ViewportGeometry::ProjectedPoint rotateCenter = ViewportGeometry::projectWorldToScreen(
+        rotateViewProjection, Vector3(0.0f, 0.0f, 0.0f), viewportOrigin, viewportSize);
+    const float ringRadius = ViewportGeometry::gizmoWorldLength(
+        0.20f, rotateCenter.depth, viewportSize) * RotateGizmo::RING_RADIUS_FACTOR;
+    Vector3 ringFirst;
+    Vector3 ringSecond;
+    expect(GizmoMath::perpendicularBasis(Vector3(0.0f, 1.0f, 0.0f), ringFirst, ringSecond),
+           "rotate test builds a Y ring basis");
+    Vector3 ringStart;
+    bool foundFrontRing = false;
+    for (int sample = 0; sample < 32; ++sample) {
+        const float angle = 2.0f * GizmoMath::PI * static_cast<float>(sample) / 32.0f;
+        const Vector3 point = (ringFirst * std::cos(angle) + ringSecond * std::sin(angle)) * ringRadius;
+        if (Vector3::Dot(point, rotateCamera) < 0.0f) {
+            continue;
+        }
+        if (rotate.hitTest(rotateScreen(point)) == 1) {
+            ringStart = point;
+            foundFrontRing = true;
+            break;
+        }
+    }
+    expect(foundFrontRing, "rotate gizmo hits the front of the Y ring");
+    expect(foundFrontRing &&
+               rotate.beginDrag(rotateScreen(ringStart), rotateRay(ringStart), false, 15.0f) &&
+               rotate.dragResult().ring == 1,
+           "rotate gizmo starts a ring drag");
+    float accumulated = 0.0f;
+    bool rotateStepsValid = true;
+    for (int step = 1; step <= 8; ++step) {
+        const float angle = 45.0f * static_cast<float>(step);
+        const Quaternion turn = Quaternion::fromAxisAngle(Vector3(0.0f, 1.0f, 0.0f), angle);
+        const Vector3 point = turn.rotate(ringStart);
+        const RotateGizmo::DragResult drag = rotate.updateDrag(rotateRay(point));
+        if (!drag.valid) {
+            rotateStepsValid = false;
+        }
+        accumulated = drag.angleDegrees;
+    }
+    expect(rotateStepsValid && near(accumulated, 360.0f, 1.0f),
+           "rotate drag accumulates past 180 degrees");
+    const RotateGizmo::DragResult heldRotate = rotate.updateDrag(
+        ViewportGeometry::Ray{rotateCamera, Vector3(1.0f, 0.0f, 0.0f)});
+    expect(heldRotate.valid && near(heldRotate.angleDegrees, accumulated, 1.0f),
+           "rotate drag keeps the last angle when the ray misses the plane");
+    rotate.endDrag();
+
+    expect(foundFrontRing &&
+               rotate.beginDrag(rotateScreen(ringStart), rotateRay(ringStart), true, 15.0f),
+           "rotate gizmo starts a snapped ring drag");
+    const Quaternion snapTurn = Quaternion::fromAxisAngle(Vector3(0.0f, 1.0f, 0.0f), 20.0f);
+    const RotateGizmo::DragResult snappedRotate = rotate.updateDrag(rotateRay(snapTurn.rotate(ringStart)));
+    expect(snappedRotate.valid && near(snappedRotate.angleDegrees, 15.0f, 0.2f),
+           "rotate snap rounds the accumulated angle");
+    rotate.endDrag();
+
+    const Vector3 fixedCenter(1.0f, 2.0f, 3.0f);
+    const Vector3 startPosition(3.0f, 2.0f, 3.0f);
+    const Quaternion halfTurn = Quaternion::fromAxisAngle(Vector3(0.0f, 1.0f, 0.0f), 180.0f);
+    const Vector3 rotatedPosition = fixedCenter + halfTurn.rotate(startPosition - fixedCenter);
+    expect(near(rotatedPosition.x, -1.0f) && near(rotatedPosition.y, 2.0f) && near(rotatedPosition.z, 3.0f),
+           "rotation keeps the gizmo center fixed");
+
+    ResizeGizmo resize;
+    expect(resize.configureLocal(
+               Vector3(0.0f, 0.0f, 0.0f), Quaternion(), Vector3(4.0f, 4.0f, 4.0f),
+               Vector3(0.0f, 0.0f, 0.0f), viewProjection, viewportOrigin, viewportSize),
+           "resize gizmo configures local face handles");
+    const ResizeGizmo::Handle& plusX = resize.handle(0);
+    expect(plusX.visible && resize.hitTest(plusX.screenPosition).hit,
+           "resize gizmo hits a face handle");
+    expect(resize.beginDrag(plusX.screenPosition, rayThrough(plusX.worldPosition)),
+           "resize gizmo starts a face drag");
+    const ResizeGizmo::DragResult resized = resize.updateDrag(
+        rayThrough(plusX.worldPosition + Vector3(1.4f, 0.0f, 0.0f)));
+    const Vector3 snappedSize = ViewportGeometry::additiveAxisResize(
+        Vector3(4.0f, 4.0f, 4.0f), 0, resized.sizeDelta, true, 1.0f);
+    expect(resized.valid && near(snappedSize.x, 5.0f),
+           "resize snap uses the applied size");
+    expect(GizmoDrawing::formatResize("X", snappedSize.x - 4.0f, "Size", snappedSize.x) ==
+               "X +1.000 studs / Size 5.000",
+           "resize label shows the snapped delta and size");
+    const Vector3 minimumSize = ViewportGeometry::additiveAxisResize(
+        Vector3(1.0f, 1.0f, 1.0f), 0, -4.0f, false, 1.0f);
+    expect(near(minimumSize.x, 0.05f) &&
+               GizmoDrawing::formatResize("X", minimumSize.x - 1.0f, "Size", minimumSize.x) ==
+                   "X -0.950 studs / Size 0.050",
+           "resize label shows the minimum size that was actually applied");
+    const ResizeGizmo::DragResult heldResize = resize.updateDrag(
+        ViewportGeometry::Ray{cameraPosition, Vector3(0.0f, 1.0f, 0.0f)});
+    expect(heldResize.valid && near(heldResize.axisDelta, resized.axisDelta),
+           "resize drag keeps the last value when the ray misses the plane");
+    resize.endDrag();
+
+    expect(GizmoDrawing::formatAxisTranslate("X", 3.0f) == "X +3.000 studs" &&
+               GizmoDrawing::formatAxisTranslate("X", -0.0001f) == "X +0.000 studs",
+           "move label formats the signed stud delta");
+    expect(GizmoDrawing::formatRotate("Y", 45.0f) == "Y +45.0\xC2\xB0",
+           "rotate label formats the signed angle");
+
+    std::cout << "[GizmoRegression] " << (failures == 0 ? "PASS" : "FAIL") << '\n';
     return failures == 0 ? 0 : 1;
 }
 
@@ -24804,6 +25077,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--user-character-smoothing-regression", runUserCharacterSmoothingRegression),
         REG("--user-input-controls-regression", runUserInputControlsRegression),
         REG("--viewport-helper-regression", runViewportHelperRegression),
+        REG("--gizmo-regression", runGizmoRegression),
         REG("--autosave-regression", runAutosaveRegression),
         REG("--asset-path-regression", runAssetPathRegression),
         REG("--asset-repair-highlight-regression", runAssetRepairHighlightRegression),

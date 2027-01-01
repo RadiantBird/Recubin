@@ -70,23 +70,22 @@ bool intersectRayWithPlane(
     Vector3& hit) {
     if (!isFiniteVector(ray.origin) || !isFiniteVector(ray.direction) ||
         !isFiniteVector(planePoint) || !isFiniteVector(planeNormal)) {
-        RCBN_WARN("ViewportGeometry::axisDragAmount: non-finite ray or plane");
+        RCBN_WARN("ViewportGeometry::intersectRayWithPlane: non-finite ray or plane");
         return false;
     }
     const float directionLength = ray.direction.length();
     if (directionLength < AXIS_EPSILON) {
-        RCBN_WARN("ViewportGeometry::axisDragAmount: ray direction is degenerate");
+        RCBN_WARN("ViewportGeometry::intersectRayWithPlane: ray direction is degenerate");
         return false;
     }
     const Vector3 direction = ray.direction / directionLength;
     const float denominator = Vector3::Dot(direction, planeNormal);
+    // 平行 / カメラ後方は通常操作でも起こる — 警告なし
     if (std::abs(denominator) < AXIS_EPSILON) {
-        RCBN_WARN("ViewportGeometry::axisDragAmount: ray is parallel to the drag plane");
         return false;
     }
     const float distance = Vector3::Dot(planePoint - ray.origin, planeNormal) / denominator;
     if (!std::isfinite(distance) || distance < 0.0f) {
-        RCBN_WARN("ViewportGeometry::axisDragAmount: ray does not hit the drag plane in front of the camera");
         return false;
     }
     hit = ray.origin + direction * distance;
@@ -314,6 +313,7 @@ ProjectedPoint projectWorldToScreen(
 
     ProjectedPoint result;
     result.visible = clipW > 0.0f;
+    result.depth = clipW;
     if (!result.visible) {
         return result;
     }
@@ -644,6 +644,112 @@ Vector3 additiveAxisResize(
     }
     setAxisComponent(result, axis, resized);
     return result;
+}
+
+// ---- 移動・回転ギズモ用 ----
+
+PlaneDragDelta planeDragDelta(
+    const Ray& startRay,
+    const Ray& currentRay,
+    const Vector3& planePoint,
+    const Vector3& planeNormal) {
+    PlaneDragDelta result;
+    if (!isFiniteVector(planePoint) || !isFiniteVector(planeNormal)) {
+        RCBN_WARN("ViewportGeometry::planeDragDelta: non-finite plane point or normal");
+        return result;
+    }
+    const float normalLength = planeNormal.length();
+    if (normalLength < AXIS_EPSILON) {
+        RCBN_WARN("ViewportGeometry::planeDragDelta: plane normal is degenerate");
+        return result;
+    }
+    Vector3 startHit, currentHit;
+    if (!intersectRayWithPlane(startRay, planePoint, planeNormal, startHit)) {
+        return result;
+    }
+    if (!intersectRayWithPlane(currentRay, planePoint, planeNormal, currentHit)) {
+        return result;
+    }
+    result.delta = currentHit - startHit;
+    result.valid = isFiniteVector(result.delta);
+    if (!result.valid) {
+        RCBN_WARN("ViewportGeometry::planeDragDelta: computed a non-finite delta");
+    }
+    return result;
+}
+
+RingAngle ringSignedAngle(
+    const Ray& currentRay,
+    const Vector3& ringCenter,
+    const Vector3& ringAxis,
+    const Vector3& referenceDir) {
+    RingAngle result;
+    if (!isFiniteVector(ringCenter) || !isFiniteVector(ringAxis) || !isFiniteVector(referenceDir)) {
+        RCBN_WARN("ViewportGeometry::ringSignedAngle: non-finite inputs");
+        return result;
+    }
+    const float axisLen = ringAxis.length();
+    if (axisLen < AXIS_EPSILON) {
+        RCBN_WARN("ViewportGeometry::ringSignedAngle: ring axis is degenerate");
+        return result;
+    }
+    const Vector3 axis = ringAxis / axisLen;
+
+    Vector3 hitPoint;
+    if (!intersectRayWithPlane(currentRay, ringCenter, axis, hitPoint)) {
+        return result;
+    }
+    Vector3 radial = hitPoint - ringCenter;
+    // 軸方向成分を除去
+    radial = radial - axis * Vector3::Dot(radial, axis);
+    const float radialLen = radial.length();
+    if (radialLen < AXIS_EPSILON) {
+        return result;
+    }
+    const Vector3 radialDir = radial / radialLen;
+
+    const float refLen = referenceDir.length();
+    if (refLen < AXIS_EPSILON) {
+        RCBN_WARN("ViewportGeometry::ringSignedAngle: referenceDir is degenerate");
+        return result;
+    }
+    const Vector3 ref = referenceDir / refLen;
+
+    float cosAngle = std::clamp(Vector3::Dot(ref, radialDir), -1.0f, 1.0f);
+    float angleRad = std::acos(cosAngle);
+
+    // 符号: 軸の右手系が正（ref × radialDir の軸方向成分で判定）
+    Vector3 cross = Vector3::Cross(ref, radialDir);
+    if (Vector3::Dot(cross, axis) < 0.0f) {
+        angleRad = -angleRad;
+    }
+
+    result.angleDegrees = angleRad * 180.0f / 3.14159265f;
+    result.valid = std::isfinite(result.angleDegrees);
+    if (!result.valid) {
+        RCBN_WARN("ViewportGeometry::ringSignedAngle: computed a non-finite angle");
+    }
+    return result;
+}
+
+float gizmoWorldLength(float gizmoSize, float clipW, const Vector2& viewportSize) {
+    // FOV 45度 → tan(22.5°) = sqrt(2) - 1
+    constexpr float TAN_HALF_FOV = 0.41421356f;
+    if (!std::isfinite(gizmoSize) || gizmoSize <= 0.0f) {
+        RCBN_WARN("ViewportGeometry::gizmoWorldLength: gizmoSize must be finite and positive");
+        return 0.0f;
+    }
+    if (!std::isfinite(viewportSize.x) || !std::isfinite(viewportSize.y) ||
+        viewportSize.x <= 0.0f || viewportSize.y <= 0.0f) {
+        RCBN_WARN("ViewportGeometry::gizmoWorldLength: viewport size must be finite and positive");
+        return 0.0f;
+    }
+    // カメラ後方や非有限の深度は、中心が画面に出ない通常の状況。呼び出し側が非表示にする。
+    if (!std::isfinite(clipW) || clipW <= 0.0f) {
+        return 0.0f;
+    }
+    const float longSide = (std::max)(viewportSize.x, viewportSize.y);
+    return longSide * gizmoSize * clipW * TAN_HALF_FOV / viewportSize.y;
 }
 
 } // namespace ViewportGeometry

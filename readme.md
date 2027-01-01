@@ -168,7 +168,7 @@ v2.0では、さらに面白い要素、いろいろなインスタンス、
 - Luau
 - stb_image
 - cgltf
-- ImGui & ImGuizmo
+- ImGui
 - YAML(yaml-cpp)
 - miniaudio
 - Signalsmith Stretch & Signalsmith Linear

@@ -88,7 +88,7 @@ C++23 製、Windows向け自作ゲームエンジン。物理・スクリプト�
 
 ## 8. エディター
 
-ImGui + ImGuizmo ベースの統合エディター（[EditorManager](Editor/EditorManager.md)）
+ImGui ベースの統合エディター（[EditorManager](Editor/EditorManager.md)）
 
 | パネル | 機能 |
 |---|---|
@@ -120,7 +120,7 @@ ImGui + ImGuizmo ベースの統合エディター（[EditorManager](Editor/Edit
 | 言語 | C++23, Luau |
 | グラフィックス | SDL GPU |
 | 物理 | Box3D |
-| UI | ImGui, ImGuizmo |
+| UI | ImGui |
 | オーディオ | miniaudio |
 | データ | YAML-cpp |
 | アセット | stb_image, cgltf |

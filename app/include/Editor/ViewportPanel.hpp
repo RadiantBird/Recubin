@@ -1,5 +1,8 @@
 #pragma once
 #include <Editor/EditorPanel.hpp>
+#include <Editor/GizmoTypes.hpp>
+#include <Editor/MoveGizmo.hpp>
+#include <Editor/RotateGizmo.hpp>
 #include <Editor/ResizeGizmo.hpp>
 #include <Editor/ViewportGeometry.hpp>
 #include <Editor/ViewportSceneRenderer.hpp>
@@ -24,7 +27,6 @@ struct GuiEditState {
     bool snap   = true;   // ドラッグ時の吸着（Alt押下中は一時的に無効）
 };
 #include <include/imgui/imgui.h>
-#include <include/imgui/ImGuizmo.h>
 #include <Instances/Instance.hpp>
 #include <Instances/Workspace.hpp>
 #include <Math/Matrix4.hpp>
@@ -35,6 +37,7 @@ struct GuiEditState {
 #include <Editor/CommandHistory.hpp>
 #include <Editor/GuiSnap.hpp>
 #include <Core/ScreenGuiLayout.hpp>
+#include <string>
 #include <vector>
 
 // ===================================================
@@ -44,9 +47,9 @@ class ViewportPanel : public EditorPanel {
 public:
     enum class MultiResizeMode { Individual, GroupScale };
     // ギズモ操作モード
-    ImGuizmo::OPERATION gizmoOp = ImGuizmo::TRANSLATE;
-    ImGuizmo::MODE gizmoMode = ImGuizmo::WORLD;  // Ctrl+L でワールド/ローカルをトグル
-    bool selectOnly = false;  // true のとき ImGuizmo を描画しない
+    GizmoOperation gizmoOp   = GizmoOperation::Move;
+    GizmoSpace     gizmoMode = GizmoSpace::World;  // Ctrl+L でワールド/ローカルをトグル
+    bool selectOnly = false;  // true のときギズモを描画しない
     bool toolNone   = false;  // true のとき無操作（選択変更もドラッグもしない、カメラ操作のみ）
 
     Instance** selectedInstance  = nullptr;  // SceneHierarchyPanel と共有（Primary）
@@ -115,7 +118,6 @@ public:
     Vector2 m_guiResizeBeforeSize;
 
     // ギズモ / フリードラッグ undo 用状態
-    bool m_wasUsingGizmo = false;
     bool m_wasDraggingSelected = false; // 前フレームの m_isDraggingSelected（同一フレーム内更新の影響を受けない値）
     std::vector<MultiGizmoCommand::Entry> m_gizmoEntries;
     std::vector<MultiGizmoCommand::Entry> m_freeDragEntries;
@@ -124,14 +126,25 @@ public:
     Vector3 m_scaleBeforeSize;
     Vector3 m_scaleBeforeWorldPos;
     ResizeGizmo m_resizeGizmo;
-
-    // 複数選択 ROTATE: ドラッグ中の回転中心とギズモ回転状態
-    Vector3 m_multiRotatePivot;
-    Quaternion m_multiRotateGizmoStartRot;
-    Quaternion m_multiRotateGizmoCurRot;
-    bool m_multiRotatePivotActive = false;
+    MoveGizmo m_moveGizmo;
+    RotateGizmo m_rotateGizmo;
     Vector3 m_multiScalePivot;
     bool m_multiScalePivotActive = false;
+
+    // 移動・回転ドラッグの開始時状態。適用は毎フレーム「開始時の姿勢 + 累計」で行う。
+    struct GizmoDragTarget {
+        std::shared_ptr<Spatial> target;
+        CFrame startWorld;
+    };
+    std::vector<GizmoDragTarget> m_gizmoDragTargets;
+    Instance* m_gizmoDragOwner = nullptr;          // 開始時の primary
+    std::vector<Instance*> m_gizmoDragSelection;   // 開始時の複数選択
+    GizmoOperation m_gizmoDragOperation = GizmoOperation::Move;
+    Vector3 m_gizmoDragCenter;                     // 開始時のギズモ中心
+    Vector3 m_gizmoAppliedDelta;                   // 最後に適用した移動量
+    float m_gizmoAppliedAngle = 0.0f;              // 最後に適用した回転角（度）
+    bool m_gizmoHasApplied = false;
+    std::string m_gizmoLabel;
 
     // Tab キー長押し中のみ有効な移動ピボット（ギズモをマウス位置へ持ってくる。離すと解除）
     bool m_pivotActive = false;
@@ -176,9 +189,9 @@ public:
     // ---- ツールモード状態クエリ ----
     bool isNoToolMode()      const { return toolNone; }
     bool isSelectMode()      const { return !toolNone && selectOnly; }
-    bool isMoveMode()        const { return !toolNone && !selectOnly && gizmoOp == ImGuizmo::TRANSLATE; }
-    bool isResizeMode()      const { return !toolNone && !selectOnly && gizmoOp == ImGuizmo::SCALE; }
-    bool isRotateMode()      const { return !toolNone && !selectOnly && gizmoOp == ImGuizmo::ROTATE; }
+    bool isMoveMode()        const { return !toolNone && !selectOnly && gizmoOp == GizmoOperation::Move; }
+    bool isResizeMode()      const { return !toolNone && !selectOnly && gizmoOp == GizmoOperation::Resize; }
+    bool isRotateMode()      const { return !toolNone && !selectOnly && gizmoOp == GizmoOperation::Rotate; }
     bool isGizmoMode()       const { return isMoveMode() || isResizeMode() || isRotateMode(); }
     bool hasMultiSelection() const { return selectedInstances && selectedInstances->size() > 1; }
 
@@ -240,6 +253,8 @@ private:
     void updateBoxSelection(const ViewportLayout& layout);
     void drawFocusBorder();
     void updateGizmo(const ViewportLayout& layout);
+    void updateMoveGizmo(const ViewportLayout& layout);
+    void updateRotateGizmo(const ViewportLayout& layout);
     void updateResizeGizmo(const ViewportLayout& layout);
     void drawHoverHighlight(const ViewportLayout& layout);
     void updateFreeDrag(const ViewportLayout& layout);
@@ -251,13 +266,26 @@ private:
 
     ViewportGeometry::Ray makeMouseRay(const ViewportLayout& layout) const;
     Matrix4 viewportViewProjection(const ViewportLayout& layout) const;
+    GizmoView makeGizmoView(const ViewportLayout& layout) const;
     bool isGizmoInteractionActive() const;
     bool isPointerOverGizmo(const ViewportLayout& layout);
+    bool canBeginGizmoDrag(const ViewportLayout& layout) const;
+    bool configureMoveGizmo(const ViewportLayout& layout);
+    bool configureRotateGizmo(const ViewportLayout& layout);
     bool configureResizeGizmo(const ViewportLayout& layout);
+    // 移動・回転ギズモの中心と軸。表示できない対象なら false。
+    bool gizmoFrame(bool rotate, Vector3& center, Quaternion& rotation) const;
+    void beginGizmoDrag(Instance* inst);
+    bool gizmoDragSelectionChanged() const;
+    void applyMoveDrag(const Vector3& requestedDelta);
+    void applyRotateDrag(const Quaternion& rotation, float angleDegrees);
+    Vector3 fitGizmoCenter(const Vector3& currentCenter, const Vector3& desiredCenter, Instance& inst) const;
+    void finishGizmoDrag();
+    void cancelGizmoDrag();
+    std::string resizeDragLabel() const;
     void clearOrHideResizeGizmo();
     void captureGizmoUndoEntries(Instance* inst);
     void recordGizmoUndo();
-    void finishResizeGizmoDrag();
     void applyResizeDrag(Instance* inst, Spatial& spatial, const ResizeGizmo::DragResult& drag);
     void applyCollisionFit(Instance& inst);
     ViewportGeometry::WorldAabb collectResizeWorldAabb(Instance& inst, Spatial& spatial) const;

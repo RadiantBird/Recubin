@@ -113,7 +113,7 @@ hierarchyPanel->m_clipboard
 
 ## 依存関係
 
-- ImGui, ImGuizmo
+- ImGui
 - `ConsolePanel`, `SceneHierarchyPanel`, `PropertiesPanel`, `ContentBrowserPanel`, `ViewportPanel`
 - `ProfilerPanel`, `FrameProfiler`
 - `CommandHistory`, `ViewportFocusManager`

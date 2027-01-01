@@ -334,6 +334,10 @@ constexpr std::array<Entry, static_cast<size_t>(LocKey::Count)> kTable = { {
     { "ローカル",            "Local" },
     { "ギズモの軸: ワールド/ローカル切替 (Ctrl+L)", "Gizmo axis: toggle World/Local (Ctrl+L)" },
 
+    // ---- ViewportPanel: ギズモ数値ラベル ----
+    { "サイズ", "Size" },
+    { "画面",   "Screen" },
+
     // ---- PropertiesPanel: 複数選択時の一括編集 ----
     { "(不明)",              "(Unknown)" },
     { "%d 個を選択中",         "%d items selected" },
