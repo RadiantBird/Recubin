@@ -224,6 +224,7 @@ private:
 
     ViewportLayout renderLayoutAndScene();
     ViewportImage renderScene(const ViewportRenderDesc& request);
+    void refreshViewportScene();
     void updateViewportFocus();
     void updateOwnCameraInput();
     void endOwnCameraDrag();
@@ -282,8 +283,13 @@ private:
     void finishGizmoDrag();
     void cancelGizmoDrag();
     std::string resizeDragLabel() const;
+    void clearOrHideResizeGizmo();
     void captureGizmoUndoEntries(Instance* inst);
     void recordGizmoUndo();
     void applyResizeDrag(Instance* inst, Spatial& spatial, const ResizeGizmo::DragResult& drag);
+    void applyCollisionFit(Instance& inst);
     ViewportGeometry::WorldAabb collectResizeWorldAabb(Instance& inst, Spatial& spatial) const;
+
+    ViewportRenderDesc m_lastSceneRequest;
+    bool m_hasLastSceneRequest = false;
 };

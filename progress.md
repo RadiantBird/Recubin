@@ -1839,3 +1839,9 @@
 - `RecubinTest` がビルドできるよう、`NetworkManagerTestAccess` を匿名名前空間の外へ出した。これは NAT 回帰の既存不具合で、ギズモ本体の変更ではない。
 - Windows/MSVC Release の Recubin / RecubinEngine / RecubinTest ビルド、`--gizmo-regression`、`--viewport-helper-regression`、`--gui-viewport-edit-regression`、`--studio-editor-camera-regression`、`git diff --check` が成功。
 - Studio 実画面での見た目、複数選択、Model、Attachment、SurfaceMark、Undo、副ビューポートは未確認。全回帰は未実施。
+
+## 2027-01-02 衝突リサイズ後のギズモ／ゴースト残留
+
+- 原因: Resize は Size 更新後に Collision Fit を適用せず、適用後も面ハンドルを置き直していなかった。シーン画像はギズモより先に描かれるため、フィットやリサイズでキューブが動いても選択アウトラインが旧位置に残る。ドラッグ中の configure 失敗では古いハンドルを残していた。
+- Resize 適用後に現行境界で `fitCollision` し、ハンドル再配置とシーン再描画を行う。configure 失敗時はドラッグを維持したままハンドルを隠す。Select の自由ドラッグ後もシーンを再描画する。
+- `--viewport-helper-regression` にリサイズ後フィットとハンドル非表示の試験を追加。MSVC / xmake がこの環境に無いため、製品ビルドと回帰実行は未実施。`git diff --check` は実施。

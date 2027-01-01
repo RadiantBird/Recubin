@@ -197,6 +197,9 @@ void ViewportPanel::onRender() {
             FrameProfiler::Scope freeDrag("ui.viewportFreeDrag");
             updateFreeDrag(layout);
         }
+        if (isSelectMode() && m_isDraggingSelected) {
+            refreshViewportScene();
+        }
         handlePivotShortcut(layout);
     }
     if (!m_noSignal) handleFocusShortcut();
@@ -297,6 +300,8 @@ ViewportPanel::ViewportLayout ViewportPanel::renderLayoutAndScene() {
     sceneRequest.renderPhysicsDebug   = showPhysicsDebug;
     sceneRequest.renderRenderingDebug = showRenderingDebug;
     sceneRequest.isFocused            = isViewportFocused;
+    m_lastSceneRequest = sceneRequest;
+    m_hasLastSceneRequest = !m_noSignal;
     const ViewportImage image = m_noSignal ? ViewportImage{} : renderScene(sceneRequest);
 
     // パネルの画面座標原点（タイトルバー分を除いた正確な左上）
@@ -384,6 +389,15 @@ ViewportPanel::ViewportImage ViewportPanel::renderScene(const ViewportRenderDesc
     }
 
     return {};
+}
+
+void ViewportPanel::refreshViewportScene() {
+    if (!m_hasLastSceneRequest || m_noSignal || !m_sceneRenderer) {
+        return;
+    }
+    m_lastSceneRequest.primarySelection = selectedInstance ? *selectedInstance : nullptr;
+    m_lastSceneRequest.selectionTargets = selectedInstances;
+    renderScene(m_lastSceneRequest);
 }
 
 void ViewportPanel::updateViewportFocus() {
@@ -637,19 +651,23 @@ bool ViewportPanel::configureRotateGizmo(const ViewportLayout& layout) {
     return m_rotateGizmo.configure(center, rotation, user->gizmoSize, makeGizmoView(layout));
 }
 
+void ViewportPanel::clearOrHideResizeGizmo() {
+    if (m_resizeGizmo.isDragging()) {
+        m_resizeGizmo.hideHandles();
+        return;
+    }
+    m_resizeGizmo.clear();
+}
+
 bool ViewportPanel::configureResizeGizmo(const ViewportLayout& layout) {
     if (!isResizeMode() || !selectedInstance || !*selectedInstance || !user) {
-        if (!m_resizeGizmo.isDragging()) {
-            m_resizeGizmo.clear();
-        }
+        clearOrHideResizeGizmo();
         return false;
     }
 
     Instance* inst = *selectedInstance;
     if (ViewportSceneQueries::isLockedBaseCube(inst) || inst->IsA("Model") || !inst->IsA("Spatial")) {
-        if (!m_resizeGizmo.isDragging()) {
-            m_resizeGizmo.clear();
-        }
+        clearOrHideResizeGizmo();
         return false;
     }
 
@@ -659,9 +677,7 @@ bool ViewportPanel::configureResizeGizmo(const ViewportLayout& layout) {
         if (inst->IsA("BaseCube") || inst->IsA("SurfaceMark")) {
             RCBN_WARN("ViewportPanel::configureResizeGizmo: resize target size is not positive");
         }
-        if (!m_resizeGizmo.isDragging()) {
-            m_resizeGizmo.clear();
-        }
+        clearOrHideResizeGizmo();
         return false;
     }
 
@@ -676,9 +692,7 @@ bool ViewportPanel::configureResizeGizmo(const ViewportLayout& layout) {
         const ViewportGeometry::WorldAabb aabb = collectResizeWorldAabb(*inst, *spatial);
         if (!aabb.valid) {
             RCBN_WARN("ViewportPanel::configureResizeGizmo: world AABB is invalid");
-            if (!m_resizeGizmo.isDragging()) {
-                m_resizeGizmo.clear();
-            }
+            clearOrHideResizeGizmo();
             return false;
         }
         return m_resizeGizmo.configureWorld(
@@ -1639,16 +1653,25 @@ void ViewportPanel::updateResizeGizmo(const ViewportLayout& layout) {
         }
     }
 
+    bool resizedThisFrame = false;
     if (m_resizeGizmo.isDragging() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         const ResizeGizmo::DragResult drag = m_resizeGizmo.updateDrag(makeMouseRay(layout));
         if (drag.valid) {
             applyResizeDrag(inst, *spatial, drag);
+            resizedThisFrame = true;
         }
     }
 
     if (m_resizeGizmo.isDragging() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         finishGizmoDrag();
         configureResizeGizmo(layout);
+    } else if (resizedThisFrame) {
+        // 衝突フィットで位置が変わったあとも、ハンドルを実キューブへ置き直す
+        configureResizeGizmo(layout);
+    }
+
+    if (resizedThisFrame) {
+        refreshViewportScene();
     }
 
     if (m_resizeGizmo.isConfigured()) {
@@ -1756,6 +1779,7 @@ void ViewportPanel::applyResizeDrag(
             ViewportGeometry::applyEditorWorldCFrame(
                 *bc, CFrame(targetWorld, oldWorld.Rotation));
             bc->setSize(targetSize);
+            applyCollisionFit(*bc);
         }
         return;
     }
@@ -1780,6 +1804,39 @@ void ViewportPanel::applyResizeDrag(
         spatial.Size = newSize;
         Spatial::notifyBoundsChanged(); // Sizeの直接書き込み(空間インデックスの無効化)
     }
+    applyCollisionFit(*inst);
+}
+
+void ViewportPanel::applyCollisionFit(Instance& inst) {
+    if (!collisionFit) {
+        return;
+    }
+    if (!workspace) {
+        RCBN_WARN("ViewportPanel::applyCollisionFit: workspace is null");
+        return;
+    }
+    if (!inst.IsA("Spatial")) {
+        RCBN_WARN("ViewportPanel::applyCollisionFit: target is not Spatial");
+        return;
+    }
+
+    Spatial& spatial = static_cast<Spatial&>(inst);
+    const ViewportSceneQueries::MovementBounds bounds =
+        ViewportSceneQueries::computeMovementBounds(inst);
+    if (!bounds.valid) {
+        RCBN_WARN("ViewportPanel::applyCollisionFit: movement bounds are invalid");
+        return;
+    }
+
+    const Vector3 fittedCenter = ViewportSceneQueries::fitCollision(
+        *workspace, bounds.center, bounds, inst);
+    const Vector3 delta = fittedCenter - bounds.center;
+    if (delta.length() <= 1e-5f) {
+        return;
+    }
+    ViewportGeometry::applyEditorWorldCFrame(
+        spatial,
+        CFrame(spatial.getWorldPosition() + delta, spatial.getWorldCFrame().Rotation));
 }
 
 void ViewportPanel::drawHoverHighlight(const ViewportLayout& layout) {
