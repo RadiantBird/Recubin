@@ -232,6 +232,10 @@ void User::setFreeCameraFrom(const ::Camera& source) {
 void User::recoverFreeCameraWorkspace() {
     if (m_controlMode != ControlMode::Free || !FreeCamera || !Camera) return;
     if (FreeCamera->getReferencedWorkspace()) return;
+    // Clear 済みの空参照は、User.Camera から埋め直さない。
+    if (FreeCamera->WorkspacePath.empty() && FreeCamera->hasAssignedWorkspaceReference()) {
+        return;
+    }
     Workspace* workspace = Camera->getReferencedWorkspace();
     if (!workspace) return;
     FreeCamera->WorkspacePath = Camera->WorkspacePath;
