@@ -3,7 +3,7 @@
 `include/Editor/ViewportPanel.hpp`
 
 3D シーンをパネル専用の SDL GPU カラーテクスチャに描画して ImGui 内に表示し、選択、Terrain 編集、Weld、
-ImGuizmo 操作、自由ドラッグなどのビューポート操作を統括するパネル。
+移動・回転の ImGuizmo、面ハンドル Resize、自由ドラッグなどのビューポート操作を統括するパネル。
 
 ## 構成
 
@@ -105,9 +105,21 @@ UI やシーンツリーに依存しない幾何計算を提供する。
 - ワールド座標から親 Spatial のローカル位置・回転への変換
 - ワールド座標の画面投影
 - 回転済み OBB を含む `WorldAabb` の集約
-- ImGuizmoの係数差をワールド単位へ変換する加算Resize
+- LOCAL / WORLD の面ハンドル中心
+- 掴んだ軸方向の stud ドラッグ量
+- WORLD 軸から最も平行なローカル軸への対応（同点は X, Y, Z の順）
+- 軸方向 stud 差分の加算 Resize（最小 Size 0.05 と絶対 Snap）
+- 反対面を固定する `fixedFaceResizeOrigin`
 
 結果は `Ray`、`ObbRayHit`、`ProjectedPoint`、`WorldAabb` の値型で返す。
+
+### ResizeGizmo
+
+`include/Editor/ResizeGizmo.hpp` / `src/Editor/ResizeGizmo.cpp`
+
+Resize 専用の面ハンドルギズモ。6 面の中央にハンドルを置き、画面ピクセル半径で描く。
+中心の均一スケールハンドルは持たない。LOCAL は対象ボリュームの面、WORLD はワールド AABB の面を使う。
+ヒットテスト、描画、ドラッグ状態を持ち、ドラッグ中は開始レイからの軸方向移動量を返す。
 
 ### ViewportSceneQueries
 
@@ -148,14 +160,25 @@ screen-space outlineとして合成する。選択はcyan 2px、通常ホバー�
 mesh edgeの直接描画は使用しない。mask再描画時だけ小さなdepth offsetを使うため、同一表面の深度量子化差による
 内部の穴やZ-fightingを防ぐ。Highlightインスタンス自身のFillColor設定には影響しない。
 
-Resizeは初期Sizeへの倍率ではなく、単位スケール行列から得た係数差をワールド単位として加算する。
+Resize は ImGuizmo の `SCALE` を使わず、`ResizeGizmo` の面ハンドルを使う。移動と回転は ImGuizmo のままである。
+ハンドルは 6 面の中央にあり、掴んだ面を軸方向へ動かす。Size 変化は倍率ではなく、開始時からの軸方向移動量を
+stud として加算する。反対面は `fixedFaceResizeOrigin()` で固定する。最小 Size は 0.05。
+Resize Snap 有効時は、加算後の絶対 Size を指定刻みへ丸める。
+単一選択の LOCAL では対象のローカル面にハンドルを置く。SurfaceMark は volume 中心を基準にし、
+`localCenterFactor = (0,0,-0.5)` を使う。単一選択の WORLD ではワールド AABB の面にハンドルを置き、
+掴んだワールド軸に最も平行なローカル軸へ割り当てる。未回転なら LOCAL と同じ結果になる。
+複数選択は共有ローカル軸が無いので、Ctrl+L に関係なく WORLD の集合 AABB ハンドルを使う。
+Model 選択時は Resize ギズモを出さない。ハンドル上のクリックは選択変更に使わず、クリック時点の
+マウス位置でヒットを再計算する。ドラッグ終了時に既存の `MultiGizmoCommand` を 1 回記録する。
 複数のBaseCubeを選択したResizeでは、Resize横の常設▼メニューからIndividual（同じstud差分を
 各Cubeへ適用）とGroup Scale（集合AABB中心を固定ピボットにしたワールド軸スケール）を切り替える。
-Group Scaleの倍率スナップは倍率の差分を指定刻みへ丸め、各Cubeの回転を維持する。
+Group Scaleは開始時 AABB の反対面固定で面を動かし、新しい軸長 / 開始時軸長を倍率にする。
+倍率スナップは倍率の差分を指定刻みへ丸め、各Cubeの回転を維持する。
 両モードともドラッグ開始時の集合AABB中心をResize中の固定ピボットとして使用する。
-Individualでは各Cubeへ同じサイズ差分を適用し、反対面固定で位置を補正するため、
-サイズ変更後に集合中心が変化してもImGuizmoの基準点は移動しない。
-`User::gizmoSize`は既定0.20で、シーンではなく`editor_settings.yaml`へ保存される。Primaryカメラ入力は
+Individualでは各Cubeへ同じサイズ差分を適用し、反対面固定で位置を補正する。
+Locked Cube は対象外である。
+移動・回転の `User::gizmoSize`は既定0.20で、シーンではなく`editor_settings.yaml`へ保存される。
+面ハンドルは画面ピクセル半径で描き、`gizmoSize` では変えない。Primaryカメラ入力は
 active Camera を対象にし、キーボードズームをフォーカス、ホイールズームを画像ホバーで個別に許可する。
 
 ## 公開ライフサイクル
@@ -169,4 +192,4 @@ active Camera を対象にし、キーボードズームをフォーカス、ホ
 - `EditorPanel`, ImGui, ImGuizmo, SDL GPU
 - `Renderer`, `User`, `Workspace`, `CommandHistory`
 - `ViewportFocusManager`
-- `ViewportGeometry`, `ViewportSceneQueries`
+- `ViewportGeometry`, `ViewportSceneQueries`, `ResizeGizmo`
