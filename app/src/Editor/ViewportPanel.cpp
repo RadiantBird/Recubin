@@ -3,13 +3,16 @@
 #include <Editor/ViewportFocusManager.hpp>
 #include <Editor/CommandHistory.hpp>
 #include <Editor/SceneHierarchyPanel.hpp>
+#include <Editor/GizmoDrawing.hpp>
+#include <Editor/Localization.hpp>
+#include <Editor/MoveGizmo.hpp>
 #include <Editor/ResizeGizmo.hpp>
+#include <Editor/RotateGizmo.hpp>
 #include <Editor/ViewportGeometry.hpp>
 #include <Editor/ViewportSceneQueries.hpp>
 #include <Math/Matrix4.hpp>
 #include <Util/FrameProfiler.hpp>
 #include <include/imgui/imgui.h>
-#include <include/imgui/ImGuizmo.h>
 #include <Instances/BaseCube.hpp>
 #include <Instances/Spatial.hpp>
 #include <Instances/System.hpp>
@@ -26,8 +29,6 @@
 #include <Core/SceneRuntime.hpp>
 #include <algorithm>
 #include <cmath>
-
-// NOTE: ImGuizmoは乗算でスケール処理を行っている
 
 // ===================================================
 //  ViewportPanel 実装
@@ -106,6 +107,8 @@ void ViewportPanel::onSceneWorkspaceChanged(Workspace* newWorkspace) {
         user->endExternalCameraDrag();
         m_ownCamDragging = false;
     }
+    // 旧シーンの対象を持つ Undo を新しい履歴へ残さない。
+    cancelGizmoDrag();
     workspace = newWorkspace;
     if (m_useOwnCamera) {
         m_ownWorkspace.reset();
@@ -154,19 +157,17 @@ void ViewportPanel::onRender() {
     if (!ImGui::Begin(title.c_str(), &isOpen,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         endOwnCameraDrag();
+        finishGizmoDrag();
         ImGui::PopStyleVar();
         ImGui::End();
         return;
     }
 
-    // ImGuizmoのグローバル状態(gContext)をビューポート毎に分離する
-    // (複数ビューポートが同一フレームでManipulate/IsUsingを呼んでも干渉しないように)
-    ImGuizmo::PushID(this);
-
     const ViewportLayout layout = renderLayoutAndScene();
     updateViewportFocus();
     if (m_noSignal) {
         endOwnCameraDrag();
+        finishGizmoDrag();
     } else {
         updateOwnCameraInput();
     }
@@ -175,6 +176,7 @@ void ViewportPanel::onRender() {
     if (m_noSignal) {
         drawFocusBorder();
     } else if (isGuiEditMode()) {
+        finishGizmoDrag();
         updateGuiEdit(layout);
         drawFocusBorder();
     } else {
@@ -199,7 +201,6 @@ void ViewportPanel::onRender() {
     }
     if (!m_noSignal) handleFocusShortcut();
 
-    ImGuizmo::PopID();
     ImGui::PopStyleVar();
     ImGui::End();
 }
@@ -475,11 +476,165 @@ Matrix4 ViewportPanel::viewportViewProjection(const ViewportLayout& layout) cons
     return proj * view;
 }
 
+GizmoView ViewportPanel::makeGizmoView(const ViewportLayout& layout) const {
+    GizmoView view;
+    view.viewProjection = viewportViewProjection(layout);
+    view.cameraPosition = camPos();
+    view.cameraForward = camForward();
+    view.viewportOrigin = Vector2(layout.contentOrigin.x, layout.contentOrigin.y);
+    view.viewportSize = Vector2(
+        static_cast<float>(layout.width),
+        static_cast<float>(layout.height));
+    return view;
+}
+
 bool ViewportPanel::isGizmoInteractionActive() const {
-    if (m_resizeGizmo.isDragging()) {
+    return m_moveGizmo.isDragging() || m_rotateGizmo.isDragging() || m_resizeGizmo.isDragging();
+}
+
+bool ViewportPanel::canBeginGizmoDrag(const ViewportLayout& layout) const {
+    const ImVec2 mousePosition = ImGui::GetMousePos();
+    return ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+        isHoveringViewport &&
+        layout.contains(mousePosition) &&
+        !ImGui::IsAnyItemActive() &&
+        !ImGui::IsAnyItemHovered();
+}
+
+namespace {
+
+const char* gizmoAxisName(int axis) {
+    if (axis == 0) {
+        return "X";
+    }
+    if (axis == 1) {
+        return "Y";
+    }
+    if (axis == 2) {
+        return "Z";
+    }
+    RCBN_WARN("ViewportPanel: gizmo axis must be 0, 1, or 2");
+    return "?";
+}
+
+bool gizmoTargetUsable(Instance* instance) {
+    return instance && !instance->Parent.expired() && instance->IsA("Spatial") &&
+        !ViewportSceneQueries::isLockedBaseCube(instance);
+}
+
+} // namespace
+
+// 移動・回転ギズモの中心と軸。従来の配置規則を維持する。
+bool ViewportPanel::gizmoFrame(bool rotate, Vector3& center, Quaternion& rotation) const {
+    if (!selectedInstance || !*selectedInstance || !(*selectedInstance)->IsA("Spatial")) {
+        return false;
+    }
+    Instance* inst = *selectedInstance;
+    Spatial* spatial = static_cast<Spatial*>(inst);
+    const bool local = gizmoMode == GizmoSpace::Local;
+
+    if (inst->IsA("Model")) {
+        const ViewportGeometry::WorldAabb aabb =
+            ViewportSceneQueries::computeDescendantWorldAabb(*inst);
+        center = aabb.valid
+            ? (aabb.minimum + aabb.maximum) * 0.5f
+            : spatial->getWorldPosition();
+        rotation = local ? spatial->getWorldCFrame().Rotation : Quaternion();
         return true;
     }
-    return ImGuizmo::IsUsing();
+
+    // 複数選択は集合の中心に置く。移動は LOCAL でもワールド軸、回転の LOCAL だけ primary の軸を使う。
+    if (hasMultiSelection()) {
+        ViewportGeometry::WorldAabb aabb;
+        for (Instance* other : *selectedInstances) {
+            if (!gizmoTargetUsable(other) || !other->IsA("BaseCube")) {
+                continue;
+            }
+            Spatial* selectedSpatial = static_cast<Spatial*>(other);
+            ViewportGeometry::accumulateWorldAabb(
+                aabb, selectedSpatial->getWorldCFrame(), selectedSpatial->Size);
+        }
+        center = aabb.valid
+            ? (aabb.minimum + aabb.maximum) * 0.5f
+            : spatial->getWorldPosition();
+        rotation = (rotate && local) ? spatial->getWorldCFrame().Rotation : Quaternion();
+        return true;
+    }
+
+    if (!rotate && m_pivotActive) {
+        center = m_pivotWorld;
+        rotation = local ? spatial->getWorldCFrame().Rotation : Quaternion();
+        return true;
+    }
+
+    center = spatial->getWorldPosition();
+    rotation = local ? spatial->getWorldCFrame().Rotation : Quaternion();
+    return true;
+}
+
+bool ViewportPanel::configureMoveGizmo(const ViewportLayout& layout) {
+    if (!isMoveMode() || !user) {
+        if (!m_moveGizmo.isDragging()) {
+            m_moveGizmo.clear();
+        }
+        return false;
+    }
+    if (selectedInstance && *selectedInstance &&
+        ViewportSceneQueries::isLockedBaseCube(*selectedInstance)) {
+        if (!m_moveGizmo.isDragging()) {
+            m_moveGizmo.clear();
+        }
+        return false;
+    }
+    Vector3 center;
+    Quaternion rotation;
+    if (!gizmoFrame(false, center, rotation)) {
+        if (!m_moveGizmo.isDragging()) {
+            m_moveGizmo.clear();
+        }
+        return false;
+    }
+    // ドラッグ中は開始時の中心と軸を使う。ギズモ自体は適用後の中心へ追従させる。
+    if (m_moveGizmo.isDragging()) {
+        center = m_gizmoDragCenter + m_moveGizmo.dragResult().delta;
+    }
+    return m_moveGizmo.configure(center, rotation, user->gizmoSize, makeGizmoView(layout));
+}
+
+bool ViewportPanel::configureRotateGizmo(const ViewportLayout& layout) {
+    if (!isRotateMode() || !user) {
+        if (!m_rotateGizmo.isDragging()) {
+            m_rotateGizmo.clear();
+        }
+        return false;
+    }
+    if (selectedInstance && *selectedInstance &&
+        ViewportSceneQueries::isLockedBaseCube(*selectedInstance)) {
+        if (!m_rotateGizmo.isDragging()) {
+            m_rotateGizmo.clear();
+        }
+        return false;
+    }
+    Vector3 center;
+    Quaternion rotation;
+    if (!gizmoFrame(true, center, rotation)) {
+        if (!m_rotateGizmo.isDragging()) {
+            m_rotateGizmo.clear();
+        }
+        return false;
+    }
+    if (m_rotateGizmo.isDragging()) {
+        // 回転中は中心を固定し、LOCAL のリングだけ対象と一緒に回す。
+        center = m_gizmoDragCenter;
+        if (gizmoMode == GizmoSpace::Local) {
+            rotation = m_rotateGizmo.dragResult().rotation * rotation;
+            if (!rotation.tryNormalize()) {
+                RCBN_WARN("ViewportPanel::configureRotateGizmo: rotated gizmo axes are invalid");
+                return false;
+            }
+        }
+    }
+    return m_rotateGizmo.configure(center, rotation, user->gizmoSize, makeGizmoView(layout));
 }
 
 bool ViewportPanel::configureResizeGizmo(const ViewportLayout& layout) {
@@ -516,7 +671,7 @@ bool ViewportPanel::configureResizeGizmo(const ViewportLayout& layout) {
         static_cast<float>(layout.width),
         static_cast<float>(layout.height));
     const Quaternion worldRotation = spatial->getWorldCFrame().Rotation;
-    const bool useWorldHandles = hasMultiSelection() || gizmoMode == ImGuizmo::WORLD;
+    const bool useWorldHandles = hasMultiSelection() || gizmoMode == GizmoSpace::World;
     if (useWorldHandles) {
         const ViewportGeometry::WorldAabb aabb = collectResizeWorldAabb(*inst, *spatial);
         if (!aabb.valid) {
@@ -547,12 +702,19 @@ bool ViewportPanel::isPointerOverGizmo(const ViewportLayout& layout) {
     if (!isGizmoMode()) {
         return false;
     }
+    const ImVec2 mousePosition = ImGui::GetMousePos();
+    const Vector2 mouseScreen(mousePosition.x, mousePosition.y);
+    // クリック選択はギズモ更新より先に走るので、現在の配置で判定し直す。
     if (isResizeMode()) {
         configureResizeGizmo(layout);
-        const ImVec2 mousePosition = ImGui::GetMousePos();
-        return m_resizeGizmo.isOver(Vector2(mousePosition.x, mousePosition.y));
+        return m_resizeGizmo.isOver(mouseScreen);
     }
-    return ImGuizmo::IsOver();
+    if (isMoveMode()) {
+        configureMoveGizmo(layout);
+        return m_moveGizmo.isOver(mouseScreen);
+    }
+    configureRotateGizmo(layout);
+    return m_rotateGizmo.isOver(mouseScreen);
 }
 
 ViewportGeometry::WorldAabb ViewportPanel::collectResizeWorldAabb(
@@ -592,8 +754,7 @@ void ViewportPanel::captureGizmoUndoEntries(Instance* inst) {
     std::vector<Instance*> targets = hasMultiSelection()
         ? *selectedInstances : std::vector<Instance*>{ inst };
     for (Instance* tgt : targets) {
-        if (tgt && !tgt->Parent.expired() && tgt->IsA("Spatial") &&
-                !ViewportSceneQueries::isLockedBaseCube(tgt)) {
+        if (gizmoTargetUsable(tgt)) {
             Spatial* sp = static_cast<Spatial*>(tgt);
             m_gizmoEntries.push_back({
                 std::static_pointer_cast<Spatial>(tgt->shared_from_this()),
@@ -605,24 +766,280 @@ void ViewportPanel::captureGizmoUndoEntries(Instance* inst) {
 
 void ViewportPanel::recordGizmoUndo() {
     if (m_history && !m_gizmoEntries.empty()) {
+        std::vector<MultiGizmoCommand::Entry> kept;
         for (auto& e : m_gizmoEntries) {
-            if (e.target && !e.target->Parent.expired()) {
-                e.after = { e.target->getPosition(), e.target->Size, e.target->getRotation() };
+            if (!e.target || e.target->Parent.expired()) {
+                continue;
             }
+            e.after = { e.target->getPosition(), e.target->Size, e.target->getRotation() };
+            kept.push_back(e);
         }
-        m_history->record(std::make_unique<MultiGizmoCommand>(std::move(m_gizmoEntries)));
+        if (!kept.empty()) {
+            m_history->record(std::make_unique<MultiGizmoCommand>(std::move(kept)));
+        }
     }
     m_gizmoEntries.clear();
 }
 
-void ViewportPanel::finishResizeGizmoDrag() {
-    if (!m_resizeGizmo.isDragging()) {
+void ViewportPanel::beginGizmoDrag(Instance* inst) {
+    m_gizmoDragTargets.clear();
+    m_gizmoDragSelection.clear();
+    m_gizmoDragOwner = inst;
+    m_gizmoAppliedDelta = Vector3();
+    m_gizmoAppliedAngle = 0.0f;
+    m_gizmoHasApplied = false;
+    m_gizmoLabel.clear();
+    if (!inst) {
+        RCBN_WARN("ViewportPanel::beginGizmoDrag: instance is null");
         return;
     }
-    m_multiScalePivotActive = false;
-    recordGizmoUndo();
+    if (selectedInstances) {
+        m_gizmoDragSelection = *selectedInstances;
+    }
+    captureGizmoUndoEntries(inst);
+    if (m_gizmoEntries.empty()) {
+        RCBN_WARN("ViewportPanel::beginGizmoDrag: no undo entries captured");
+    }
+
+    // Model は子孫ごと動くので、primary だけを開始姿勢として持つ。
+    std::vector<Instance*> targets = (hasMultiSelection() && !inst->IsA("Model"))
+        ? *selectedInstances : std::vector<Instance*>{ inst };
+    for (Instance* tgt : targets) {
+        if (!gizmoTargetUsable(tgt)) {
+            continue;
+        }
+        Spatial* spatial = static_cast<Spatial*>(tgt);
+        GizmoDragTarget entry;
+        entry.target = std::static_pointer_cast<Spatial>(tgt->shared_from_this());
+        entry.startWorld = spatial->getWorldCFrame();
+        m_gizmoDragTargets.push_back(entry);
+    }
+}
+
+bool ViewportPanel::gizmoDragSelectionChanged() const {
+    if (!selectedInstance || *selectedInstance != m_gizmoDragOwner) {
+        return true;
+    }
+    if (!selectedInstances) {
+        return !m_gizmoDragSelection.empty();
+    }
+    return *selectedInstances != m_gizmoDragSelection;
+}
+
+Vector3 ViewportPanel::fitGizmoCenter(
+        const Vector3& currentCenter,
+        const Vector3& desiredCenter,
+        Instance& inst) const {
+    if (!collisionFit || !workspace) {
+        return desiredCenter;
+    }
+    const ViewportSceneQueries::MovementBounds bounds =
+        ViewportSceneQueries::computeMovementBounds(inst);
+    if (!bounds.valid) {
+        return desiredCenter;
+    }
+    const float rx = std::abs(desiredCenter.x - currentCenter.x) > 1e-5f
+        ? ViewportSceneQueries::fitOnAxis(
+            *workspace, {desiredCenter.x, currentCenter.y, currentCenter.z}, bounds, inst, 0)
+        : currentCenter.x;
+    const float ry = std::abs(desiredCenter.y - currentCenter.y) > 1e-5f
+        ? ViewportSceneQueries::fitOnAxis(
+            *workspace, {rx, desiredCenter.y, currentCenter.z}, bounds, inst, 1)
+        : currentCenter.y;
+    const float rz = std::abs(desiredCenter.z - currentCenter.z) > 1e-5f
+        ? ViewportSceneQueries::fitOnAxis(
+            *workspace, {rx, ry, desiredCenter.z}, bounds, inst, 2)
+        : currentCenter.z;
+    return Vector3(rx, ry, rz);
+}
+
+void ViewportPanel::applyMoveDrag(const Vector3& requestedDelta) {
+    if (!m_gizmoDragOwner || m_gizmoDragTargets.empty()) {
+        RCBN_WARN("ViewportPanel::applyMoveDrag: drag targets are missing");
+        return;
+    }
+    const Vector3 deltaChange = requestedDelta - m_gizmoAppliedDelta;
+    if (m_gizmoHasApplied &&
+        std::abs(deltaChange.x) <= 1e-6f &&
+        std::abs(deltaChange.y) <= 1e-6f &&
+        std::abs(deltaChange.z) <= 1e-6f) {
+        return;
+    }
+
+    Instance* inst = m_gizmoDragOwner;
+    const bool modelTarget = inst->IsA("Model");
+    const bool multi = hasMultiSelection() && !modelTarget;
+    const bool pivot = m_pivotActive && !modelTarget;
+    // 単一選択の移動は Workspace が無いと適用しない（旧経路と同じ）。
+    if (!modelTarget && !multi && !pivot && !workspace) {
+        RCBN_WARN("ViewportPanel::applyMoveDrag: workspace is null");
+        return;
+    }
+    // 衝突フィットは Model と単一選択だけ。複数選択と Tab ピボットは従来どおり素通し。
+    const bool useFit = !multi && !pivot && workspace != nullptr;
+
+    Vector3 desiredCenter = m_gizmoDragCenter + requestedDelta;
+    if (useFit) {
+        Vector3 currentCenter = m_gizmoDragCenter + m_gizmoAppliedDelta;
+        if (modelTarget) {
+            const ViewportGeometry::WorldAabb aabb =
+                ViewportSceneQueries::computeDescendantWorldAabb(*inst);
+            if (aabb.valid) {
+                currentCenter = (aabb.minimum + aabb.maximum) * 0.5f;
+            }
+        } else if (inst->IsA("Spatial")) {
+            currentCenter = static_cast<Spatial*>(inst)->getWorldPosition();
+        }
+        desiredCenter = fitGizmoCenter(currentCenter, desiredCenter, *inst);
+    }
+    const Vector3 appliedDelta = desiredCenter - m_gizmoDragCenter;
+
+    for (const GizmoDragTarget& entry : m_gizmoDragTargets) {
+        if (!entry.target || entry.target->Parent.expired()) {
+            continue;
+        }
+        ViewportGeometry::applyEditorWorldCFrame(
+            *entry.target,
+            CFrame(entry.startWorld.Position + appliedDelta, entry.startWorld.Rotation));
+    }
+    if (pivot) {
+        m_pivotWorld = m_gizmoDragCenter + appliedDelta;
+    }
+    m_gizmoAppliedDelta = appliedDelta;
+    m_gizmoHasApplied = true;
+
+    const MoveGizmo::DragResult& drag = m_moveGizmo.dragResult();
+    if (drag.kind == MoveGizmo::HandleKind::Axis) {
+        const Vector3 axis = m_moveGizmo.axisDirection(drag.axis);
+        m_gizmoLabel = GizmoDrawing::formatAxisTranslate(
+            gizmoAxisName(drag.axis), Vector3::Dot(appliedDelta, axis));
+    } else {
+        const Vector3 first = m_moveGizmo.axisDirection(drag.axis);
+        const Vector3 second = m_moveGizmo.axisDirection(drag.secondAxis);
+        m_gizmoLabel = GizmoDrawing::formatPlaneTranslate(
+            gizmoAxisName(drag.axis), Vector3::Dot(appliedDelta, first),
+            gizmoAxisName(drag.secondAxis), Vector3::Dot(appliedDelta, second));
+    }
+}
+
+void ViewportPanel::applyRotateDrag(const Quaternion& rotation, float angleDegrees) {
+    if (!m_gizmoDragOwner || m_gizmoDragTargets.empty()) {
+        RCBN_WARN("ViewportPanel::applyRotateDrag: drag targets are missing");
+        return;
+    }
+    if (m_gizmoHasApplied && std::abs(angleDegrees - m_gizmoAppliedAngle) <= 1e-4f) {
+        return;
+    }
+    if (!rotation.isNormalized()) {
+        RCBN_WARN("ViewportPanel::applyRotateDrag: rotation is not normalized");
+        return;
+    }
+
+    for (const GizmoDragTarget& entry : m_gizmoDragTargets) {
+        if (!entry.target || entry.target->Parent.expired()) {
+            continue;
+        }
+        const Vector3 offset = entry.startWorld.Position - m_gizmoDragCenter;
+        const Vector3 newPosition = m_gizmoDragCenter + rotation.rotate(offset);
+        Quaternion newRotation = rotation * entry.startWorld.Rotation;
+        if (!newRotation.tryNormalize()) {
+            RCBN_WARN("ViewportPanel::applyRotateDrag: rotated target rotation is invalid");
+            continue;
+        }
+        ViewportGeometry::applyEditorWorldCFrame(
+            *entry.target, CFrame(newPosition, newRotation));
+    }
+    m_gizmoAppliedAngle = angleDegrees;
+    m_gizmoHasApplied = true;
+
+    const int ring = m_rotateGizmo.dragResult().ring;
+    const char* axisName = ring == RotateGizmo::SCREEN_RING
+        ? Loc::t(Loc::LocKey::GizmoLabelScreen)
+        : gizmoAxisName(ring);
+    m_gizmoLabel = GizmoDrawing::formatRotate(axisName, angleDegrees);
+}
+
+void ViewportPanel::finishGizmoDrag() {
+    const bool dragging = isGizmoInteractionActive();
+    if (!dragging && m_gizmoEntries.empty() && m_gizmoDragTargets.empty()) {
+        return;
+    }
+    if (dragging) {
+        recordGizmoUndo();
+    } else {
+        m_gizmoEntries.clear();
+    }
+    m_moveGizmo.endDrag();
+    m_rotateGizmo.endDrag();
     m_resizeGizmo.endDrag();
-    m_wasUsingGizmo = false;
+    m_multiScalePivotActive = false;
+    m_gizmoDragTargets.clear();
+    m_gizmoDragSelection.clear();
+    m_gizmoDragOwner = nullptr;
+    m_gizmoHasApplied = false;
+    m_gizmoLabel.clear();
+}
+
+void ViewportPanel::cancelGizmoDrag() {
+    m_moveGizmo.endDrag();
+    m_rotateGizmo.endDrag();
+    m_resizeGizmo.endDrag();
+    m_moveGizmo.clear();
+    m_rotateGizmo.clear();
+    m_resizeGizmo.clear();
+    m_multiScalePivotActive = false;
+    m_gizmoEntries.clear();
+    m_gizmoDragTargets.clear();
+    m_gizmoDragSelection.clear();
+    m_gizmoDragOwner = nullptr;
+    m_gizmoHasApplied = false;
+    m_gizmoLabel.clear();
+}
+
+std::string ViewportPanel::resizeDragLabel() const {
+    if (!m_resizeGizmo.isDragging() || !selectedInstance || !*selectedInstance) {
+        return {};
+    }
+    const ResizeGizmo::DragResult drag = m_resizeGizmo.dragResult();
+    if (!drag.active || !drag.valid) {
+        return {};
+    }
+    Instance* inst = *selectedInstance;
+    if (!inst->IsA("Spatial")) {
+        return {};
+    }
+    Spatial* spatial = static_cast<Spatial*>(inst);
+    const char* sizeLabel = Loc::t(Loc::LocKey::GizmoLabelSize);
+
+    if (hasMultiSelection()) {
+        if (multiResizeMode == MultiResizeMode::GroupScale) {
+            const ViewportGeometry::WorldAabb aabb = collectResizeWorldAabb(*inst, *spatial);
+            if (!aabb.valid) {
+                return {};
+            }
+            const float length = drag.axis == 0
+                ? aabb.maximum.x - aabb.minimum.x
+                : drag.axis == 1
+                    ? aabb.maximum.y - aabb.minimum.y
+                    : aabb.maximum.z - aabb.minimum.z;
+            return GizmoDrawing::formatResize(
+                gizmoAxisName(drag.axis),
+                length - m_resizeGizmo.startAabbAxisLength(),
+                sizeLabel,
+                length);
+        }
+        const float size = drag.axis == 0 ? spatial->Size.x
+            : drag.axis == 1 ? spatial->Size.y : spatial->Size.z;
+        const float before = drag.axis == 0 ? m_scaleBeforeSize.x
+            : drag.axis == 1 ? m_scaleBeforeSize.y : m_scaleBeforeSize.z;
+        return GizmoDrawing::formatResize(gizmoAxisName(drag.axis), size - before, sizeLabel, size);
+    }
+
+    const float size = drag.localAxis == 0 ? spatial->Size.x
+        : drag.localAxis == 1 ? spatial->Size.y : spatial->Size.z;
+    const float before = drag.localAxis == 0 ? m_scaleBeforeSize.x
+        : drag.localAxis == 1 ? m_scaleBeforeSize.y : m_scaleBeforeSize.z;
+    return GizmoDrawing::formatResize(gizmoAxisName(drag.localAxis), size - before, sizeLabel, size);
 }
 
 bool ViewportPanel::updateTerrainBrush(const ViewportLayout& layout) {
@@ -1007,329 +1424,175 @@ void ViewportPanel::drawFocusBorder() {
 }
 
 void ViewportPanel::updateGizmo(const ViewportLayout& layout) {
-    const int w = layout.width;
-    const int h = layout.height;
-    const ImVec2 contentOrigin = layout.contentOrigin;
+    if (isGizmoInteractionActive()) {
+        const bool toolChanged = !isGizmoMode() || gizmoOp != m_gizmoDragOperation;
+        const bool targetLost = !selectedInstance || !*selectedInstance ||
+            ViewportSceneQueries::isLockedBaseCube(*selectedInstance);
+        if (toolChanged || targetLost || gizmoDragSelectionChanged()) {
+            finishGizmoDrag();
+        }
+    }
+
     if (isGizmoMode() && selectedInstance && *selectedInstance && user &&
             !ViewportSceneQueries::isLockedBaseCube(*selectedInstance)) {
         Instance* inst = *selectedInstance;
 
         // ピボット自動解除: 対象・操作モードが変わったら Tab ピボットを無効化する
-        if (m_pivotActive && (m_pivotOwner != inst || m_pivotOp != (int)gizmoOp))
+        if (m_pivotActive && (m_pivotOwner != inst || m_pivotOp != static_cast<int>(gizmoOp))) {
             m_pivotActive = false;
-        // ホールド式: Tab を離したらピボット解除。ただしドラッグ中はギズモ行列が
-        // 途中で切り替わると delta 計算が破綻するため、ドラッグ終了まで維持する
-        if (m_pivotActive && !ImGui::IsKeyDown(ImGuiKey_Tab) && !isGizmoInteractionActive())
+        }
+        // ホールド式: Tab を離したらピボット解除。ドラッグ中は中心が途中で
+        // 切り替わると累計の基準がずれるため、ドラッグ終了まで維持する
+        if (m_pivotActive && !ImGui::IsKeyDown(ImGuiKey_Tab) && !isGizmoInteractionActive()) {
             m_pivotActive = false;
+        }
 
         if (isResizeMode()) {
+            if (m_moveGizmo.isDragging() || m_rotateGizmo.isDragging()) {
+                finishGizmoDrag();
+            }
+            m_moveGizmo.clear();
+            m_rotateGizmo.clear();
             updateResizeGizmo(layout);
             return;
         }
 
         if (m_resizeGizmo.isDragging()) {
-            finishResizeGizmoDrag();
+            finishGizmoDrag();
         }
         m_resizeGizmo.clear();
 
-        if (inst->IsA("Spatial")) {
-            Spatial* s = static_cast<Spatial*>(inst);
-            bool isModelTarget = inst->IsA("Model");
-
-            // Gizmo Undo: ドラッグ開始/終了を検知して MultiGizmoCommand を記録
-            bool isUsingGizmo = ImGuizmo::IsUsing();
-
-            // 複数選択の集合中心（TRANSLATE/ROTATE、Model 以外）
-            Vector3 multiCenter;
-            bool haveMultiCenter = false;
-            if (!isModelTarget && (gizmoOp == ImGuizmo::TRANSLATE || gizmoOp == ImGuizmo::ROTATE)
-                && hasMultiSelection()) {
-                ViewportGeometry::WorldAabb selectionAabb;
-                for (Instance* o : *selectedInstances) {
-                    if (o && !o->Parent.expired() && o->IsA("BaseCube") &&
-                            !ViewportSceneQueries::isLockedBaseCube(o)) {
-                        Spatial* selectedSpatial = static_cast<Spatial*>(o);
-                        ViewportGeometry::accumulateWorldAabb(
-                            selectionAabb,
-                            selectedSpatial->getWorldCFrame(),
-                            selectedSpatial->Size);
-                    }
-                }
-                multiCenter = selectionAabb.valid
-                    ? (selectionAabb.minimum + selectionAabb.maximum) * 0.5f
-                    : s->getWorldPosition();
-                haveMultiCenter = true;
+        if (isMoveMode()) {
+            if (m_rotateGizmo.isDragging()) {
+                finishGizmoDrag();
             }
+            m_rotateGizmo.clear();
+            updateMoveGizmo(layout);
+            return;
+        }
 
-            if (!m_wasUsingGizmo && isUsingGizmo) {
-                m_gizmoEntries.clear();
-                // 複数選択中は全対象をキャプチャ、単一なら primary のみ
-                std::vector<Instance*> targets = hasMultiSelection()
-                    ? *selectedInstances : std::vector<Instance*>{ inst };
-                for (Instance* tgt : targets) {
-                    if (tgt && !tgt->Parent.expired() && tgt->IsA("Spatial") &&
-                            !ViewportSceneQueries::isLockedBaseCube(tgt)) {
-                        Spatial* sp = static_cast<Spatial*>(tgt);
-                        m_gizmoEntries.push_back({
-                            std::static_pointer_cast<Spatial>(tgt->shared_from_this()),
-                            { sp->getPosition(), sp->Size, sp->getRotation() }, {}
-                        });
-                    }
-                }
-                if (gizmoOp == ImGuizmo::ROTATE && haveMultiCenter) {
-                    m_multiRotatePivot = multiCenter;
-                    m_multiRotateGizmoStartRot = (gizmoMode == ImGuizmo::LOCAL)
-                        ? s->getWorldCFrame().Rotation
-                        : Quaternion();
-                    m_multiRotateGizmoCurRot = m_multiRotateGizmoStartRot;
-                    m_multiRotatePivotActive = true;
-                }
-            }
-            if (m_wasUsingGizmo && !isUsingGizmo) {
-                m_multiRotatePivotActive = false;
-                if (m_history && !m_gizmoEntries.empty()) {
-                    for (auto& e : m_gizmoEntries) {
-                        if (e.target && !e.target->Parent.expired())
-                            e.after = { e.target->getPosition(), e.target->Size, e.target->getRotation() };
-                    }
-                    m_history->record(std::make_unique<MultiGizmoCommand>(std::move(m_gizmoEntries)));
-                    m_gizmoEntries.clear();
-                }
-            }
-            m_wasUsingGizmo = isUsingGizmo;
+        if (m_moveGizmo.isDragging()) {
+            finishGizmoDrag();
+        }
+        m_moveGizmo.clear();
+        updateRotateGizmo(layout);
+        return;
+    }
 
-            float aspect = (h > 0) ? (float)w / (float)h : 1.0f;
-            Matrix4 proj = Matrix4::Perspective(45.0f, aspect, 0.1f, 10000.0f);
-            Vector3 target = camPos() + camForward();
-            Matrix4 view   = Matrix4::LookAt(camPos(), target, camUp());
+    if (isGizmoInteractionActive()) {
+        finishGizmoDrag();
+    }
+    m_moveGizmo.clear();
+    m_rotateGizmo.clear();
+    m_resizeGizmo.clear();
+}
 
-            // Model のバウンディングボックス中心（TRANSLATE/ROTATE のピボットに使う）
-            ViewportGeometry::WorldAabb modelAabb;
-            Vector3 modelPivotCenter;
-            if (isModelTarget) {
-                modelAabb = ViewportSceneQueries::computeDescendantWorldAabb(*inst);
-                modelPivotCenter = modelAabb.valid
-                    ? (modelAabb.minimum + modelAabb.maximum) * 0.5f
-                    : s->getWorldPosition();
-            }
-            // ROTATE で使う Model の直前ワールド状態（Manipulate 呼び出し前に保存）
-            Vector3    modelOldWorldPos = isModelTarget ? s->getWorldPosition()          : Vector3();
-            Quaternion modelOldWorldRot = isModelTarget ? s->getWorldCFrame().Rotation   : Quaternion();
+void ViewportPanel::updateMoveGizmo(const ViewportLayout& layout) {
+    if (!selectedInstance || !*selectedInstance) {
+        RCBN_WARN("ViewportPanel::updateMoveGizmo: selection is missing");
+        finishGizmoDrag();
+        m_moveGizmo.clear();
+        return;
+    }
+    Instance* inst = *selectedInstance;
+    configureMoveGizmo(layout);
 
-            Matrix4 model;
-            if (isModelTarget) {
-                // Model: 位置・回転のみ（Sizeベースのスケールはかけない）
-                model = CFrame(modelPivotCenter, s->getWorldCFrame().Rotation).toMatrix4();
-            } else if (m_pivotActive && gizmoOp == ImGuizmo::TRANSLATE) {
-                // Tab ピボット: 位置=ピボット点、回転=Primaryのワールド回転、スケール=1
-                model = CFrame(m_pivotWorld, s->getWorldCFrame().Rotation).toMatrix4();
-            } else if (gizmoOp == ImGuizmo::TRANSLATE && haveMultiCenter) {
-                // 複数選択: 位置=集合中心、回転=単位、スケール=1
-                model = CFrame(multiCenter).toMatrix4();
-            } else if (gizmoOp == ImGuizmo::ROTATE && haveMultiCenter) {
-                // 複数選択: 位置=集合中心、回転=ギズモ状態
-                Vector3 pivot = m_multiRotatePivotActive ? m_multiRotatePivot : multiCenter;
-                Quaternion gizmoRot = m_multiRotatePivotActive
-                    ? m_multiRotateGizmoCurRot
-                    : ((gizmoMode == ImGuizmo::LOCAL) ? s->getWorldCFrame().Rotation : Quaternion());
-                model = CFrame(pivot, gizmoRot).toMatrix4();
-            } else if (inst->IsA("Attachment")) {
-                // Attachment は Spatial の Size がゼロなので、そのまま Scale を掛けると
-                // 単体選択時の ImGuizmo のモデル行列もゼロスケールになり表示されない。
-                model = s->getWorldCFrame().toMatrix4();
+    const ImVec2 mousePosition = ImGui::GetMousePos();
+    const Vector2 mouseScreen(mousePosition.x, mousePosition.y);
+    if (!m_moveGizmo.isDragging() && canBeginGizmoDrag(layout) && m_moveGizmo.isConfigured() &&
+            m_moveGizmo.isOver(mouseScreen)) {
+        if (m_moveGizmo.beginDrag(
+                mouseScreen, makeMouseRay(layout), snapTranslate, snapTranslateVal)) {
+            Vector3 center;
+            Quaternion rotation;
+            if (!gizmoFrame(false, center, rotation)) {
+                RCBN_WARN("ViewportPanel::updateMoveGizmo: gizmo frame is unavailable at drag start");
+                m_moveGizmo.endDrag();
             } else {
-                model = s->getWorldCFrame().toMatrix4() *
-                        Matrix4::Scale(s->Size.x, s->Size.y, s->Size.z);
-            }
-
-            ImGuizmo::SetOrthographic(false);
-            ImGuizmo::SetDrawlist();
-            ImGuizmo::SetGizmoSizeClipSpace(std::clamp(user->gizmoSize, 0.05f, 0.50f));
-
-            ImGuizmo::SetRect(contentOrigin.x, contentOrigin.y, (float)w, (float)h);
-
-            float snapArr[3]   = { snapTranslateVal, snapTranslateVal, snapTranslateVal };
-            float rotSnap[3]   = { snapRotateVal,    snapRotateVal,    snapRotateVal    };
-            const float* snap = nullptr;
-            if      (gizmoOp == ImGuizmo::TRANSLATE && snapTranslate) snap = snapArr;
-            else if (gizmoOp == ImGuizmo::ROTATE    && snapRotate)    snap = rotSnap;
-
-            if (ImGuizmo::Manipulate(view.m, proj.m, gizmoOp, gizmoMode,
-                                     model.m, nullptr, snap)) {
-                // モデル行列から TRS を分解
-                float sx = std::sqrt(model.m[0]*model.m[0] + model.m[1]*model.m[1] + model.m[2]*model.m[2]);
-                float sy = std::sqrt(model.m[4]*model.m[4] + model.m[5]*model.m[5] + model.m[6]*model.m[6]);
-                float sz = std::sqrt(model.m[8]*model.m[8] + model.m[9]*model.m[9] + model.m[10]*model.m[10]);
-                Vector3 newPos(model.m[12], model.m[13], model.m[14]);
-
-                // 正規化した回転行列からクォータニオンを抽出
-                float rotM[16] = {0};
-                if (sx > 1e-6f) { rotM[0]=model.m[0]/sx; rotM[1]=model.m[1]/sx; rotM[2]=model.m[2]/sx; }
-                if (sy > 1e-6f) { rotM[4]=model.m[4]/sy; rotM[5]=model.m[5]/sy; rotM[6]=model.m[6]/sy; }
-                if (sz > 1e-6f) { rotM[8]=model.m[8]/sz; rotM[9]=model.m[9]/sz; rotM[10]=model.m[10]/sz; }
-                rotM[15] = 1.0f;
-                Quaternion newRot = Quaternion::FromRotationMatrix(rotM);
-
-                if (isModelTarget && gizmoOp == ImGuizmo::TRANSLATE) {
-                    // Model: AABB中心（無ければ自身のワールド位置）からの delta を Position に加算
-                    Vector3 centerBefore = modelAabb.valid ? modelPivotCenter : s->getWorldPosition();
-                    Vector3 fittedCenter = newPos;
-                    const ViewportSceneQueries::MovementBounds bounds =
-                        ViewportSceneQueries::computeMovementBounds(*inst);
-                    if (collisionFit && workspace && bounds.valid) {
-                        float rx = std::abs(newPos.x - centerBefore.x) > 1e-5f
-                            ? ViewportSceneQueries::fitOnAxis(
-                                *workspace, {newPos.x, centerBefore.y, centerBefore.z}, bounds, *inst, 0)
-                            : centerBefore.x;
-                        float ry = std::abs(newPos.y - centerBefore.y) > 1e-5f
-                            ? ViewportSceneQueries::fitOnAxis(
-                                *workspace, {rx, newPos.y, centerBefore.z}, bounds, *inst, 1)
-                            : centerBefore.y;
-                        float rz = std::abs(newPos.z - centerBefore.z) > 1e-5f
-                            ? ViewportSceneQueries::fitOnAxis(
-                                *workspace, {rx, ry, newPos.z}, bounds, *inst, 2)
-                            : centerBefore.z;
-                        fittedCenter = Vector3(rx, ry, rz);
-                    }
-                    Vector3 delta        = fittedCenter - centerBefore;
-                    Vector3 newWorldPos  = s->getWorldPosition() + delta;
-                    ViewportGeometry::applyEditorWorldCFrame(
-                        *s, CFrame(newWorldPos, s->getWorldCFrame().Rotation));
-                } else if (isModelTarget && gizmoOp == ImGuizmo::ROTATE) {
-                    // Model: AABB中心（無ければ自身のワールド位置）を軸に回転を適用
-                    Quaternion rotDelta   = newRot * modelOldWorldRot.conjugate();
-                    Vector3    pivotCenter = modelAabb.valid ? modelPivotCenter : modelOldWorldPos;
-                    Vector3    newWorldPos = pivotCenter + rotDelta.rotate(modelOldWorldPos - pivotCenter);
-                    Quaternion newWorldRot = rotDelta * modelOldWorldRot;
-                    ViewportGeometry::applyEditorWorldCFrame(
-                        *s, CFrame(newWorldPos, newWorldRot));
-                } else if (m_pivotActive && gizmoOp == ImGuizmo::TRANSLATE) {
-                    // Tab ピボット経路: delta を全選択対象に適用（collisionFit は使わない）
-                    Vector3 delta = newPos - m_pivotWorld;
-                    std::vector<Instance*> targets = hasMultiSelection()
-                        ? *selectedInstances : std::vector<Instance*>{ inst };
-                    for (Instance* tgt : targets) {
-                        if (!tgt || tgt->Parent.expired() || !tgt->IsA("Spatial") ||
-                                ViewportSceneQueries::isLockedBaseCube(tgt)) continue;
-                        Spatial* tsp = static_cast<Spatial*>(tgt);
-                        Vector3 newWorld = tsp->getWorldPosition() + delta;
-                        ViewportGeometry::applyEditorWorldCFrame(
-                            *tsp, CFrame(newWorld, tsp->getWorldCFrame().Rotation));
-                    }
-                    m_pivotWorld = m_pivotWorld + delta;
-                } else if (gizmoOp == ImGuizmo::TRANSLATE && haveMultiCenter) {
-                    // 複数選択中心経路: 集合中心からの delta を全選択対象に適用（collisionFit は使わない）
-                    Vector3 delta = newPos - multiCenter;
-                    for (Instance* other : *selectedInstances) {
-                        if (!other || other->Parent.expired() || !other->IsA("Spatial") ||
-                                ViewportSceneQueries::isLockedBaseCube(other)) continue;
-                        Spatial* otherSpatial = static_cast<Spatial*>(other);
-                        Vector3 nw = otherSpatial->getWorldPosition() + delta;
-                        ViewportGeometry::applyEditorWorldCFrame(
-                            *otherSpatial,
-                            CFrame(nw, otherSpatial->getWorldCFrame().Rotation));
-                    }
-                } else if (gizmoOp == ImGuizmo::TRANSLATE && workspace) {
-                    // teleportTo 前のワールド座標を保存（複数選択の delta 計算用）
-                    Vector3 prevPrimaryWorld = s->getWorldPosition();
-
-                    // newPos はワールド座標
-                    if (collisionFit) {
-                        Vector3 prevWorld = prevPrimaryWorld;
-                        const ViewportSceneQueries::MovementBounds bounds =
-                            ViewportSceneQueries::computeMovementBounds(*inst);
-                        float rx = (std::abs(newPos.x - prevWorld.x) > 1e-5f)
-                                   ? ViewportSceneQueries::fitOnAxis(
-                                         *workspace, {newPos.x, prevWorld.y, prevWorld.z}, bounds, *inst, 0)
-                                   : prevWorld.x;
-                        float ry = (std::abs(newPos.y - prevWorld.y) > 1e-5f)
-                                   ? ViewportSceneQueries::fitOnAxis(
-                                         *workspace, {rx, newPos.y, prevWorld.z}, bounds, *inst, 1)
-                                   : prevWorld.y;
-                        float rz = (std::abs(newPos.z - prevWorld.z) > 1e-5f)
-                                   ? ViewportSceneQueries::fitOnAxis(
-                                         *workspace, {rx, ry, newPos.z}, bounds, *inst, 2)
-                                   : prevWorld.z;
-                        newPos = Vector3(rx, ry, rz);
-                    }
-                    // ワールド → ローカルに変換して設定
-                    ViewportGeometry::applyEditorWorldCFrame(
-                        *s, CFrame(newPos, s->getWorldCFrame().Rotation));
-
-                    // 複数選択: primary の delta を残りのオブジェクトに適用
-                    if (hasMultiSelection()) {
-                        Vector3 deltaWorld = s->getWorldPosition() - prevPrimaryWorld;
-                        for (Instance* other : *selectedInstances) {
-                            if (!other || other->Parent.expired() || other == inst ||
-                                    !other->IsA("Spatial") ||
-                                    ViewportSceneQueries::isLockedBaseCube(other)) continue;
-                            Spatial* otherSpatial = static_cast<Spatial*>(other);
-                            Vector3 nw = otherSpatial->getWorldPosition() + deltaWorld;
-                            ViewportGeometry::applyEditorWorldCFrame(
-                                *otherSpatial,
-                                CFrame(nw, otherSpatial->getWorldCFrame().Rotation));
-                        }
-                    }
-                } else if (gizmoOp == ImGuizmo::ROTATE && haveMultiCenter) {
-                    // 複数選択中心経路: 集合中心を軸に全選択 Spatial を回転
-                    if (m_gizmoEntries.empty()) {
-                        for (Instance* tgt : *selectedInstances) {
-                            if (tgt && !tgt->Parent.expired() && tgt->IsA("Spatial") &&
-                                    !ViewportSceneQueries::isLockedBaseCube(tgt)) {
-                                Spatial* sp = static_cast<Spatial*>(tgt);
-                                m_gizmoEntries.push_back({
-                                    std::static_pointer_cast<Spatial>(tgt->shared_from_this()),
-                                    { sp->getPosition(), sp->Size, sp->getRotation() }, {}
-                                });
-                            }
-                        }
-                        if (!m_multiRotatePivotActive) {
-                            m_multiRotatePivot = multiCenter;
-                            m_multiRotateGizmoStartRot = (gizmoMode == ImGuizmo::LOCAL)
-                                ? s->getWorldCFrame().Rotation
-                                : Quaternion();
-                            m_multiRotateGizmoCurRot = m_multiRotateGizmoStartRot;
-                            m_multiRotatePivotActive = true;
-                        }
-                    }
-                    Quaternion rotDelta = newRot * m_multiRotateGizmoStartRot.conjugate();
-                    Vector3 pivot = m_multiRotatePivotActive ? m_multiRotatePivot : multiCenter;
-                    for (auto& e : m_gizmoEntries) {
-                        if (!e.target || e.target->Parent.expired()) continue;
-                        CFrame localBefore(e.before.position, e.before.rotation);
-                        CFrame worldStart;
-                        if (auto* par = e.target->getCoordinateParent()) {
-                            worldStart = par->getWorldCFrame() * localBefore;
-                        } else {
-                            worldStart = localBefore;
-                        }
-                        Vector3 newWorldPos = pivot + rotDelta.rotate(worldStart.Position - pivot);
-                        Quaternion newWorldRot = rotDelta * worldStart.Rotation;
-                        ViewportGeometry::applyEditorWorldCFrame(
-                            *e.target, CFrame(newWorldPos, newWorldRot));
-                    }
-                    m_multiRotateGizmoCurRot = newRot;
-                } else if (gizmoOp == ImGuizmo::ROTATE) {
-                    // newRot はワールド回転 → ローカルに変換
-                    ViewportGeometry::applyEditorWorldCFrame(
-                        *s, CFrame(s->getWorldPosition(), newRot));
-                }
+                beginGizmoDrag(inst);
+                m_gizmoDragOperation = GizmoOperation::Move;
+                m_gizmoDragCenter = center;
             }
         }
-    } else {
-        if (m_resizeGizmo.isDragging()) {
-            finishResizeGizmoDrag();
+    }
+
+    if (m_moveGizmo.isDragging() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        const MoveGizmo::DragResult drag = m_moveGizmo.updateDrag(makeMouseRay(layout));
+        if (drag.valid) {
+            applyMoveDrag(drag.delta);
         }
-        if (!m_resizeGizmo.isDragging()) {
-            m_resizeGizmo.clear();
+    }
+
+    if (m_moveGizmo.isDragging() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        finishGizmoDrag();
+        configureMoveGizmo(layout);
+    }
+
+    if (m_moveGizmo.isConfigured()) {
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        if (!drawList) {
+            RCBN_WARN("ViewportPanel::updateMoveGizmo: window draw list is null");
+            return;
         }
+        m_moveGizmo.draw(*drawList, mouseScreen, m_gizmoLabel);
+    }
+}
+
+void ViewportPanel::updateRotateGizmo(const ViewportLayout& layout) {
+    if (!selectedInstance || !*selectedInstance) {
+        RCBN_WARN("ViewportPanel::updateRotateGizmo: selection is missing");
+        finishGizmoDrag();
+        m_rotateGizmo.clear();
+        return;
+    }
+    Instance* inst = *selectedInstance;
+    configureRotateGizmo(layout);
+
+    const ImVec2 mousePosition = ImGui::GetMousePos();
+    const Vector2 mouseScreen(mousePosition.x, mousePosition.y);
+    if (!m_rotateGizmo.isDragging() && canBeginGizmoDrag(layout) && m_rotateGizmo.isConfigured() &&
+            m_rotateGizmo.isOver(mouseScreen)) {
+        if (m_rotateGizmo.beginDrag(
+                mouseScreen, makeMouseRay(layout), snapRotate, snapRotateVal)) {
+            Vector3 center;
+            Quaternion rotation;
+            if (!gizmoFrame(true, center, rotation)) {
+                RCBN_WARN("ViewportPanel::updateRotateGizmo: gizmo frame is unavailable at drag start");
+                m_rotateGizmo.endDrag();
+            } else {
+                beginGizmoDrag(inst);
+                m_gizmoDragOperation = GizmoOperation::Rotate;
+                m_gizmoDragCenter = center;
+            }
+        }
+    }
+
+    if (m_rotateGizmo.isDragging() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        const RotateGizmo::DragResult drag = m_rotateGizmo.updateDrag(makeMouseRay(layout));
+        if (drag.valid) {
+            applyRotateDrag(drag.rotation, drag.angleDegrees);
+        }
+    }
+
+    if (m_rotateGizmo.isDragging() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        finishGizmoDrag();
+        configureRotateGizmo(layout);
+    }
+
+    if (m_rotateGizmo.isConfigured()) {
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        if (!drawList) {
+            RCBN_WARN("ViewportPanel::updateRotateGizmo: window draw list is null");
+            return;
+        }
+        m_rotateGizmo.draw(*drawList, mouseScreen, m_gizmoLabel);
     }
 }
 
 void ViewportPanel::updateResizeGizmo(const ViewportLayout& layout) {
     if (!selectedInstance || !*selectedInstance || !(*selectedInstance)->IsA("Spatial")) {
         if (m_resizeGizmo.isDragging()) {
-            finishResizeGizmoDrag();
+            finishGizmoDrag();
         }
         m_resizeGizmo.clear();
         return;
@@ -1340,7 +1603,7 @@ void ViewportPanel::updateResizeGizmo(const ViewportLayout& layout) {
     // Model の Resize はギズモを描画しない（子孫のBaseCubeを直接スケールする概念がないため）
     if (inst->IsA("Model")) {
         if (m_resizeGizmo.isDragging()) {
-            finishResizeGizmoDrag();
+            finishGizmoDrag();
         }
         m_resizeGizmo.clear();
         return;
@@ -1350,14 +1613,16 @@ void ViewportPanel::updateResizeGizmo(const ViewportLayout& layout) {
 
     const ImVec2 mousePosition = ImGui::GetMousePos();
     const Vector2 mouseScreen(mousePosition.x, mousePosition.y);
-    if (!m_resizeGizmo.isDragging() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-            layout.contains(mousePosition) && m_resizeGizmo.isConfigured()) {
+    if (!m_resizeGizmo.isDragging() && canBeginGizmoDrag(layout) && m_resizeGizmo.isConfigured()) {
         const ViewportGeometry::Ray startRay = makeMouseRay(layout);
         if (m_resizeGizmo.beginDrag(mouseScreen, startRay)) {
             captureGizmoUndoEntries(inst);
             if (m_gizmoEntries.empty()) {
                 RCBN_WARN("ViewportPanel::updateResizeGizmo: no undo entries captured for resize drag");
             }
+            m_gizmoDragOwner = inst;
+            m_gizmoDragSelection = selectedInstances ? *selectedInstances : std::vector<Instance*>{};
+            m_gizmoDragOperation = GizmoOperation::Resize;
             m_scaleBeforeSize = spatial->Size;
             m_scaleBeforeWorldPos = spatial->getWorldPosition();
             if (hasMultiSelection()) {
@@ -1371,7 +1636,6 @@ void ViewportPanel::updateResizeGizmo(const ViewportLayout& layout) {
                     m_multiScalePivotActive = true;
                 }
             }
-            m_wasUsingGizmo = true;
         }
     }
 
@@ -1383,7 +1647,7 @@ void ViewportPanel::updateResizeGizmo(const ViewportLayout& layout) {
     }
 
     if (m_resizeGizmo.isDragging() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        finishResizeGizmoDrag();
+        finishGizmoDrag();
         configureResizeGizmo(layout);
     }
 
@@ -1393,7 +1657,7 @@ void ViewportPanel::updateResizeGizmo(const ViewportLayout& layout) {
             RCBN_WARN("ViewportPanel::updateResizeGizmo: window draw list is null");
             return;
         }
-        m_resizeGizmo.draw(*drawList, mouseScreen);
+        m_resizeGizmo.draw(*drawList, mouseScreen, resizeDragLabel());
     }
 }
 
@@ -1524,10 +1788,8 @@ void ViewportPanel::drawHoverHighlight(const ViewportLayout& layout) {
     const ImVec2 mousePosition = ImGui::GetMousePos();
     const bool contentHovered = layout.contains(mousePosition);
     bool overGizmo = false;
-    if (isResizeMode()) {
+    if (isGizmoMode()) {
         overGizmo = isPointerOverGizmo(layout);
-    } else if (isGizmoMode()) {
-        overGizmo = ImGuizmo::IsOver(gizmoOp);
     }
     if ((!isSelectMode() && !isGizmoMode()) || !isHoveringViewport || !contentHovered || isGizmoInteractionActive()
             || overGizmo || !user || !workspace
@@ -1775,7 +2037,7 @@ void ViewportPanel::handlePivotShortcut(const ViewportLayout& layout) {
         }
         m_pivotActive = true;
         m_pivotOwner  = inst;
-        m_pivotOp     = (int)gizmoOp;
+        m_pivotOp     = static_cast<int>(gizmoOp);
     }
 }
 

@@ -10,9 +10,6 @@
 [submodule "external/imgui"]
 	path = external/imgui
 	url = https://github.com/ocornut/imgui.git
-[submodule "external/ImGuizmo"]
-	path = external/ImGuizmo
-	url = https://github.com/CedricGuillemet/ImGuizmo.git
 [submodule "external/Luar Programming Language"]
 	path = external/Luar Programming Language
 	url = https://github.com/RadiantBird/Luar.git

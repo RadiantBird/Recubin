@@ -53,7 +53,6 @@
 #include <Instances/System.hpp>
 #include <include/imgui/imgui.h>
 #include <cmath>
-#include <include/imgui/ImGuizmo.h>
 #include <string>
 #include <cstdio>
 #include <filesystem>
@@ -898,7 +897,7 @@ void EditorManager::handleEditorShortcuts() {
             if (!targetViewport) targetViewport = GetLastFocusedViewport();
             if (!targetViewport) targetViewport = viewportPanel.get();
             if (targetViewport) {
-                ImGuizmo::OPERATION operation = ImGuizmo::TRANSLATE;
+                GizmoOperation operation = GizmoOperation::Move;
                 bool pressed = false;
                 int toolKey = 0;
                 if (ImGui::IsKeyPressed(ImGuiKey_1)) toolKey = 1;
@@ -910,11 +909,11 @@ void EditorManager::handleEditorShortcuts() {
                     targetViewport->selectOnly = true;
                     pressed = true;
                 } else if (toolKey == 2) {
-                    operation = ImGuizmo::TRANSLATE; pressed = true;
+                    operation = GizmoOperation::Move; pressed = true;
                 } else if (toolKey == 3) {
-                    operation = ImGuizmo::SCALE; pressed = true;
+                    operation = GizmoOperation::Resize; pressed = true;
                 } else if (toolKey == 4) {
-                    operation = ImGuizmo::ROTATE; pressed = true;
+                    operation = GizmoOperation::Rotate; pressed = true;
                 }
                 if (pressed && toolKey != 1) {
                     targetViewport->toolNone = false;
@@ -940,8 +939,8 @@ void EditorManager::handleEditorShortcuts() {
             if (!targetViewport) targetViewport = GetLastFocusedViewport();
             if (!targetViewport) targetViewport = viewportPanel.get();
             if (targetViewport) {
-                targetViewport->gizmoMode = (targetViewport->gizmoMode == ImGuizmo::WORLD)
-                    ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
+                targetViewport->gizmoMode = (targetViewport->gizmoMode == GizmoSpace::World)
+                    ? GizmoSpace::Local : GizmoSpace::World;
             }
         }
 
@@ -2304,7 +2303,7 @@ void EditorManager::renderToolbarBasic() {
             } else {
                 activeViewport->toolNone   = false;
                 activeViewport->selectOnly = false;
-                activeViewport->gizmoOp    = ImGuizmo::TRANSLATE;
+                activeViewport->gizmoOp    = GizmoOperation::Move;
             }
         }
         ImGui::PopStyleColor(2);
@@ -2321,7 +2320,7 @@ void EditorManager::renderToolbarBasic() {
             } else {
                 activeViewport->toolNone   = false;
                 activeViewport->selectOnly = false;
-                activeViewport->gizmoOp    = ImGuizmo::SCALE;
+                activeViewport->gizmoOp    = GizmoOperation::Resize;
             }
         }
         ImGui::PopStyleColor(2);
@@ -2353,7 +2352,7 @@ void EditorManager::renderToolbarBasic() {
             } else {
                 activeViewport->toolNone   = false;
                 activeViewport->selectOnly = false;
-                activeViewport->gizmoOp    = ImGuizmo::ROTATE;
+                activeViewport->gizmoOp    = GizmoOperation::Rotate;
             }
         }
         ImGui::PopStyleColor(2);
@@ -2361,9 +2360,9 @@ void EditorManager::renderToolbarBasic() {
         ImGui::SameLine();
 
         // ---- ギズモ軸モード (ワールド/ローカル) トグル (Ctrl+L) ----
-        bool isLocalMode = (activeViewport->gizmoMode == ImGuizmo::LOCAL);
+        bool isLocalMode = (activeViewport->gizmoMode == GizmoSpace::Local);
         if (drawIconButton(nullptr, isLocalMode ? Loc::t(Loc::LocKey::GizmoLocal) : Loc::t(Loc::LocKey::GizmoWorld), iconBtnSz)) {
-            activeViewport->gizmoMode = isLocalMode ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
+            activeViewport->gizmoMode = isLocalMode ? GizmoSpace::World : GizmoSpace::Local;
         }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", Loc::t(Loc::LocKey::GizmoModeTooltip));
@@ -2863,7 +2862,6 @@ void EditorManager::beginImGuiFrame() {
     }
     ImGui::NewFrame();
     GuiAutomation::afterNewFrame();
-    ImGuizmo::BeginFrame();
     // ImGui NewFrame shows the OS cursor; hide and recapture immediately so
     // rotation keeps the pointer locked for the rest of the frame.
     if (!m_user) {
@@ -3004,7 +3002,6 @@ void EditorManager::applyTheme() {
         EditorUi::setGlassPalette(EditorUi::classicGlassPalette());
         applyClassicTheme();
     }
-    ImGuizmo::GetStyle().CenterCircleSize = 0.0f;
 }
 
 void EditorManager::applyClassicTheme() {

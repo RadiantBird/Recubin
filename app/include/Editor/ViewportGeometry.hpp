@@ -26,6 +26,7 @@ struct ObbRayHit {
 struct ProjectedPoint {
     bool visible = false;
     Vector2 position;
+    float depth = 0.0f;  // clipW（カメラからの距離に比例）
 };
 
 // Test a logical screen point against the rendered viewport rectangle.  The
@@ -165,5 +166,39 @@ Vector3 additiveAxisResize(
     bool snapEnabled,
     float snapStep,
     float minimumSize = 0.05f);
+
+// ---- 移動・回転ギズモ用 ----
+
+struct PlaneDragDelta {
+    bool valid = false;
+    Vector3 delta;
+};
+
+// 開始レイ・現在レイ・平面から、平面上の移動ベクトルを返す。
+// 平行またはカメラ後方は警告なし false。非有限・縮退した方向は警告。
+PlaneDragDelta planeDragDelta(
+    const Ray& startRay,
+    const Ray& currentRay,
+    const Vector3& planePoint,
+    const Vector3& planeNormal);
+
+struct RingAngle {
+    bool valid = false;
+    float angleDegrees = 0.0f;
+};
+
+// 現在レイと ringAxis に垂直な平面との交点について、
+// referenceDir からの符号付き角度（軸の右手系が正）を返す。
+// 平行またはカメラ後方は警告なし false。非有限・縮退した方向は警告。
+RingAngle ringSignedAngle(
+    const Ray& currentRay,
+    const Vector3& ringCenter,
+    const Vector3& ringAxis,
+    const Vector3& referenceDir);
+
+// GizmoSize から世界座標での長さ。
+// 画面上で「長辺の半分 × gizmoSize」ピクセルになる長さ（FOV 45度、深度は clipW）。
+// 入力が不正、または clipW <= 0 のときは 0.0f を返す。
+float gizmoWorldLength(float gizmoSize, float clipW, const Vector2& viewportSize);
 
 } // namespace ViewportGeometry

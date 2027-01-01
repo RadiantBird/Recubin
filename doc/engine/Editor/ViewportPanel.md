@@ -3,7 +3,7 @@
 `include/Editor/ViewportPanel.hpp`
 
 3D シーンをパネル専用の SDL GPU カラーテクスチャに描画して ImGui 内に表示し、選択、Terrain 編集、Weld、
-移動・回転の ImGuizmo、面ハンドル Resize、自由ドラッグなどのビューポート操作を統括するパネル。
+移動・回転・リサイズのギズモ、自由ドラッグなどのビューポート操作を統括するパネル。
 
 ## 構成
 
@@ -17,7 +17,7 @@ Free へ戻るときは、内部 FreeCamera をその Character カメラの CFr
 F はフォーカス中 Viewport の表示カメラを選択 Spatial へ寄せる。Primary では active Camera、
 Secondary では独立カメラが対象である。Ctrl 押下中の F は実行しない。
 
-`onRender()` は ImGui と ImGuizmo のスコープを所有するフレームオーケストレーターであり、
+`onRender()` は ImGui ウィンドウのスコープを所有するフレームオーケストレーターであり、
 個々の機能は private メソッドへ分割されている。表示領域は private 値型 `ViewportLayout` に
 まとめ、レターボックス後の画像原点とサイズをすべての投影・入力処理で共有する。カメラ値は
 入力中に変化するため `ViewportLayout` には保存しない。
@@ -48,7 +48,7 @@ private メソッドは次の責務に分かれる。
 
 `onRender()` は次の順序を維持する。
 
-1. ImGui ウィンドウとビューポート固有の ImGuizmo ID スコープを開始する。
+1. ImGui ウィンドウを開始する。
 2. `renderLayoutAndScene()` で表示領域を決定し、シーン画像とゲーム GUI を描画する。
 3. フォーカスを更新し、セカンダリの場合は独立カメラ入力を反映する。
 4. 画面GUI（`updateGuiEdit()`）を処理する。GUIタブ中はここでクリックを扱い、5〜7の3D操作は
@@ -56,9 +56,9 @@ private メソッドは次の責務に分かれる。
 5. Terrain ブラシ、Weld、Picker、Decal、通常選択の順にクリックを処理する。
 6. 矩形選択、フォーカス枠、ギズモ、クリック候補の実形状外枠を更新・描画する。
 7. 自由ドラッグとその Undo 記録、Tab ピボット、F による表示カメラのフォーカスを処理する。
-8. ImGuizmo ID と ImGui ウィンドウのスコープを終了する。
+8. ImGui ウィンドウのスコープを終了する。
 
-下位メソッドは ImGui の Begin/End や ImGuizmo の PushID/PopID を終了しない。
+下位メソッドは ImGui の Begin/End を終了しない。
 早期 return は担当機能だけを打ち切り、スコープの後始末は常に `onRender()` が行う。
 
 ## 固定解像度
@@ -114,16 +114,24 @@ UI やシーンツリーに依存しない幾何計算を提供する。
 - WORLD 軸から最も平行なローカル軸への対応（同点は X, Y, Z の順）
 - 軸方向 stud 差分の加算 Resize（最小 Size 0.05 と絶対 Snap）
 - 反対面を固定する `fixedFaceResizeOrigin`
+- 平面上の移動量、リング上の符号付き角度、`GizmoSize` から世界座標でのギズモ長
 
 結果は `Ray`、`ObbRayHit`、`ProjectedPoint`、`WorldAabb` の値型で返す。
+レイがドラッグ平面に当たらない場合は警告せず無効値を返し、ギズモは直前の有効値を保つ。
 
-### ResizeGizmo
+### MoveGizmo / RotateGizmo / ResizeGizmo
 
-`include/Editor/ResizeGizmo.hpp` / `src/Editor/ResizeGizmo.cpp`
+`include/Editor/MoveGizmo.hpp`、`RotateGizmo.hpp`、`ResizeGizmo.hpp`
 
-Resize 専用の面ハンドルギズモ。6 面の中央にハンドルを置き、画面ピクセル半径で描く。
-中心の均一スケールハンドルは持たない。LOCAL は対象ボリュームの面、WORLD はワールド AABB の面を使う。
-ヒットテスト、描画、ドラッグ状態を持ち、ドラッグ中は開始レイからの軸方向移動量を返す。
+各ギズモはハンドルの配置、当たり判定、ドラッグ状態、描画だけを担当する。Instance への適用と Undo は `ViewportPanel` が行う。
+配色、球、円錐、リング、数値ラベルは `GizmoDrawing` が共通で描く。
+
+- Move: 各軸の両方向の円錐矢印と、2 軸移動用の半透明の四角。当たり判定は 12px。
+- Rotate: X/Y/Z のリングと外周の画面回転リング。当たり判定は手前側から 8px。角度はフレームごとに積算する。
+- Resize: 6 面の中央に半透明の球。画面ピクセル半径で描き、中心の均一スケールハンドルは持たない。
+  LOCAL は対象ボリュームの面、WORLD はワールド AABB の面を使う。
+
+ドラッグ中は開始位置からの実際の変化量を表示する。
 
 ### ViewportSceneQueries
 
@@ -164,8 +172,8 @@ screen-space outlineとして合成する。選択はcyan 2px、通常ホバー�
 mesh edgeの直接描画は使用しない。mask再描画時だけ小さなdepth offsetを使うため、同一表面の深度量子化差による
 内部の穴やZ-fightingを防ぐ。Highlightインスタンス自身のFillColor設定には影響しない。
 
-Resize は ImGuizmo の `SCALE` を使わず、`ResizeGizmo` の面ハンドルを使う。移動と回転は ImGuizmo のままである。
-ハンドルは 6 面の中央にあり、掴んだ面を軸方向へ動かす。Size 変化は倍率ではなく、開始時からの軸方向移動量を
+Resize は `ResizeGizmo` の面ハンドルを使う。ハンドルは 6 面の中央にあり、掴んだ面を軸方向へ動かす。
+Size 変化は倍率ではなく、開始時からの軸方向移動量を
 stud として加算する。反対面は `fixedFaceResizeOrigin()` で固定する。最小 Size は 0.05。
 Resize Snap 有効時は、加算後の絶対 Size を指定刻みへ丸める。
 単一選択の LOCAL では対象のローカル面にハンドルを置く。SurfaceMark は volume 中心を基準にし、
@@ -193,7 +201,7 @@ active Camera を対象にし、キーボードズームをフォーカス、ホ
 
 ## 主な依存関係
 
-- `EditorPanel`, ImGui, ImGuizmo, SDL GPU
+- `EditorPanel`, ImGui, SDL GPU
 - `Renderer`, `User`, `Workspace`, `CommandHistory`
 - `ViewportFocusManager`
-- `ViewportGeometry`, `ViewportSceneQueries`, `ResizeGizmo`
+- `ViewportGeometry`, `ViewportSceneQueries`, `MoveGizmo`, `RotateGizmo`, `ResizeGizmo`, `GizmoDrawing`

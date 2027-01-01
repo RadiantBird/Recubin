@@ -1,10 +1,12 @@
 #pragma once
 
+#include <Editor/GizmoTypes.hpp>
 #include <Editor/ViewportGeometry.hpp>
 #include <Math/Matrix4.hpp>
 #include <Math/Quaternion.hpp>
 #include <Math/Vector2.hpp>
 #include <Math/Vector3.hpp>
+#include <string>
 
 struct ImDrawList;
 
@@ -13,13 +15,8 @@ struct ImDrawList;
 // center uniform-scale handle.
 class ResizeGizmo {
 public:
-    static constexpr float DEFAULT_HANDLE_RADIUS_PIXELS = 8.0f;
+    static constexpr float DEFAULT_HANDLE_RADIUS_PIXELS = 9.0f;
     static constexpr int HANDLE_COUNT = 6;
-
-    enum class Space {
-        Local,
-        World
-    };
 
     struct Handle {
         int axis = 0;
@@ -39,7 +36,7 @@ public:
     struct DragResult {
         bool active = false;
         bool valid = false;
-        Space space = Space::Local;
+        GizmoSpace space = GizmoSpace::Local;
         int axis = 0;
         float sign = 1.0f;
         float axisDelta = 0.0f;
@@ -74,14 +71,16 @@ public:
     void clear();
 
     bool isConfigured() const;
-    Space space() const;
+    GizmoSpace space() const;
     const Handle& handle(int index) const;
 
     HitResult hitTest(const Vector2& screenPosition) const;
     bool isOver(const Vector2& screenPosition) const;
     bool isDragging() const;
 
-    void draw(ImDrawList& drawList, const Vector2& mousePosition) const;
+    // label: ドラッグ中のみ表示する書式化済み数値文字列（空文字列可）
+    void draw(ImDrawList& drawList, const Vector2& mousePosition,
+              const std::string& label = {}) const;
 
     bool beginDrag(const Vector2& screenPosition, const ViewportGeometry::Ray& startRay);
     DragResult updateDrag(const ViewportGeometry::Ray& currentRay);
@@ -104,7 +103,7 @@ private:
     Vector3 grabSignsForDrag() const;
     void resetDrag();
 
-    Space m_space = Space::Local;
+    GizmoSpace m_space = GizmoSpace::Local;
     bool m_configured = false;
     float m_handleRadiusPixels = DEFAULT_HANDLE_RADIUS_PIXELS;
     Handle m_handles[HANDLE_COUNT];

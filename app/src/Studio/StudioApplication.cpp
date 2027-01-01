@@ -315,15 +315,21 @@ void EditorSettings::loadEditorPreferences(EditorManager* ed, User* user) {
     }
 
     if (p["GizmoOp"]) {
-        int op = p["GizmoOp"].as<int>();
-        if (op == ImGuizmo::TRANSLATE || op == ImGuizmo::ROTATE || op == ImGuizmo::SCALE) {
-            ed->viewportPanel->gizmoOp = static_cast<ImGuizmo::OPERATION>(op);
+        const int op = p["GizmoOp"].as<int>();
+        const std::optional<GizmoOperation> operation = gizmoOperationFromInt(op);
+        if (operation) {
+            ed->viewportPanel->gizmoOp = *operation;
+        } else {
+            RCBN_WARN("StudioApplication: saved GizmoOp is not a known operation: " << op);
         }
     }
     if (p["GizmoMode"]) {
-        int mode = p["GizmoMode"].as<int>();
-        if (mode == ImGuizmo::WORLD || mode == ImGuizmo::LOCAL) {
-            ed->viewportPanel->gizmoMode = static_cast<ImGuizmo::MODE>(mode);
+        const int mode = p["GizmoMode"].as<int>();
+        const std::optional<GizmoSpace> space = gizmoSpaceFromInt(mode);
+        if (space) {
+            ed->viewportPanel->gizmoMode = *space;
+        } else {
+            RCBN_WARN("StudioApplication: saved GizmoMode is not a known space: " << mode);
         }
     }
     if (p["MultiResizeMode"]) {

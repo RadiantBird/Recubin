@@ -817,11 +817,11 @@ Root:
             Locked: false
             LockFlags: []
         - ClassName: Cube
-          Name: Cube4
+          Name: Cube5
           Properties:
-            Position: [20.819805, -9.009599, 45.951916]
-            Size: [4, 1, 2]
-            Rotation: [-0.00046193833, 0.029420825, -0.00012869247, 0.999567]
+            Position: [-18.858374, -7.0052567, 30.084755]
+            Size: [14.744219, 5, 1.0009999]
+            Rotation: [0.0001263268, 0.0012569566, -1.3024872e-07, 0.9999993]
             Color: [1, 1, 1, 1]
             CastShadow: true
             ShadowMode: Normal
@@ -840,11 +840,34 @@ Root:
             Locked: false
             LockFlags: []
         - ClassName: Cube
-          Name: Cube5
+          Name: Cube6
           Properties:
-            Position: [-18.858374, -7.0052567, 30.084755]
-            Size: [14.744219, 5, 1.0009999]
-            Rotation: [0.0001263268, 0.0012569566, -1.3024872e-07, 0.9999993]
+            Position: [-41.78572, -4.524243, 15.7794285]
+            Size: [4, 9.949561, 2]
+            Rotation: [0, 0, 0, 1]
+            Color: [1, 1, 1, 1]
+            CastShadow: true
+            ShadowMode: Normal
+            Unlit: false
+            UseTriplanar: false
+            TextureScale: 1
+            Anchored: false
+            CanCollide: true
+            CanTouch: true
+            MassDensity: 1
+            CCDMode: Default
+            MaterialType: 0
+            StaticFriction: 0.5
+            DynamicFriction: 0.5
+            Restitution: 0.1
+            Locked: false
+            LockFlags: []
+        - ClassName: Cube
+          Name: Cube7
+          Properties:
+            Position: [-40.250233, 0.950541, 9.043112]
+            Size: [32, 1, 8]
+            Rotation: [-2.7535756e-07, 0.7071068, -2.7535756e-07, -0.7071068]
             Color: [1, 1, 1, 1]
             CastShadow: true
             ShadowMode: Normal

@@ -31,4 +31,4 @@
 
 - `Renderer` でモデル・ビュー・プロジェクション行列を構築してシェーダーへ転送
 - `CFrame::toMatrix4()` の出力型
-- `ViewportPanel` の ImGuizmo 操作で使用
+- `ViewportPanel` のギズモ投影で使用

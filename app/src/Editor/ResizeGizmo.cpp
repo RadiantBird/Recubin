@@ -1,8 +1,10 @@
 #include <Editor/ResizeGizmo.hpp>
+#include <Editor/GizmoDrawing.hpp>
 
 #include <Util/Logger.hpp>
 #include <include/imgui/imgui.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -60,19 +62,6 @@ void setAxisComponent(Vector3& value, int axis, float component) {
         return;
     }
     value.z = component;
-}
-
-ImU32 axisColor(int axis, bool highlighted) {
-    if (highlighted) {
-        return IM_COL32(255, 128, 16, 255);
-    }
-    if (axis == 0) {
-        return IM_COL32(170, 0, 0, 255);
-    }
-    if (axis == 1) {
-        return IM_COL32(0, 170, 0, 255);
-    }
-    return IM_COL32(0, 0, 170, 255);
 }
 
 } // namespace
@@ -178,7 +167,7 @@ bool ResizeGizmo::configureLocal(
         }
     }
 
-    m_space = Space::Local;
+    m_space = GizmoSpace::Local;
     m_worldRotation = worldRotation;
     m_aabb = ViewportGeometry::WorldAabb();
     for (int index = 0; index < HANDLE_COUNT; ++index) {
@@ -234,7 +223,7 @@ bool ResizeGizmo::configureWorld(
         }
     }
 
-    m_space = Space::World;
+    m_space = GizmoSpace::World;
     m_worldRotation = worldRotation;
     m_aabb = aabb;
     for (int index = 0; index < HANDLE_COUNT; ++index) {
@@ -253,7 +242,7 @@ bool ResizeGizmo::configureWorld(
 void ResizeGizmo::clear() {
     resetDrag();
     m_configured = false;
-    m_space = Space::Local;
+    m_space = GizmoSpace::Local;
     m_worldRotation = Quaternion();
     m_aabb = ViewportGeometry::WorldAabb();
     m_viewProjection = Matrix4();
@@ -268,7 +257,7 @@ bool ResizeGizmo::isConfigured() const {
     return m_configured;
 }
 
-ResizeGizmo::Space ResizeGizmo::space() const {
+GizmoSpace ResizeGizmo::space() const {
     return m_space;
 }
 
@@ -323,7 +312,8 @@ bool ResizeGizmo::isDragging() const {
     return m_dragging;
 }
 
-void ResizeGizmo::draw(ImDrawList& drawList, const Vector2& mousePosition) const {
+void ResizeGizmo::draw(ImDrawList& drawList, const Vector2& mousePosition,
+                       const std::string& label) const {
     if (!m_configured) {
         return;
     }
@@ -332,27 +322,56 @@ void ResizeGizmo::draw(ImDrawList& drawList, const Vector2& mousePosition) const
         ? HitResult{true, m_dragHandleIndex, m_dragAxis, m_dragSign}
         : hitTest(mousePosition);
 
-    drawList.PushClipRect(
-        ImVec2(m_viewportOrigin.x, m_viewportOrigin.y),
-        ImVec2(m_viewportOrigin.x + m_viewportSize.x, m_viewportOrigin.y + m_viewportSize.y),
-        true);
+    GizmoView view;
+    view.viewProjection = m_viewProjection;
+    view.viewportOrigin = m_viewportOrigin;
+    view.viewportSize = m_viewportSize;
 
+    // 奥のハンドルから描き、手前の球を重ねる。
+    int order[HANDLE_COUNT];
+    float depths[HANDLE_COUNT];
     for (int index = 0; index < HANDLE_COUNT; ++index) {
+        order[index] = index;
+        const ViewportGeometry::ProjectedPoint projected = ViewportGeometry::projectWorldToScreen(
+            m_viewProjection, m_handles[index].worldPosition, m_viewportOrigin, m_viewportSize);
+        depths[index] = projected.depth;
+    }
+    std::sort(order, order + HANDLE_COUNT, [&depths](int a, int b) {
+        return depths[a] > depths[b];
+    });
+
+    for (int sorted = 0; sorted < HANDLE_COUNT; ++sorted) {
+        const int index = order[sorted];
         const Handle& handle = m_handles[index];
         if (!handle.visible) {
             continue;
         }
         const bool highlighted = hover.hit && hover.handleIndex == index;
-        const ImVec2 center(handle.screenPosition.x, handle.screenPosition.y);
-        drawList.AddCircleFilled(center, m_handleRadiusPixels, axisColor(handle.axis, highlighted));
-        drawList.AddCircle(center, m_handleRadiusPixels, IM_COL32(255, 255, 255, 230), 0, 1.5f);
+        GizmoDrawing::drawSphere(
+            drawList,
+            handle.screenPosition,
+            m_handleRadiusPixels,
+            GizmoDrawing::axisColor(handle.axis, highlighted),
+            view);
     }
 
-    drawList.PopClipRect();
+    if (!m_dragging || !hover.hit) {
+        return;
+    }
+    const Handle& dragHandle = m_handles[hover.handleIndex];
+    if (!dragHandle.visible) {
+        return;
+    }
+    const Vector3 current = m_dragAxisOrigin + m_dragAxisDirection * m_dragResult.axisDelta;
+    GizmoDrawing::drawDragGuide(
+        drawList, view, m_dragAxisOrigin, current, GizmoDrawing::axisColor(dragHandle.axis, true));
+    if (!label.empty()) {
+        GizmoDrawing::drawLabel(drawList, view, dragHandle.screenPosition, label);
+    }
 }
 
 Vector3 ResizeGizmo::axisDirectionForHandle(int axis) const {
-    if (m_space == Space::World) {
+    if (m_space == GizmoSpace::World) {
         return axisUnitVector(axis);
     }
     return m_worldRotation.rotate(axisUnitVector(axis));
@@ -360,7 +379,7 @@ Vector3 ResizeGizmo::axisDirectionForHandle(int axis) const {
 
 Vector3 ResizeGizmo::grabSignsForDrag() const {
     Vector3 grabSigns;
-    if (m_space == Space::Local) {
+    if (m_space == GizmoSpace::Local) {
         setAxisComponent(grabSigns, m_dragAxis, m_dragSign);
         return grabSigns;
     }
@@ -406,7 +425,7 @@ bool ResizeGizmo::beginDrag(
 
     int localAxis = hit.axis;
     float localSign = hit.sign;
-    if (m_space == Space::World) {
+    if (m_space == GizmoSpace::World) {
         const ViewportGeometry::LocalAxisMapping mapping =
             ViewportGeometry::mapWorldAxisToLocalAxis(m_worldRotation, hit.axis);
         if (!mapping.valid) {
@@ -428,7 +447,7 @@ bool ResizeGizmo::beginDrag(
     m_dragStartRay = startRay;
     m_dragStartAabb = m_aabb;
     m_dragStartAabbAxisLength = 0.0f;
-    if (m_space == Space::World && m_aabb.valid) {
+    if (m_space == GizmoSpace::World && m_aabb.valid) {
         m_dragStartAabbAxisLength =
             axisComponent(m_aabb.maximum, hit.axis) - axisComponent(m_aabb.minimum, hit.axis);
         if (!std::isfinite(m_dragStartAabbAxisLength) || m_dragStartAabbAxisLength <= 0.0f) {
@@ -467,8 +486,7 @@ ResizeGizmo::DragResult ResizeGizmo::updateDrag(const ViewportGeometry::Ray& cur
         m_dragAxisOrigin,
         m_dragAxisDirection);
     if (!amount.valid) {
-        RCBN_WARN("ResizeGizmo::updateDrag: axis drag amount is invalid");
-        m_dragResult.valid = false;
+        // レイがドラッグ平面に当たらないフレームは、直前の有効な結果を保つ。
         return m_dragResult;
     }
 
