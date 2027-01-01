@@ -2,6 +2,7 @@
 
 #include <Instances/BaseCube.hpp>
 #include <Instances/Spatial.hpp>
+#include <Util/Logger.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +17,80 @@ void collectBaseCubes(Instance& root, std::vector<BaseCube*>& cubes) {
         if (auto* cube = dynamic_cast<BaseCube*>(child.get())) cubes.push_back(cube);
         collectBaseCubes(*child, cubes);
     }
+}
+
+constexpr float AXIS_EPSILON = 1e-8f;
+constexpr float AXIS_TIE_EPSILON = 1e-5f;
+constexpr float SIZE_DELTA_EPSILON = 1e-4f;
+
+bool isFiniteVector(const Vector3& value) {
+    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+}
+
+bool isAxisIndex(int axis) {
+    return axis >= 0 && axis <= 2;
+}
+
+bool isFaceSign(float sign) {
+    return sign == 1.0f || sign == -1.0f;
+}
+
+float axisComponent(const Vector3& value, int axis) {
+    if (axis == 0) return value.x;
+    if (axis == 1) return value.y;
+    return value.z;
+}
+
+void setAxisComponent(Vector3& value, int axis, float component) {
+    if (axis == 0) {
+        value.x = component;
+        return;
+    }
+    if (axis == 1) {
+        value.y = component;
+        return;
+    }
+    value.z = component;
+}
+
+Vector3 axisUnitVector(int axis) {
+    if (axis == 0) return Vector3(1.0f, 0.0f, 0.0f);
+    if (axis == 1) return Vector3(0.0f, 1.0f, 0.0f);
+    return Vector3(0.0f, 0.0f, 1.0f);
+}
+
+bool isPositiveFiniteSize(const Vector3& size) {
+    return isFiniteVector(size) && size.x > 0.0f && size.y > 0.0f && size.z > 0.0f;
+}
+
+bool intersectRayWithPlane(
+    const Ray& ray,
+    const Vector3& planePoint,
+    const Vector3& planeNormal,
+    Vector3& hit) {
+    if (!isFiniteVector(ray.origin) || !isFiniteVector(ray.direction) ||
+        !isFiniteVector(planePoint) || !isFiniteVector(planeNormal)) {
+        RCBN_WARN("ViewportGeometry::axisDragAmount: non-finite ray or plane");
+        return false;
+    }
+    const float directionLength = ray.direction.length();
+    if (directionLength < AXIS_EPSILON) {
+        RCBN_WARN("ViewportGeometry::axisDragAmount: ray direction is degenerate");
+        return false;
+    }
+    const Vector3 direction = ray.direction / directionLength;
+    const float denominator = Vector3::Dot(direction, planeNormal);
+    if (std::abs(denominator) < AXIS_EPSILON) {
+        RCBN_WARN("ViewportGeometry::axisDragAmount: ray is parallel to the drag plane");
+        return false;
+    }
+    const float distance = Vector3::Dot(planePoint - ray.origin, planeNormal) / denominator;
+    if (!std::isfinite(distance) || distance < 0.0f) {
+        RCBN_WARN("ViewportGeometry::axisDragAmount: ray does not hit the drag plane in front of the camera");
+        return false;
+    }
+    hit = ray.origin + direction * distance;
+    return isFiniteVector(hit);
 }
 
 } // namespace
@@ -376,6 +451,199 @@ Vector3 fixedFaceResizeOrigin(
         newSize.x * localCenterFactor.x,
         newSize.y * localCenterFactor.y,
         newSize.z * localCenterFactor.z));
+}
+
+FaceHandlePosition localFaceHandlePosition(
+    const Vector3& origin,
+    const Quaternion& worldRotation,
+    const Vector3& size,
+    int axis,
+    float sign,
+    const Vector3& localCenterFactor) {
+    FaceHandlePosition result;
+    if (!isFiniteVector(origin) || !isFiniteVector(localCenterFactor)) {
+        RCBN_WARN("ViewportGeometry::localFaceHandlePosition: non-finite origin or localCenterFactor");
+        return result;
+    }
+    if (!worldRotation.isNormalized()) {
+        RCBN_WARN("ViewportGeometry::localFaceHandlePosition: world rotation is not normalized");
+        return result;
+    }
+    if (!isPositiveFiniteSize(size)) {
+        RCBN_WARN("ViewportGeometry::localFaceHandlePosition: size must be finite and positive");
+        return result;
+    }
+    if (!isAxisIndex(axis)) {
+        RCBN_WARN("ViewportGeometry::localFaceHandlePosition: axis must be 0, 1, or 2");
+        return result;
+    }
+    if (!isFaceSign(sign)) {
+        RCBN_WARN("ViewportGeometry::localFaceHandlePosition: sign must be +1 or -1");
+        return result;
+    }
+
+    const Vector3 center = origin + worldRotation.rotate(Vector3(
+        size.x * localCenterFactor.x,
+        size.y * localCenterFactor.y,
+        size.z * localCenterFactor.z));
+    Vector3 localOffset;
+    setAxisComponent(localOffset, axis, sign * axisComponent(size, axis) * 0.5f);
+    result.position = center + worldRotation.rotate(localOffset);
+    result.valid = isFiniteVector(result.position);
+    if (!result.valid) {
+        RCBN_WARN("ViewportGeometry::localFaceHandlePosition: computed a non-finite handle position");
+    }
+    return result;
+}
+
+FaceHandlePosition worldAabbFaceHandlePosition(
+    const WorldAabb& aabb,
+    int axis,
+    float sign) {
+    FaceHandlePosition result;
+    if (!aabb.valid) {
+        RCBN_WARN("ViewportGeometry::worldAabbFaceHandlePosition: AABB is invalid");
+        return result;
+    }
+    if (!isFiniteVector(aabb.minimum) || !isFiniteVector(aabb.maximum)) {
+        RCBN_WARN("ViewportGeometry::worldAabbFaceHandlePosition: AABB bounds are non-finite");
+        return result;
+    }
+    if (aabb.minimum.x > aabb.maximum.x ||
+        aabb.minimum.y > aabb.maximum.y ||
+        aabb.minimum.z > aabb.maximum.z) {
+        RCBN_WARN("ViewportGeometry::worldAabbFaceHandlePosition: AABB minimum exceeds maximum");
+        return result;
+    }
+    if (!isAxisIndex(axis)) {
+        RCBN_WARN("ViewportGeometry::worldAabbFaceHandlePosition: axis must be 0, 1, or 2");
+        return result;
+    }
+    if (!isFaceSign(sign)) {
+        RCBN_WARN("ViewportGeometry::worldAabbFaceHandlePosition: sign must be +1 or -1");
+        return result;
+    }
+
+    result.position = (aabb.minimum + aabb.maximum) * 0.5f;
+    const float face = (sign > 0.0f)
+        ? axisComponent(aabb.maximum, axis)
+        : axisComponent(aabb.minimum, axis);
+    setAxisComponent(result.position, axis, face);
+    result.valid = isFiniteVector(result.position);
+    if (!result.valid) {
+        RCBN_WARN("ViewportGeometry::worldAabbFaceHandlePosition: computed a non-finite handle position");
+    }
+    return result;
+}
+
+AxisDragAmount axisDragAmount(
+    const Ray& startRay,
+    const Ray& currentRay,
+    const Vector3& axisOrigin,
+    const Vector3& axisDirection) {
+    AxisDragAmount result;
+    if (!isFiniteVector(axisOrigin) || !isFiniteVector(axisDirection)) {
+        RCBN_WARN("ViewportGeometry::axisDragAmount: non-finite axis origin or direction");
+        return result;
+    }
+    const float axisLength = axisDirection.length();
+    if (axisLength < AXIS_EPSILON) {
+        RCBN_WARN("ViewportGeometry::axisDragAmount: axis direction is degenerate");
+        return result;
+    }
+    if (!isFiniteVector(startRay.direction) || startRay.direction.length() < AXIS_EPSILON) {
+        RCBN_WARN("ViewportGeometry::axisDragAmount: start ray direction is degenerate");
+        return result;
+    }
+
+    const Vector3 axis = axisDirection / axisLength;
+    const Vector3 view = startRay.direction.normalize();
+    const Vector3 planeNormalUnnormalized = view - axis * Vector3::Dot(view, axis);
+    const float planeNormalLength = planeNormalUnnormalized.length();
+    if (planeNormalLength < AXIS_EPSILON) {
+        RCBN_WARN("ViewportGeometry::axisDragAmount: start ray looks along the drag axis");
+        return result;
+    }
+    const Vector3 planeNormal = planeNormalUnnormalized / planeNormalLength;
+
+    Vector3 startHit;
+    Vector3 currentHit;
+    if (!intersectRayWithPlane(startRay, axisOrigin, planeNormal, startHit)) {
+        return result;
+    }
+    if (!intersectRayWithPlane(currentRay, axisOrigin, planeNormal, currentHit)) {
+        return result;
+    }
+
+    result.amount = Vector3::Dot(currentHit - startHit, axis);
+    result.valid = std::isfinite(result.amount);
+    if (!result.valid) {
+        RCBN_WARN("ViewportGeometry::axisDragAmount: computed a non-finite drag amount");
+    }
+    return result;
+}
+
+LocalAxisMapping mapWorldAxisToLocalAxis(
+    const Quaternion& worldRotation,
+    int worldAxis) {
+    LocalAxisMapping result;
+    if (!worldRotation.isNormalized()) {
+        RCBN_WARN("ViewportGeometry::mapWorldAxisToLocalAxis: world rotation is not normalized");
+        return result;
+    }
+    if (!isAxisIndex(worldAxis)) {
+        RCBN_WARN("ViewportGeometry::mapWorldAxisToLocalAxis: world axis must be 0, 1, or 2");
+        return result;
+    }
+
+    const Vector3 worldDirection = axisUnitVector(worldAxis);
+    int bestAxis = 0;
+    float bestScore = -1.0f;
+    float bestDot = 0.0f;
+    for (int localAxis = 0; localAxis < 3; ++localAxis) {
+        const Vector3 localDirection = worldRotation.rotate(axisUnitVector(localAxis));
+        const float alignment = Vector3::Dot(localDirection, worldDirection);
+        const float score = std::abs(alignment);
+        if (score > bestScore + AXIS_TIE_EPSILON) {
+            bestAxis = localAxis;
+            bestScore = score;
+            bestDot = alignment;
+        }
+    }
+
+    result.localAxis = bestAxis;
+    result.localSign = (bestDot >= 0.0f) ? 1.0f : -1.0f;
+    result.valid = true;
+    return result;
+}
+
+Vector3 additiveAxisResize(
+    const Vector3& initialSize,
+    int axis,
+    float sizeDelta,
+    bool snapEnabled,
+    float snapStep,
+    float minimumSize) {
+    if (!isFiniteVector(initialSize) || !std::isfinite(sizeDelta) ||
+        !std::isfinite(minimumSize) || minimumSize <= 0.0f) {
+        RCBN_WARN("ViewportGeometry::additiveAxisResize: non-finite size, delta, or minimum");
+        return initialSize;
+    }
+    if (!isAxisIndex(axis)) {
+        RCBN_WARN("ViewportGeometry::additiveAxisResize: axis must be 0, 1, or 2");
+        return initialSize;
+    }
+    if (std::abs(sizeDelta) < SIZE_DELTA_EPSILON) {
+        return initialSize;
+    }
+
+    Vector3 result = initialSize;
+    float resized = (std::max)(axisComponent(initialSize, axis) + sizeDelta, minimumSize);
+    if (snapEnabled && snapStep > 1e-6f) {
+        resized = (std::max)(std::round(resized / snapStep) * snapStep, minimumSize);
+    }
+    setAxisComponent(result, axis, resized);
+    return result;
 }
 
 } // namespace ViewportGeometry
