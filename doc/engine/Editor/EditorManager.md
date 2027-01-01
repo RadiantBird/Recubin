@@ -196,8 +196,10 @@ Settings には速度コピーのトグルを置く。既定はオン。ラベ�
 そのシーンの項目があるときは内部 FreeCamera の CFrame と Workspace を設定から戻す。
 項目が無い初回は `Preferences.Camera`、それも無ければ Camera 既定姿勢 Position `(0, -2, 5)` で
 CFrame を初期化し、Workspace だけ `User.Camera` から一度継ぐ。`User.Camera` の CFrame はコピーしない。
-保存 CFrame が壊れているときは、復元できた Workspace を残し、姿勢だけ `Preferences.Camera` または
-Camera 既定へ落とす。シーン別項目があるときは `Preferences.Camera` で上書きしない。保存失敗はログへ出す。
+保存 CFrame が壊れているときは、CFrame の復元だけを止め、妥当な Workspace は戻す。
+壊れている場合には、Pos / Rot の要素数不足だけでなく、保存値が `float` に変換できない場合も含む。
+姿勢だけ `Preferences.Camera` または Camera 既定へ落とし、`User.Camera` の CFrame はコピーしない。
+シーン別項目があるときは `Preferences.Camera` で上書きしない。保存失敗はログへ出す。
 同一障害の連続表示は抑制し、成功後の再発時は再通知する。
 
 # Play 中の Workspace 追従

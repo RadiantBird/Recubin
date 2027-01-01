@@ -558,7 +558,8 @@ Process の登録、Studio の挿入とコンパイラ選択、Play / Packager �
   再起動するとき、そのシーンの項目があれば内部 FreeCamera の CFrame と Workspace を設定から戻す。
   グローバルな `Preferences.Camera` は、そのシーンの項目が無い初回のフォールバックに使う。
   シーン別項目がある起動では、`Preferences.Camera` で上書きしない。保存 CFrame が壊れているときは、
-  復元できた Workspace を残し、姿勢だけ `Preferences.Camera` または Camera 既定へ落とす。
+  CFrame の復元だけを止め、妥当な Workspace は戻す。壊れている場合には、Pos / Rot の要素数不足だけでなく、
+  保存値が `float` に変換できない場合も含む。姿勢だけ `Preferences.Camera` または Camera 既定へ落とし、
   壊れた保存姿勢を成功した復元としては扱わず、`User.Camera` の CFrame もコピーしない。
 - Studio がそのシーンを初めて開き、シーン別項目が無いとき、内部 FreeCamera の CFrame は
   `Preferences.Camera` の Pos / Rot が有効ならそれを使い、無いか壊れているなら Camera 既定姿勢
