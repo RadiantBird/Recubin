@@ -7274,6 +7274,47 @@ int runPhysicsLifecycleRegression() {
     return failures == 0 ? 0 : 1;
 }
 
+int runPhysicsCreationFailureRegression() {
+    int failures = 0;
+    auto expect = [&](bool condition, const char* message) {
+        std::cout << "[PhysicsCreationFailure] "
+                  << (condition ? "PASS: " : "FAIL: ") << message << '\n';
+        if (!condition) ++failures;
+    };
+
+    auto workspace = std::make_shared<Workspace>();
+    workspace->Name = "CreationFailureWorkspace";
+    workspace->Gravity = {};
+    workspace->initPhysics();
+    Physics* physics = workspace->getPhysicsEngine();
+
+    auto cube = std::make_shared<HullRegressionCube>(
+        Vector3(0, 0, 0), Vector3(2, 2, 2), std::vector<Vector3>{});
+    cube->Name = "EmptyHullCube";
+    cube->Anchored = true;
+    workspace->addChild(cube);
+    physics->update(*workspace, 1.0f / 60.0f);
+    expect(!physics->hasBody(*cube),
+           "Cube whose first body creation fails stays without a body");
+    expect(workspace->pendingInstances.size() == 1 &&
+               workspace->pendingInstances.front().get() == cube.get(),
+           "failed first createActor remains queued for retry");
+
+    cube->vertices = {
+        {0.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f},
+    };
+    physics->update(*workspace, 1.0f / 60.0f);
+    expect(physics->hasBody(*cube),
+           "retry creates a body after the Cube descriptor becomes valid");
+    expect(workspace->pendingInstances.empty(),
+           "successful retry removes the Cube from the pending queue");
+
+    return failures == 0 ? 0 : 1;
+}
+
 int runFixedStepForceRegression() {
     auto backendWorkspace = std::make_shared<Workspace>();
     backendWorkspace->initPhysics();
@@ -22983,6 +23024,7 @@ const std::vector<RegressionEntry>& regressionRegistry() {
         REG("--script-extension-regression", runScriptExtensionRegression),
         REG("--embedded-script-regression", runEmbeddedScriptRegression),
         REG("--physics-lifecycle-regression", runPhysicsLifecycleRegression),
+        REG("--physics-creation-failure-regression", runPhysicsCreationFailureRegression),
         REG("--constraint-rebind-regression", runConstraintRebindRegression),
         REG("--terrain-instance-regression", runTerrainInstanceRegression),
         REG("--luau-child-lifetime-regression", runLuauChildLifetimeRegression),

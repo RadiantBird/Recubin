@@ -141,6 +141,7 @@ private:
     std::unordered_map<const BaseCube*, std::set<ShapeFailureReason>>
         m_shapeFailureWarnings;
     std::unordered_map<const BaseCube*, std::weak_ptr<BaseCube>> m_shapeLogOwners;
+    std::set<const BaseCube*> m_bodyAllocationFailureWarnings;
     // setGravityEnabled() の論理状態。MaintainVelocity による一時抑止を
     // 解除した際、明示的に無効化された重力を誤って有効化しないため保持する。
     std::unordered_map<const BaseCube*, bool> m_gravityEnabled;

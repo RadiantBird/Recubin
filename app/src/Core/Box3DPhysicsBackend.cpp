@@ -769,6 +769,7 @@ void Box3DPhysicsBackend::clearShapeLogState(const BaseCube* cube) {
     m_boundsFallbackWarnings.erase(cube);
     m_shapeFailureWarnings.erase(cube);
     m_shapeLogOwners.erase(cube);
+    m_bodyAllocationFailureWarnings.erase(cube);
 }
 
 void Box3DPhysicsBackend::assignBody(
@@ -1414,7 +1415,12 @@ void Box3DPhysicsBackend::createActor(const std::shared_ptr<BaseCube>& cube) {
     definition.motionLocks = toB3Locks(cube->LockFlags);
     definition.isBullet = cube->CollisionDetection == CCDMode::Bullet;
     const b3BodyId id = b3CreateBody(m_worldId, &definition);
-    if (B3_IS_NULL(id)) return;
+    if (B3_IS_NULL(id)) {
+        if (m_bodyAllocationFailureWarnings.insert(cube.get()).second) {
+            RCBN_ERROR("Box3D body allocation failed: " << cube->getFullPath());
+        }
+        return;
+    }
     const b3ShapeId shape = createCubeShape(id, cube, CFrame());
     if (B3_IS_NULL(shape)) {
         b3DestroyBody(id);
@@ -1425,6 +1431,7 @@ void Box3DPhysicsBackend::createActor(const std::shared_ptr<BaseCube>& cube) {
         b3DestroyBody(id);
         return;
     }
+    m_bodyAllocationFailureWarnings.erase(cube.get());
     assignBody(*cube, id, CFrame());
     m_bodies.push_back({cube, cube.get(), id, false, world, true});
     if (cube->IsA("LiquidCube"))
@@ -1662,6 +1669,7 @@ void Box3DPhysicsBackend::destroyUniqueBodies() {
     m_boundsFallbackWarnings.clear();
     m_shapeFailureWarnings.clear();
     m_shapeLogOwners.clear();
+    m_bodyAllocationFailureWarnings.clear();
 }
 
 void Box3DPhysicsBackend::clearCubes() {
@@ -4374,6 +4382,7 @@ void Box3DPhysicsBackend::update(Workspace& workspace, float dt) {
     }
     for (const auto& cube : removed) removeCube(cube);
 
+    std::vector<std::shared_ptr<Instance>> failedPending;
     for (const auto& value : workspace.pendingInstances) {
         if (!value || !value->IsA("BaseCube")) continue;
         auto cube = std::static_pointer_cast<BaseCube>(value);
@@ -4384,8 +4393,9 @@ void Box3DPhysicsBackend::update(Workspace& workspace, float dt) {
             continue;
         }
         createActor(cube);
+        if (!hasBody(*cube)) failedPending.push_back(value);
     }
-    workspace.pendingInstances.clear();
+    workspace.pendingInstances = std::move(failedPending);
     createPendingConstraints(workspace);
     stepOnce(dt);
     {
