@@ -521,7 +521,7 @@ target_end()
 
 target("RecubinTest")
     set_kind("binary")
-    add_files("app/src/test_main.cpp", "app/src/Core/User.cpp")
+    add_files("app/src/test_main.cpp", "app/src/Core/User.cpp", "app/tests/*.cpp")
     configure_binary(true)
 target_end()
 
