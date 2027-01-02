@@ -1845,3 +1845,10 @@
 - 原因: Resize は Size 更新後に Collision Fit を適用せず、適用後も面ハンドルを置き直していなかった。シーン画像はギズモより先に描かれるため、フィットやリサイズでキューブが動いても選択アウトラインが旧位置に残る。ドラッグ中の configure 失敗では古いハンドルを残していた。
 - Resize 適用後に現行境界で `fitCollision` し、ハンドル再配置とシーン再描画を行う。configure 失敗時はドラッグを維持したままハンドルを隠す。Select の自由ドラッグ後もシーンを再描画する。
 - `--viewport-helper-regression` にリサイズ後フィットとハンドル非表示の試験を追加。MSVC / xmake がこの環境に無いため、製品ビルドと回帰実行は未実施。`git diff --check` は実施。
+
+## 2027-01-02 Issue #56 test_main.cpp の分割（移動のみ）
+
+- `app/src/test_main.cpp` のテスト本体を `app/tests/` へ領域別に移した。`main`、フラグ登録、複数領域をまとめて走らせるコマンドの振り分けは `test_main.cpp` に残した。
+- 共有ヘルパーと `ReplicationTestAccess` は `app/tests/test_helpers.*` に置いた。テストロジック、フラグ名、長い関数の分割はしていない。
+- 分割後の各翻訳単位は `g++ -std=c++23 -fsyntax-only` が通った。レジストリのフラグ 112 件と関数定義は分割前と一致。`git diff --check` 成功。
+- Windows/MSVC の xmake ビルドと RecubinTest 実行はこの環境に無いため未実施。`dev` は `runViewportHelperRegression` 付近が分岐しているので、後で慎重に取り込む必要がある。

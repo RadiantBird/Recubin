@@ -81,7 +81,20 @@ list(REMOVE_ITEM CORE_SOURCES
 # 別の state を渡すための設計）ため、C4458 が大量に誤検出される。有効化の対象から除外する
 # （AdditionalOptions で後から /wd4458 を足しても DisableSpecificWarnings の評価順の都合で
 #  上書きできないため、最初から適用しない方式にする）。
-set(SHADOW_CHECK_SOURCES ${ALL_SOURCES})
+set(RECUBIN_TEST_SHADOW_SOURCES
+    "${CMAKE_SOURCE_DIR}/tests/test_helpers.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_joints.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_physics.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_character.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_network.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_editor.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_scene.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_luau.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_render_audio.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_packaging.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_security.cpp"
+)
+set(SHADOW_CHECK_SOURCES ${ALL_SOURCES} ${RECUBIN_TEST_SHADOW_SOURCES})
 list(REMOVE_ITEM SHADOW_CHECK_SOURCES "${CMAKE_SOURCE_DIR}/src/Core/LuauEngine.cpp")
 set_source_files_properties(${SHADOW_CHECK_SOURCES} PROPERTIES COMPILE_OPTIONS
     "$<$<CXX_COMPILER_ID:MSVC>:/w14456>;$<$<CXX_COMPILER_ID:MSVC>:/w14457>;$<$<CXX_COMPILER_ID:MSVC>:/w14458>"
@@ -124,6 +137,17 @@ add_executable(RecubinEngine
 # ---- RecubinTest (ヘッドレスLuauテストランナー) ----
 add_executable(RecubinTest
     "${CMAKE_SOURCE_DIR}/src/test_main.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_helpers.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_joints.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_physics.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_character.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_network.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_editor.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_scene.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_luau.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_render_audio.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_packaging.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/test_security.cpp"
     "${CMAKE_SOURCE_DIR}/src/Core/User.cpp"
     "${CMAKE_SOURCE_DIR}/src/Core/Renderer.cpp"
     $<TARGET_OBJECTS:RecubinCore>
